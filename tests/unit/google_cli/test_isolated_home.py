@@ -108,7 +108,16 @@ def test_resync_on_token_refresh(tmp_path):
 def test_macos_links_the_login_keychains_into_the_home(tmp_path, monkeypatch):
     """With HOME redirected, `security` finds no default keychain (exit 44), so
     agy's Keychain login is invisible to a real turn unless the home links it."""
+    import pytest
+
     import dodaios.google_cli.isolated_home as iso_mod
+
+    probe = tmp_path / "probe-link"
+    try:
+        os.symlink(tmp_path, probe)
+        probe.unlink()
+    except OSError:
+        pytest.skip("this host may not create symlinks (Windows without the privilege)")
 
     real_keychains = tmp_path / "real-home" / "Library" / "Keychains"
     real_keychains.mkdir(parents=True)
@@ -119,9 +128,10 @@ def test_macos_links_the_login_keychains_into_the_home(tmp_path, monkeypatch):
     dest = tmp_path / "iso"
     assert _iso(real, dest) == str(dest)
     link = dest / "Library" / "Keychains"
-    assert link.is_symlink() and os.readlink(link) == str(real_keychains)
+    # realpath, not readlink: Windows CI reports the link with a \\?\ prefix.
+    assert link.is_symlink() and os.path.realpath(link) == os.path.realpath(real_keychains)
     assert _iso(real, dest) == str(dest)  # a rebuild keeps the same link
-    assert os.readlink(link) == str(real_keychains)
+    assert os.path.realpath(link) == os.path.realpath(real_keychains)
 
 
 def test_a_foreign_keychains_entry_is_left_alone(tmp_path, monkeypatch):
