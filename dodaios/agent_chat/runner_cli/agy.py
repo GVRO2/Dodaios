@@ -35,36 +35,58 @@ _AGY_PRINT_TIMEOUT: Final[str] = f"{365 * 24 * 3600}s"
 
 def agy_argv_prefix() -> list[str]:
     try:
-        from dodaios.google_cli.resolver import resolve_google_cli
+        from dodaios.google_cli.resolver import (
+            GoogleCli,
+            google_cli_compatibility_issue,
+            resolve_google_cli,
+        )
 
         cli = resolve_google_cli()
     except Exception:  # noqa: BLE001 — fall back to PATH below
         cli = None
+        google_cli_compatibility_issue = None
+        GoogleCli = None
     if cli is not None and cli.kind == "agy":
-        return list(cli.argv_prefix)
-    binary = _rc._which(*CLI_BINARIES["agy-cli"])
-    if not binary:
-        raise CliUnavailable("Antigravity CLI (agy) is not installed or not on PATH.")
-    return [binary]
+        prefix = list(cli.argv_prefix)
+    else:
+        binary = _rc._which(*CLI_BINARIES["agy-cli"])
+        if not binary:
+            raise CliUnavailable("Antigravity CLI (agy) is not installed or not on PATH.")
+        prefix = [binary]
+        cli = (
+            GoogleCli(kind="agy", argv_prefix=prefix)
+            if GoogleCli is not None
+            else None
+        )
+    if cli is not None and google_cli_compatibility_issue is not None:
+        # An agy too old for the flags below dies at Go flag parsing with exit 2
+        # before the prompt is read (agy 1.0.8, live 2026-11-30). Fail here with
+        # the update command instead — the turn error shows it verbatim.
+        issue = google_cli_compatibility_issue(cli)
+        if issue:
+            raise CliUnavailable(issue)
+    return prefix
 
 
-#: agy's own model ids as of 1.1.19, for a box where ``agy models`` cannot be
-#: read (the live list is account-dependent and wins whenever it answers).
+#: agy's own model ids as of 1.5.20 (`agy models`, live 2026-11-30), for a box
+#: where the list cannot be read — the live, account-dependent list always wins
+#: whenever it answers.
 AGY_FALLBACK_MODELS: Final[tuple[tuple[str, str, tuple[str, ...]], ...]] = (
-    ("gemini-4-hydrogen", "Gemini 4 Hydrogen", ("low", "medium", "high")),
-    ("gemini-4-hydrogen-xhigh", "Gemini 4 Hydrogen (XHigh)", ()),
+    ("gemini-4-neon", "Gemini 4 Neon", ("low", "medium", "high", "xhigh")),
+    ("gemini-4-carbon", "Gemini 4 Carbon", ("low", "medium", "high")),
+    ("gemini-4-argon", "Gemini 4 Argon", ("low", "medium", "high")),
+    ("gemini-4-hydrogen", "Gemini 4 Hydrogen", ("low", "medium", "high", "xhigh")),
+    ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)", ()),
+    ("gemini-pro-orchestrator", "Orchestrator (Carbon)", ()),
+    ("gemini-pro-orchestrator-argon", "Orchestrator (Argon)", ()),
     ("gemini-3.8-flash", "Gemini 3.8 Flash", ("low", "medium", "high")),
-    ("gemini-3.7-flash", "Gemini 3.7 Flash", ("low", "medium", "high")),
-    ("gemini-3.6-flash", "Gemini 3.6 Flash", ("low", "medium", "high")),
-    ("gemini-3.5-flash", "Gemini 3.5 Flash", ("low", "medium", "high")),
-    ("gemini-3.1-pro", "Gemini 3.1 Pro", ("low", "high")),
-    ("claude-sonnet-4-6", "Claude Sonnet 4.6 (Thinking)", ()),
-    ("claude-opus-4-6-thinking", "Claude Opus 4.6 (Thinking)", ()),
+    ("claude-opus-5-5", "Claude Opus 5.5", ("low", "medium", "high")),
+    ("claude-sonnet-5-5", "Claude Sonnet 5.5", ("low", "medium", "high")),
     ("gpt-oss-120b", "GPT-OSS 120B", ("medium",)),
 )
 
 
-_AGY_EFFORT_SUFFIXES: Final[tuple[str, ...]] = ("low", "medium", "high")
+_AGY_EFFORT_SUFFIXES: Final[tuple[str, ...]] = ("low", "medium", "high", "xhigh", "max")
 
 
 def agy_model_catalog(raw_models: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
@@ -113,7 +135,7 @@ def agy_model_catalog(raw_models: list[dict[str, Any]] | None) -> list[dict[str,
 
 def _strip_effort_label(label: str) -> str:
     # "Gemini 3.5 Flash (High)" -> "Gemini 3.5 Flash"
-    for sfx in ("(Low)", "(Medium)", "(High)"):
+    for sfx in ("(Low)", "(Medium)", "(High)", "(XHigh)", "(Max)"):
         if label.endswith(sfx):
             return label[: -len(sfx)].rstrip()
     return label
