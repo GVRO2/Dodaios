@@ -9,7 +9,6 @@ import devinLogo from "@/assets/providers/devin.svg?url";
 import claudeCodeLogo from "@/assets/agents/claude-code.svg?url";
 import codexLogo from "@/assets/agents/codex.svg?url";
 import cursorLogo from "@/assets/agents/cursor.svg?url";
-import devinLogo from "@/assets/agents/devin.svg?url";
 import grokBuildLogo from "@/assets/agents/grok-build.svg?url";
 import kimiLogo from "@/assets/agents/kimi.svg?url";
 import opencodeLogo from "@/assets/agents/opencode.svg?url";
@@ -46,7 +45,6 @@ const AGENT_LOGOS: Record<string, LogoAsset> = {
   claude: { url: claudeCodeLogo, ground: "any" },
   codex: { url: codexLogo, ground: "any" },
   cursor: { url: cursorLogo, ground: "ink" },
-  devin: { url: devinLogo, ground: "ink" },
   "deepseek-harness": { url: deepseekLogo, ground: "any" },
   devin: { url: devinLogo, ground: "any" },
   glm: { url: zaiLogo, ground: "ink" },

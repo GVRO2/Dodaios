@@ -11,7 +11,6 @@ import claudeLogo from "@/assets/agents/claude-code.svg?url";
 import deepseekLogo from "@/assets/providers/deepseek.svg?url";
 import devinLogo from "@/assets/providers/devin.svg?url";
 import codexLogo from "@/assets/agents/codex.svg?url";
-import devinLogo from "@/assets/agents/devin.svg?url";
 import grokBuildLogo from "@/assets/agents/grok-build.svg?url";
 
 afterEach(cleanup);

@@ -2,7 +2,7 @@ import { openOutsideFile, type OpenedPath } from "@/components/agentic/editor/ed
 import { fetchTypeahead } from "@/lib/agentChatApi";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { absoluteFilePath, useSideFileStore } from "@/store/sideFile";
-import { panelWorkspace } from "../sidePanel/PanelWorkspaceContext";
+import { panelWorkspace } from "@/store/ideChat";
 import { matchProjectPath } from "./projectPathMatch";
 
 /** A path with no drive, no leading slash and no `~`: an answer named it from some folder. */
