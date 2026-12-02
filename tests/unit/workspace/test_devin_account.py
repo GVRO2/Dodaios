@@ -159,10 +159,73 @@ def test_the_picker_lists_the_accounts_model_families(monkeypatch: pytest.Monkey
 
     rows = devin_cli.read_devin_models()
 
-    assert rows == [{"id": "swe-2", "label": "SWE-2"}, {"id": "adaptive", "label": "Adaptive"}]
+    assert rows == [
+        {"id": "swe-2", "label": "SWE-2", "efforts": ["high", "max"]},
+        {"id": "adaptive", "label": "Adaptive", "efforts": []},
+    ]
     assert cli.calls == [("models", "list", "--format", "json")]
     names = devin_cli.model_family_names("swe-2")
     assert {"swe-2", "swe-2-high", "swe-2-max", "SWE-2 High"} <= names
+
+
+def test_devin_models_expose_efforts_and_speeds_and_resolve_variants(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    models = {
+        "families": [
+            {
+                "family_label": "SWE-2.1",
+                "family_uid": "swe-2-1",
+                "slug": "swe-2.1",
+                "variants": [
+                    {"model_uid": "swe-2-1-low", "label": "SWE-2.1 Low"},
+                    {"model_uid": "swe-2-1-high", "label": "SWE-2.1 High"},
+                    {"model_uid": "swe-2-1-max", "label": "SWE-2.1 Max"},
+                    {"model_uid": "swe-2-1-high-lightning", "label": "SWE-2.1 Ultrafast High"},
+                    {"model_uid": "swe-2-1-max-lightning", "label": "SWE-2.1 Ultrafast Max"},
+                ],
+            },
+            {
+                "family_label": "GPT-6 Sol",
+                "family_uid": "gpt-6-sol",
+                "slug": "gpt-6-sol",
+                "variants": [
+                    {"model_uid": "gpt-6-sol-none", "label": "GPT-6 Sol No Thinking"},
+                    {"model_uid": "gpt-6-sol-high", "label": "GPT-6 Sol High Thinking"},
+                    {"model_uid": "gpt-6-sol-high-priority", "label": "GPT-6 Sol High Fast"},
+                ],
+            },
+        ]
+    }
+    _Cli(monkeypatch, {"models": json.dumps(models)})
+    rows = devin_cli.read_devin_models()
+    assert rows[0]["efforts"] == ["low", "high", "max"]
+    assert rows[0]["speeds"][0]["id"] == "lightning"
+    assert rows[0]["speeds"][0]["label"] == "Ultrafast"
+    assert rows[1]["efforts"] == ["none", "high"]
+    assert rows[1]["speeds"][0]["id"] == "priority"
+
+    offered = (
+        "swe-2-1-low",
+        "swe-2-1-high",
+        "swe-2-1-max",
+        "swe-2-1-high-lightning",
+        "swe-2-1-max-lightning",
+    )
+    assert (
+        devin_cli.resolve_model_variant("swe-2.1", offered, effort="high", speed="lightning")
+        == "swe-2-1-high-lightning"
+    )
+    # Unsupported xhigh snaps down to nearest lower (high), never up to max.
+    assert (
+        devin_cli.resolve_model_variant("swe-2.1", offered, effort="xhigh", speed="lightning")
+        == "swe-2-1-high-lightning"
+    )
+    # Unavailable speed tier falls back cleanly to standard speed at the picked effort.
+    assert (
+        devin_cli.resolve_model_variant("swe-2.1", offered, effort="low", speed="fast")
+        == "swe-2-1-low"
+    )
 
 
 @pytest.mark.parametrize("printed", [None, "", "not json", '{"families": 3}'])

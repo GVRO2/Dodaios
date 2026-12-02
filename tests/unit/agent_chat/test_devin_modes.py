@@ -504,3 +504,34 @@ async def test_mid_turn_setting_after_empty_setup_never_resends_prompt_and_cance
     )
     assert turn.status == "error"
     assert "session/cancel" in [f.get("method") for f in io.written]
+
+
+async def test_devin_effort_and_speed_select_the_matching_acp_model_variant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dodaios.workspace import devin_cli
+
+    family = {
+        "slug": "swe-2.1",
+        "variants": [
+            {"model_uid": "swe-2-1-low"},
+            {"model_uid": "swe-2-1-high"},
+            {"model_uid": "swe-2-1-high-lightning"},
+        ],
+    }
+    listing = json.dumps({"families": [family]})
+    monkeypatch.setattr(devin_cli, "_run", lambda *a: listing if a[0] == "models" else None)
+    turn = _Turn(
+        tmp_path,
+        monkeypatch,
+        offers=_config_options("swe-2-1-low", "swe-2-1-high", "swe-2-1-high-lightning"),
+        model="swe-2.1",
+    )
+    turn.store.update_session("thread", effort="high", speed="lightning")
+
+    outcome = await turn.run()
+
+    assert outcome.status == "done"
+    assert [p["value"] for p in turn.params("session/set_config_option")] == [
+        "swe-2-1-high-lightning"
+    ]

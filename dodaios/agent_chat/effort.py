@@ -83,7 +83,10 @@ _LADDERS: Final[dict[str, tuple[tuple[str, ...], str]]] = {
     "deepseek-harness": (("",), ""),
     "deepseek": (("",), ""),
     "cursor": (("",), ""),
-    "devin": (("",), ""),
+    # Devin models encode reasoning effort in variant UIDs (low..max, none on
+    # GPT-6 Sol/5.x); ``read_devin_models`` narrows the ladder per family and
+    # leaves single-variant families (Adaptive) empty.
+    "devin": (("", "none", "low", "medium", "high", "xhigh", "max"), ""),
     "nvidia": (("", "none", "low", "medium", "high"), ""),
     "ollama": (("", "none", "low", "medium", "high", "max"), ""),
     "local-openai": (("", "none", "low", "medium", "high"), ""),

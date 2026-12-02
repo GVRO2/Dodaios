@@ -79,6 +79,12 @@ class DevinThreadSettings:
     def model(self) -> str:
         return str(self._session().model or "")
 
+    def effort(self) -> str:
+        return str(getattr(self._session(), "effort", "") or "")
+
+    def speed(self) -> str:
+        return str(getattr(self._session(), "speed", "") or "")
+
     def folder(self) -> str:
         return str(getattr(self._handle.session, "cwd", "") or "")
 
@@ -488,12 +494,18 @@ class DevinAcpTurn(AcpTurn):
         if not wanted:
             return []
         option = _config_option(result, "model")
-        # The picker offers a family; a session may list its variants instead.
-        names = await asyncio.to_thread(devin_cli.model_family_names, wanted)
+        # The picker offers a family plus optional effort & speed tier; resolve
+        # the exact ACP variant offered by this session.
         values = _option_values(option) if option else ()
         current = str(option.get("currentValue") or "") if option else ""
-        matches = [value for value in (current, wanted, *values) if value in names]
-        chosen = next((value for value in matches if value in values), "")
+        chosen = await asyncio.to_thread(
+            devin_cli.resolve_model_variant,
+            wanted,
+            values,
+            effort=thread.effort(),
+            speed=thread.speed(),
+            current=current,
+        )
         if option is None or not chosen:
             await thread.forget_model()
             await self._notice(

@@ -220,12 +220,68 @@ def _parse_families(printed: str | None) -> list[dict[str, Any]] | None:
         return None
 
 
-def read_devin_models() -> list[dict[str, str]]:
-    """The model families the account offers, as picker rows."""
-    return [
-        {"id": str(family["slug"]), "label": str(family.get("family_label") or family["slug"])}
-        for family in _families() or []
-    ]
+#: Effort suffixes Devin appends to variant UIDs, in ascending order.
+_EFFORT_ORDER: Final[tuple[str, ...]] = ("none", "low", "medium", "high", "xhigh", "max")
+#: Speed-tier suffixes Devin appends after the effort suffix: ``(tier_id, label)``.
+_SPEED_SUFFIXES: Final[tuple[tuple[str, str], ...]] = (
+    ("lightning", "Ultrafast"),
+    ("fast", "Fast"),
+    ("priority", "Fast"),
+)
+_SPEED_NOTE: Final[str] = "Faster output, uses more of your plan"
+
+
+def _parse_variant_uid(uid: str) -> tuple[str, str]:
+    """Extract ``(effort, speed)`` from a Devin ``model_uid``.
+
+    Examples: ``"swe-2-1-high-lightning"`` -> ``("high", "lightning")``,
+    ``"gpt-6-sol-none-priority"`` -> ``("none", "priority")``,
+    ``"adaptive"`` -> ``("", "")``. Fusion combos (``-sidekick-``) are skipped.
+    """
+    low = (uid or "").strip().lower()
+    if not low or "-sidekick-" in low:
+        return "", ""
+    speed = ""
+    for suffix, _label in _SPEED_SUFFIXES:
+        token = f"-{suffix}"
+        if low.endswith(token):
+            speed = suffix
+            low = low[: -len(token)]
+            break
+    effort = ""
+    for level in _EFFORT_ORDER:
+        if low.endswith(f"-{level}"):
+            effort = level
+            break
+    return effort, speed
+
+
+def read_devin_models() -> list[dict[str, Any]]:
+    """The model families the account offers, with per-model effort and speed ladders."""
+    rows: list[dict[str, Any]] = []
+    for family in _families() or []:
+        efforts_seen: set[str] = set()
+        speeds_seen: list[dict[str, str]] = []
+        speed_ids: set[str] = set()
+        for variant in family.get("variants") or []:
+            if not isinstance(variant, dict):
+                continue
+            effort, speed = _parse_variant_uid(str(variant.get("model_uid") or ""))
+            if effort:
+                efforts_seen.add(effort)
+            if speed and speed not in speed_ids:
+                speed_ids.add(speed)
+                label = dict(_SPEED_SUFFIXES).get(speed, speed.title())
+                speeds_seen.append({"id": speed, "label": label, "note": _SPEED_NOTE})
+        row: dict[str, Any] = {
+            "id": str(family["slug"]),
+            "label": str(family.get("family_label") or family["slug"]),
+            "efforts": [lvl for lvl in _EFFORT_ORDER if lvl in efforts_seen],
+        }
+        if speeds_seen:
+            row["speeds"] = speeds_seen
+        rows.append(row)
+    return rows
 
 
 def model_family_names(slug: str) -> set[str]:
@@ -239,3 +295,62 @@ def model_family_names(slug: str) -> set[str]:
             names.update(str(variant.get(key) or "") for key in ("model_uid", "label"))
     names.discard("")
     return names
+
+
+def _nearest_lower_effort(wanted: str, available: list[str]) -> str:
+    if wanted in available:
+        return wanted
+    if wanted not in _EFFORT_ORDER:
+        return available[0]
+    idx = _EFFORT_ORDER.index(wanted)
+    lower = [lvl for lvl in _EFFORT_ORDER[: idx + 1] if lvl in available]
+    return lower[-1] if lower else available[0]
+
+
+def resolve_model_variant(
+    slug: str,
+    offered: tuple[str, ...],
+    *,
+    effort: str = "",
+    speed: str = "",
+    current: str = "",
+) -> str:
+    """Pick the offered ACP model value for ``(slug, effort, speed)``, or ``""``."""
+    names = model_family_names(slug)
+    family_offered = [value for value in offered if value in names]
+    if not family_offered:
+        return ""
+    wanted_effort = (effort or "").strip().lower()
+    wanted_speed = (speed or "").strip().lower()
+    if not wanted_effort and not wanted_speed:
+        for candidate in (current, slug, *family_offered):
+            if candidate in names and candidate in offered:
+                return candidate
+        return family_offered[0]
+
+    parsed = [(value, *_parse_variant_uid(value)) for value in family_offered]
+    current_effort = _parse_variant_uid(current)[0] if current in names else ""
+
+    def pick_in_speed(target_speed: str) -> str:
+        tier = [(v, e) for v, e, s in parsed if s == target_speed]
+        if not tier:
+            return ""
+        by_effort = {e: v for v, e in tier}
+        if wanted_effort:
+            efforts_here = [e for _, e in tier if e]
+            if efforts_here:
+                return by_effort[_nearest_lower_effort(wanted_effort, efforts_here)]
+            return tier[0][0]
+        # Only speed was picked: prefer the base (effortless) variant, else current's effort.
+        if "" in by_effort:
+            return by_effort[""]
+        if current_effort and current_effort in by_effort:
+            return by_effort[current_effort]
+        return tier[0][0]
+
+    if wanted_speed:
+        if chosen := pick_in_speed(wanted_speed):
+            return chosen
+    if chosen := pick_in_speed(""):
+        return chosen
+    return current if current in family_offered else family_offered[0]
