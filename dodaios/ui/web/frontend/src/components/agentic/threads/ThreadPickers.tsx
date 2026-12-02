@@ -7,6 +7,7 @@ import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { Combobox, type ComboboxGroup, type ComboboxOption } from "@/components/ui/combobox";
 import { useT } from "@/i18n";
 import { ConnectAgentRow, canConnect } from "./ConnectAgentRow";
+import { ComposerQuotaBar, summarizePlanUsage, usePlanUsages } from "./ThreadPlanUsage";
 import { isApiRunner, type CuratedModel, type ModelSpeed } from "@/lib/agentChatApi";
 import { offeredModels, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
 import { effortLadder } from "@/lib/effortLadder";
@@ -126,6 +127,8 @@ export function AgentModelPicker({
   const notInstalledHint = t("agent_chat.provider_not_installed");
   const connectFirstHint = t("ide_threads.hint_connect_first");
   const saved = useSavedHiddenModels((state) => state.hidden);
+  const [openCount, setOpenCount] = useState(0);
+  const planUsages = usePlanUsages(openCount, !draft.computerId);
   const providers = useMemo(() => listed.filter((provider) => isOffered(provider, draft.provider)), [listed, draft.provider]);
   const groups = useMemo<ComboboxGroup[]>(() => providers.map((provider) => {
     const locked = lockedProvider !== null && provider.id !== lockedProvider;
@@ -169,18 +172,26 @@ export function AgentModelPicker({
     };
   }), [providers, liveModels, lockedProvider, lockedHint, draft.provider, draft.model, saved, olderLabel, newThreadHint, notInstalledHint, connectFirstHint]);
   // The rail on the panel's left: one mark per coding agent, plus favourites.
-  const sections = useMemo<BrainSection[]>(() => providers.map((provider) => ({
-    id: provider.id,
-    family: provider.id === "devin-cloud" ? provider.id : provider.family,
-    access: provider.keyless ? "local" : isApiRunner(provider.runner) ? "api" : "subscription",
-    label: agentName(provider),
-    icon: <ProviderMark provider={provider} />,
-    muted: !provider.connected || (lockedProvider !== null && provider.id !== lockedProvider),
-    installed: provider.cli_installed,
-    // A thread on another computer runs on that computer's login, not on this one's.
-    connect: !draft.computerId && canConnect(provider)
-      ? <ConnectAgentRow provider={provider} name={agentName(provider)} /> : undefined,
-  })), [providers, lockedProvider, draft.computerId]);
+  const sections = useMemo<BrainSection[]>(() => providers.map((provider) => {
+    const reading = !draft.computerId && provider.agent && !isApiRunner(provider.runner)
+      ? planUsages[provider.agent]
+      : undefined;
+    const quota = summarizePlanUsage(reading, t);
+    return {
+      id: provider.id,
+      family: provider.id === "devin-cloud" ? provider.id : provider.family,
+      access: provider.keyless ? "local" : isApiRunner(provider.runner) ? "api" : "subscription",
+      label: agentName(provider),
+      icon: <ProviderMark provider={provider} />,
+      muted: !provider.connected || (lockedProvider !== null && provider.id !== lockedProvider),
+      installed: provider.cli_installed,
+      // A thread on another computer runs on that computer's login, not on this one's.
+      connect: !draft.computerId && canConnect(provider)
+        ? <ConnectAgentRow provider={provider} name={agentName(provider)} /> : undefined,
+      quota: quota ? { percent: quota.percent, severity: quota.severity, label: quota.summary } : undefined,
+      quotaHeader: quota && reading ? <ComposerQuotaBar reading={reading} /> : undefined,
+    };
+  }), [providers, lockedProvider, draft.computerId, planUsages, t]);
   const picked = providers.find((provider) => provider.id === draft.provider);
   if (subagentModel) {
     return <span data-testid="thread-model-picker-subagent" role="status" aria-label={t("ide_threads.agent_model_aria")}
@@ -196,7 +207,8 @@ export function AgentModelPicker({
     : lockedProvider !== null && picked ? agentName(picked)
     : t(providers.length ? "ide_threads.choose_agent" : "ide_threads.loading_agents");
   return <ComposerBrainPicker agentRail testId="thread-model-picker" ariaLabel={t("ide_threads.agent_model_aria")}
-    value={brainValue(draft.provider, draft.model)} groups={groups} sections={sections} currentSection={draft.provider} onOpen={onOpen}
+    value={brainValue(draft.provider, draft.model)} groups={groups} sections={sections} currentSection={draft.provider}
+    onOpen={() => { setOpenCount((count) => count + 1); onOpen?.(); }}
     onChange={(value) => { const [provider, model] = splitBrainValue(value); onPick(provider, model); }}
     fallbackLabel={fallbackLabel} searchPlaceholder={t("ide_threads.search_agents_models")}
     triggerPrefix={picked ? <ProviderMark provider={picked} /> : undefined} />;
