@@ -70,6 +70,7 @@ TRIGGERS_BY_RUNNER: Final[dict[str, tuple[str, ...]]] = {
     "kimi-cli": (SLASH, MENTION),
     "cursor-cli": (SLASH, MENTION),
     "devin-cli": (SLASH, MENTION),
+    "devin-cloud-cli": (SLASH, MENTION),
     "dsh-cli": (SLASH,),
     "custom-cli": (),
     "api": (MENTION,),
@@ -1315,7 +1316,7 @@ def _provider_slash(runner: str, folder: Path | None, *, surface: str) -> list[S
         provider_rows = kimi_slash(folder)
     elif runner == "cursor-cli":
         provider_rows = cursor_slash(folder)
-    elif runner == "devin-cli":
+    elif runner in ("devin-cli", "devin-cloud-cli"):
         provider_rows = devin_slash(folder)
     elif runner == "dsh-cli":
         provider_rows = dsh_slash(folder)

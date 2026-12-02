@@ -118,12 +118,17 @@ RUNTIME_RUNNERS: frozenset[str] = frozenset({"hermes-cli", "openclaw-cli"})
 # Runners whose usage object follows the OpenAI convention: ``input_tokens``
 # INCLUDES the cached share, so the cached count is subtracted before pricing.
 # Anthropic-style runners report the two disjoint and need nothing.
-OPENAI_CONVENTION_RUNNERS: frozenset[str] = frozenset({"codex-cli"})
+# Devin ACP / Cloud also reports ``cached_input_tokens`` inside ``input_tokens``.
+OPENAI_CONVENTION_RUNNERS: frozenset[str] = frozenset(
+    {"codex-cli", "devin-cli", "devin-cloud-cli"}
+)
 
 # Mission workers name their CLI in ``WorkerSpawned`` with the bare vendor
 # word, not the ``-cli`` runner id the chat surface uses. Every one of these
 # runs on a monthly seat; the amount the worker reports is an API-equivalent.
-MISSION_SUBSCRIPTION_CLIS: frozenset[str] = frozenset({"claude", "codex", "agy", "gemini"})
+MISSION_SUBSCRIPTION_CLIS: frozenset[str] = frozenset(
+    {"claude", "codex", "agy", "gemini", "devin"}
+)
 
 PriceSource = Literal["recorded", "derived", "free", "unknown", "subscription"]
 
@@ -166,6 +171,8 @@ SUBSCRIPTION_RUNNERS: frozenset[str] = frozenset(
         "codex-cli",
         "agy-cli",
         "kimi-cli",
+        "devin-cli",
+        "devin-cloud-cli",
         # NOT grok-cli: Grok Build runs on the user's xAI key and records what
         # it billed per turn (costUsdTicks) — money that moved, not a seat.
     }

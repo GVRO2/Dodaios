@@ -279,3 +279,48 @@ def test_changing_a_shared_login_cannot_succeed_on_the_old_cached_identity(
     assert agent_login_flow._connected_for_flow(flow) is False
     assert agent_login_flow._connected_for_flow(flow) is True
     assert len(cleared) == 2
+
+
+def test_devin_models_parse_standard_tier_rates_from_cost_summary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    models = {
+        "families": [
+            {
+                "family_label": "SWE-2.1",
+                "family_uid": "swe-2-1",
+                "slug": "swe-2.1",
+                "variants": [
+                    {
+                        "model_uid": "swe-2-1-high-lightning",
+                        "label": "SWE-2.1 Ultrafast High",
+                        "cost_summary": "$5 / 1M Input · $0.5 / 1M Cached input · $25 / 1M Output",
+                    },
+                    {
+                        "model_uid": "swe-2-1-high",
+                        "label": "SWE-2.1 High",
+                        "cost_summary": "$2 / 1M Input · $0.2 / 1M Cached input · $10 / 1M Output",
+                    },
+                ],
+            },
+            {
+                "family_label": "Adaptive",
+                "family_uid": "adaptive",
+                "slug": "adaptive",
+                "variants": [
+                    {
+                        "model_uid": "adaptive",
+                        "label": "Adaptive",
+                        "cost_summary": "$0.5 / 1M Input · $0.1 / 1M Cached input · $2 / 1M Output",
+                    }
+                ],
+            },
+        ]
+    }
+    _Cli(monkeypatch, {"models": json.dumps(models)})
+    rows = devin_cli.read_devin_models()
+    # Prefers standard speed variant ($2/$10) even when lightning ($5/$25) appears first.
+    assert rows[0]["input_per_mtok"] == 2.0
+    assert rows[0]["output_per_mtok"] == 10.0
+    assert rows[1]["input_per_mtok"] == 0.5
+    assert rows[1]["output_per_mtok"] == 2.0

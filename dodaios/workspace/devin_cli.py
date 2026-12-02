@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -230,6 +231,35 @@ _SPEED_SUFFIXES: Final[tuple[tuple[str, str], ...]] = (
 )
 _SPEED_NOTE: Final[str] = "Faster output, uses more of your plan"
 
+_COST_INPUT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\$\s*([0-9]+(?:\.[0-9]+)?)\s*/\s*1m\s+input\b", re.IGNORECASE
+)
+_COST_OUTPUT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\$\s*([0-9]+(?:\.[0-9]+)?)\s*/\s*1m\s+output\b", re.IGNORECASE
+)
+
+
+def _parse_cost_summary(summary: str | None) -> tuple[float, float] | None:
+    """Extract ``(input_per_mtok, output_per_mtok)`` from a Devin ``cost_summary`` string.
+
+    Example: ``"$2 / 1M Input · $0.2 / 1M Cached input · $10 / 1M Output"`` -> ``(2.0, 10.0)``.
+    """
+    text = (summary or "").strip()
+    if not text:
+        return None
+    in_match = _COST_INPUT_RE.search(text)
+    out_match = _COST_OUTPUT_RE.search(text)
+    if in_match is None or out_match is None:
+        return None
+    try:
+        in_usd = float(in_match.group(1))
+        out_usd = float(out_match.group(1))
+    except ValueError:
+        return None
+    if in_usd < 0 or out_usd < 0:
+        return None
+    return (in_usd, out_usd)
+
 
 def _parse_variant_uid(uid: str) -> tuple[str, str]:
     """Extract ``(effort, speed)`` from a Devin ``model_uid``.
@@ -257,12 +287,14 @@ def _parse_variant_uid(uid: str) -> tuple[str, str]:
 
 
 def read_devin_models() -> list[dict[str, Any]]:
-    """The model families the account offers, with per-model effort and speed ladders."""
+    """The model families the account offers, with per-model effort, speed and rates."""
     rows: list[dict[str, Any]] = []
     for family in _families() or []:
         efforts_seen: set[str] = set()
         speeds_seen: list[dict[str, str]] = []
         speed_ids: set[str] = set()
+        standard_rates: tuple[float, float] | None = None
+        fallback_rates: tuple[float, float] | None = None
         for variant in family.get("variants") or []:
             if not isinstance(variant, dict):
                 continue
@@ -273,6 +305,12 @@ def read_devin_models() -> list[dict[str, Any]]:
                 speed_ids.add(speed)
                 label = dict(_SPEED_SUFFIXES).get(speed, speed.title())
                 speeds_seen.append({"id": speed, "label": label, "note": _SPEED_NOTE})
+            rates = _parse_cost_summary(variant.get("cost_summary"))
+            if rates is not None:
+                if fallback_rates is None:
+                    fallback_rates = rates
+                if not speed and standard_rates is None:
+                    standard_rates = rates
         row: dict[str, Any] = {
             "id": str(family["slug"]),
             "label": str(family.get("family_label") or family["slug"]),
@@ -280,6 +318,10 @@ def read_devin_models() -> list[dict[str, Any]]:
         }
         if speeds_seen:
             row["speeds"] = speeds_seen
+        picked_rates = standard_rates or fallback_rates
+        if picked_rates is not None:
+            row["input_per_mtok"] = picked_rates[0]
+            row["output_per_mtok"] = picked_rates[1]
         rows.append(row)
     return rows
 

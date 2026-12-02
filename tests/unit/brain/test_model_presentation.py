@@ -180,3 +180,28 @@ def test_provider_route_brain_model_info_attaches_presentation() -> None:
     assert info.pricing.input_per_mtok == 0.10
     assert info.pricing.output_per_mtok == 0.50
     assert info.pricing.cost_tier == "low"
+
+
+def test_enrich_model_dict_consumes_devin_embedded_rates_as_subscription() -> None:
+    original = {
+        "id": "swe-2.1",
+        "label": "SWE-2.1",
+        "efforts": ["low", "high", "max"],
+        "input_per_mtok": 2.0,
+        "output_per_mtok": 10.0,
+    }
+    enriched = enrich_model_dict(
+        original,
+        provider_id="devin",
+        runner="devin-cli",
+    )
+    assert "input_per_mtok" in original
+    assert "input_per_mtok" not in enriched
+    assert "output_per_mtok" not in enriched
+    assert enriched["use_case"] == "coding"
+    assert enriched["pricing"] == {
+        "billing": "subscription",
+        "input_per_mtok": 2.0,
+        "output_per_mtok": 10.0,
+        "cost_tier": "medium",
+    }

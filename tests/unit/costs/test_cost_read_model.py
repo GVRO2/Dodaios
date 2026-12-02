@@ -778,3 +778,67 @@ def test_gateway_metered_runtime_turns_are_billed_once(tmp_path: Path) -> None:
     ]
     assert all(e.role == "agent" for e in agent)
 
+
+@pytest.mark.parametrize("runner", ["devin-cli", "devin-cloud-cli"])
+def test_devin_cached_tokens_are_not_double_counted_and_billed_as_subscription(
+    tmp_path: Path, runner: str
+) -> None:
+    """Devin reports cached_input_tokens inside input_tokens, like OpenAI/Codex."""
+    chat = tmp_path / "agent_chat.db"
+    conn = sqlite3.connect(chat)
+    conn.executescript(_AGENT_CHAT_DDL)
+    conn.execute(
+        "INSERT INTO agent_chat_sessions (session_id, title, provider, model, created_ms, "
+        "updated_ms) VALUES (?,?,?,?,?,?)",
+        ("devin-1", "Devin task", "devin", "swe-2.1", T0, T0),
+    )
+    conn.executemany(
+        "INSERT INTO agent_chat_events (session_id, seq, ts_ms, kind, payload) VALUES (?,?,?,?,?)",
+        [
+            (
+                "devin-1",
+                1,
+                T0,
+                "turn_started",
+                json.dumps(
+                    {
+                        "turn_id": "t-devin",
+                        "runner": runner,
+                        "provider": "devin",
+                        "model": "swe-2.1",
+                    }
+                ),
+            ),
+            (
+                "devin-1",
+                2,
+                T0 + 5_000,
+                "turn_finished",
+                json.dumps(
+                    {
+                        "turn_id": "t-devin",
+                        "status": "done",
+                        "usage": {
+                            "input_tokens": 114_439,
+                            "cached_input_tokens": 114_176,
+                            "output_tokens": 500,
+                        },
+                    }
+                ),
+            ),
+        ],
+    )
+    conn.commit()
+    conn.close()
+
+    entries = collect_entries(CostSources(agent_chat_db=chat))
+    assert len(entries) == 1
+    entry = entries[0]
+    assert entry.tokens_in == 263
+    assert entry.tokens_cached == 114_176
+    assert entry.tokens_out == 500
+    assert entry.tokens_total == 114_939
+    assert entry.price_source == "subscription"
+    # API-equivalent: (263 * 2.0 + 114176 * 0.2 + 500 * 10.0) / 1e6 = 0.0283612
+    assert entry.cost_usd == pytest.approx(0.0283612, rel=1e-6)
+

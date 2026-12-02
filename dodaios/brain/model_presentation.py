@@ -16,6 +16,7 @@ Billing honesty rules (matching ``dodaios/costs/model.py``):
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from typing import Any, Final, Literal
@@ -46,6 +47,8 @@ _SUBSCRIPTION_PROVIDERS: Final[frozenset[str]] = frozenset(
         "codex-subscription-realtime",
         "codex-subscription",
         "claude-subscription",
+        "devin",
+        "devin-cloud",
     }
 )
 
@@ -55,6 +58,8 @@ _SUBSCRIPTION_RUNNERS: Final[frozenset[str]] = frozenset(
         "codex-cli",
         "agy-cli",
         "kimi-cli",
+        "devin-cli",
+        "devin-cloud-cli",
     }
 )
 
@@ -112,6 +117,7 @@ _CODING_TOKENS: Final[frozenset[str]] = frozenset(
         "carbon",
         "argon",
         "build",
+        "swe",
     }
 )
 
@@ -336,6 +342,20 @@ def resolve_model_presentation(
     return ModelPresentation(pricing=None, use_case=use_case)
 
 
+def _entry_rates(entry: dict[str, Any]) -> tuple[float, float] | None:
+    """Read optional ``(input_per_mtok, output_per_mtok)`` hints embedded in a catalog row."""
+    raw_in = entry.get("input_per_mtok")
+    raw_out = entry.get("output_per_mtok")
+    if isinstance(raw_in, bool) or isinstance(raw_out, bool):
+        return None
+    if not isinstance(raw_in, (int, float)) or not isinstance(raw_out, (int, float)):
+        return None
+    in_usd, out_usd = float(raw_in), float(raw_out)
+    if not (math.isfinite(in_usd) and math.isfinite(out_usd)) or in_usd < 0 or out_usd < 0:
+        return None
+    return (in_usd, out_usd)
+
+
 def enrich_model_dict(
     entry: dict[str, Any],
     *,
@@ -347,13 +367,15 @@ def enrich_model_dict(
     """Return a shallow copy of ``entry`` with ``pricing`` and ``use_case`` attached."""
     model_id = str(entry.get("id") or "")
     label = str(entry.get("label") or "")
+    effective_rates = rates if rates is not None else _entry_rates(entry)
     pres = resolve_model_presentation(
         model_id=model_id,
         label=label,
         provider_id=provider_id,
         runner=runner,
         keyless=keyless,
-        rates=rates,
+        rates=effective_rates,
     )
     extra = pres.to_dict()
-    return {**entry, **extra} if extra else dict(entry)
+    base = {k: v for k, v in entry.items() if k not in ("input_per_mtok", "output_per_mtok")}
+    return {**base, **extra} if extra else base
