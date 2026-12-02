@@ -739,7 +739,7 @@ async def grant_outside_file(
         opened = await asyncio.to_thread(
             _r.outside_files.open_clicked_path,
             folder,
-            _printed_path(req.path),
+            _r._printed_path(req.path),
             browse_directory=req.browse_directory,
         )
     except (OSError, RuntimeError, ValueError) as exc:
