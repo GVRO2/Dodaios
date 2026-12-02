@@ -9,8 +9,8 @@ import { KeyField } from "@/views/apikeys/KeyField";
 import { ProviderCard } from "@/components/providers/tier/ProviderCard";
 import { BrandedSelect } from "@/components/ui/select";
 import { SettingsGroup, SettingsRow } from "@/views/apikeys/settingsUi";
-import { GeminiLiveAccess } from "@/views/apikeys/GeminiLiveAccess";
 import { VoiceCallStatus } from "@/views/apikeys/VoiceCallStatus";
+import { AntigravityVoiceHandoff } from "@/views/apikeys/AntigravityVoiceHandoff";
 import { PROVIDER_BACKEND_UNREACHABLE, sectionHealthForSubject, useProviders, useSectionHealth } from "@/hooks/useProviders";
 import { APIKEYS_TAB_EVENT, takeRequestedApiKeysTab } from "@/lib/apiKeysTab";
 import { useProviderFamilies } from "@/lib/providerFamilies";
@@ -197,10 +197,10 @@ function VoiceTab({
   );
   const active = models.find((p) => p.active);
   const selected = models.find((p) => p.id === picked) ?? active ?? models[0];
-  const DetailGroup = selected?.id === "gemini-live" ? GeminiLiveAccess : SettingsGroup;
   return (
     <div data-testid="apikeys-voice" className="mx-auto flex w-full max-w-3xl flex-col gap-group">
       <VoiceCallStatus />
+      <AntigravityVoiceHandoff />
       {error ? (
         <div role="alert" className="text-sm text-destructive">
           {t(error === PROVIDER_BACKEND_UNREACHABLE ? "apikeys_view.backend_unavailable" : "apikeys_view.load_error")}
@@ -237,13 +237,13 @@ function VoiceTab({
               />
             </SettingsGroup>
           ) : (
-            <DetailGroup>
+            <SettingsGroup divided={false}>
               <ProviderCard key={selected.id} descriptor={selected}
                 onChanged={refetch} onActivateOptimistic={setActiveOptimistic}
                 autoActivateOnSave={!providers.some((p) => p.tier === "realtime" && p.active)}
                 health={selected.active ? sectionHealthForSubject(health.realtime, selected.id) : undefined}
               />
-            </DetailGroup>
+            </SettingsGroup>
           )}
         </div>
       ) : (

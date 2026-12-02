@@ -1,4 +1,23 @@
 {
+  "antigravity_voice": {
+    "title": "Gemini Live con tu suscripción de Google",
+    "description": "El agente de Antigravity usa el micrófono y los altavoces de este equipo. Si cierras esta pestaña, la llamada termina.",
+    "start": "Hablar con Antigravity",
+    "stop": "Finalizar llamada",
+    "checking": "Comprobando la suscripción de Google y abriendo el modo de voz…",
+    "active": "Antigravity está escuchando.",
+    "ended": "Llamada finalizada.",
+    "busy": "Ya hay una llamada con Antigravity abierta.",
+    "sign_in": "Vuelve a iniciar sesión con tu cuenta personal de Google en Antigravity e inténtalo de nuevo.",
+    "plan_required": "Esta cuenta no tiene una suscripción personal de Google AI compatible.",
+    "quota_exhausted": "Has agotado la cuota de Gemini incluida. Espera a que se renueve.",
+    "unavailable": "Antigravity no pudo iniciar la llamada. Comprueba el acceso al modo de voz, el micrófono y los altavoces en el cliente oficial.",
+    "update_cli": "Actualiza la CLI de Antigravity a una versión con voz en directo y ajustes por sesión.",
+    "missing_cli": "Instala la CLI de Antigravity en este equipo para hablar con tu suscripción.",
+    "audio_unavailable": "Antigravity necesita un micrófono y altavoces en este equipo.",
+    "local_only": "Abre Dodaios en el equipo que tiene el micrófono y los altavoces.",
+    "download": "Descargar la CLI de Antigravity"
+  },
   "custom_apis": {
     "connections_subtitle": "Tus servicios, disponibles para Dodaios y tus agentes.",
     "add_title": "Añadir un plugin",
@@ -287,6 +306,8 @@
     "close": "Cerrar",
     "nav_back": "Atrás",
     "nav_forward": "Adelante",
+    "sidebar_show": "Mostrar la barra lateral",
+    "sidebar_hide": "Ocultar la barra lateral",
     "nav_home": "Inicio"
   },
   "nav": {
@@ -871,7 +892,7 @@
     "pin_chat": "Fijar chat",
     "unpin_chat": "Desfijar chat",
     "terminals_empty": "Aún no hay ningún espacio de terminales. Inicia uno desde el menú de un proyecto.",
-    "pinned_empty": "Arrastra un chat aquí para fijarlo",
+    "menu_aria": "Menú de la barra lateral",
     "jarvis_tools": "Herramientas Dodaios",
     "more": "Más",
     "instance_dev_hint": "Instancia de desarrollo: una segunda copia de la app que puedes reiniciar libremente, con sus propios datos, puertos e icono. La app normal sigue funcionando al lado.",
@@ -1061,6 +1082,7 @@
     "delivery_delivered": "Entregado",
     "delivery_failed": "Error",
     "placeholder": "Pregunta lo que quieras…",
+    "placeholder_jarvis": "Pregunta lo que quieras, @ para mencionar, / para acciones",
     "placeholder_working": "«stop» para detener…",
     "empty_subtitle": "{name} con teclado: el mismo asistente que atiende el micrófono. El modelo que elijas es sobre lo que corre {name} en este chat.",
     "empty_subtitle_agent": "Un agente de código trabaja en los archivos de esta carpeta, no en tu memoria, tu wiki ni tu calendario. Elige un modelo. Luego pregunta.",
@@ -2259,7 +2281,7 @@
       "zoom_reset": "Restablecer el tamaño del texto",
       "app_zoom_in": "Acercar toda la aplicación",
       "app_zoom_out": "Alejar toda la aplicación",
-      "app_zoom_reset": "Restablecer el zoom de la aplicación al 100 %",
+      "app_zoom_reset": "Restablecer el zoom predeterminado de la aplicación",
       "open_overlay": "Abrir esta lista",
       "quick_switch": "Saltar rápido a cualquier sección",
       "ide_menu": "Menú de teclas del IDE agéntico (pulsa dos veces para enviarlo al panel)"
@@ -3589,7 +3611,7 @@
       "level_label": "Tamaño actual",
       "in_label": "Acercar",
       "out_label": "Alejar",
-      "reset_label": "Volver al 100 %",
+      "reset_label": "Volver al tamaño predeterminado",
       "reset_button": "Restablecer",
       "problem_typing_key": "Esta tecla sola haría zoom cada vez que la escribes. Añade Ctrl, Alt o Command, o usa una tecla de función como F9.",
       "problem_os_reserved": "La tecla Windows pertenece al sistema (Windows + Más abre la lupa). Elige una combinación con Ctrl o Alt.",

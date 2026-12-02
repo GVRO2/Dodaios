@@ -40,6 +40,15 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from dodaios.agent_chat.devin_store import (
+    DevinFolderTrust as DevinFolderTrust,
+)
+from dodaios.agent_chat.devin_store import (
+    DevinStoreMixin,
+)
+from dodaios.agent_chat.devin_store import (
+    DevinThreadState as DevinThreadState,
+)
 from dodaios.agent_chat.events import CLEARED_KIND, is_transient, now_ms, shown_text
 from dodaios.agent_chat.permissions import PLAN_MODES as _PLAN_MODES
 
@@ -184,6 +193,24 @@ CREATE TABLE IF NOT EXISTS devin_folder_trust (
     settings_digest TEXT NOT NULL,
     trusted_ms      INTEGER NOT NULL
 );
+-- Verified pull requests a coding thread opened (and their last known GitHub
+-- status), persisted so sidebar icons survive restarts, cache eviction, branch
+-- deletion and CLI transcript rotation. Only pull requests proven to belong
+-- to the thread are stored.
+CREATE TABLE IF NOT EXISTS agent_chat_thread_prs (
+    session_id  TEXT NOT NULL,
+    repo        TEXT NOT NULL,
+    number      INTEGER NOT NULL,
+    url         TEXT NOT NULL,
+    branch      TEXT NOT NULL DEFAULT '',
+    state       TEXT NOT NULL DEFAULT '',
+    title       TEXT NOT NULL DEFAULT '',
+    additions   INTEGER NOT NULL DEFAULT 0,
+    deletions   INTEGER NOT NULL DEFAULT 0,
+    status_json TEXT NOT NULL DEFAULT '{}',
+    updated_ms  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (session_id, repo, number)
+);
 """
 
 _VOICE_DEDUP_KEEP_MS: Final[int] = 30 * 24 * 3600 * 1000
@@ -280,30 +307,6 @@ class AgentChatSession:
         return asdict(self)
 
 
-@dataclass(frozen=True, slots=True)
-class DevinThreadState:
-    """Durable Devin choices for one chat, without prompts or credentials."""
-
-    session_id: str
-    mode: str = "ask"
-    cloud_session_id: str = ""
-    cloud_url: str = ""
-    cloud_end_confirmed_ms: int = 0
-    history_choice: str = ""
-    history_decided_through_seq: int = 0
-    cloud_git_consent_digest: str = ""
-    updated_ms: int = 0
-
-
-@dataclass(frozen=True, slots=True)
-class DevinFolderTrust:
-    """A folder trust decision bound to the exact project-settings digest."""
-
-    folder_key: str
-    settings_digest: str
-    trusted_ms: int
-
-
 def _title_from(text: str) -> str:
     line = " ".join((text or "").split())
     if len(line) > _TITLE_MAX_CHARS:
@@ -328,7 +331,7 @@ def _snippet(text: str, needle: str) -> str:
     return ("…" if start else "") + line[start:end].strip() + ("…" if end < len(line) else "")
 
 
-class AgentChatStore:
+class AgentChatStore(DevinStoreMixin):
     """Sessions + event log. ``db_path=":memory:"`` for tests."""
 
     def __init__(self, db_path: str | Path = ":memory:") -> None:
@@ -394,7 +397,8 @@ class AgentChatStore:
             # The sidebar's order key; an old row takes its newest message's
             # time, or its creation time when it has none.
             self._conn.execute(
-                "ALTER TABLE agent_chat_sessions ADD COLUMN last_message_ms INTEGER NOT NULL DEFAULT 0"
+                "ALTER TABLE agent_chat_sessions ADD COLUMN "
+                "last_message_ms INTEGER NOT NULL DEFAULT 0"
             )
             self._conn.execute(
                 "UPDATE agent_chat_sessions SET last_message_ms = COALESCE(("
@@ -722,7 +726,8 @@ class AgentChatStore:
                 "json_extract(e.payload, '$.text') AS text "
                 "FROM agent_chat_events e JOIN agent_chat_sessions s "
                 "ON s.session_id = e.session_id "
-                "WHERE s.surface = ? AND e.kind IN ('user_message', 'agent_message', 'assistant_text') "
+                "WHERE s.surface = ? "
+                "AND e.kind IN ('user_message', 'agent_message', 'assistant_text') "
                 # A cleared conversation is found by what was said since.
                 "AND e.seq >= s.cleared_seq "
                 f"AND s.{_NOT_A_SIDE_THREAD} "
@@ -1053,6 +1058,7 @@ class AgentChatStore:
                 "agent_chat_side_threads",
                 "agent_chat_provider_conversations",
                 "devin_thread_state",
+                "agent_chat_thread_prs",
             ):
                 self._conn.execute(
                     f"DELETE FROM {table} WHERE session_id = ?",  # noqa: S608 - fixed names
@@ -1064,148 +1070,6 @@ class AgentChatStore:
         # The lead's recorded turns of this chat go with it (never raises).
         lead_turns.forget_session(session_id)
         return cur.rowcount > 0
-
-    # ------------------------------------------------------------ Devin state
-
-    @staticmethod
-    def _devin_state_from_row(row: sqlite3.Row | None, session_id: str) -> DevinThreadState:
-        if row is None:
-            return DevinThreadState(session_id=session_id)
-        return DevinThreadState(
-            session_id=str(row["session_id"]),
-            mode=str(row["mode"]),
-            cloud_session_id=str(row["cloud_session_id"]),
-            cloud_url=str(row["cloud_url"]),
-            cloud_end_confirmed_ms=int(row["cloud_end_confirmed_ms"]),
-            history_choice=str(row["history_choice"]),
-            history_decided_through_seq=int(row["history_decided_through_seq"]),
-            cloud_git_consent_digest=str(row["cloud_git_consent_digest"]),
-            updated_ms=int(row["updated_ms"]),
-        )
-
-    def devin_thread_state(self, session_id: str) -> DevinThreadState:
-        """Return durable Devin state, using the documented defaults when absent."""
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT * FROM devin_thread_state WHERE session_id = ?", (session_id,)
-            ).fetchone()
-        return self._devin_state_from_row(row, session_id)
-
-    def save_devin_thread_state(
-        self,
-        session_id: str,
-        *,
-        mode: str | None = None,
-        cloud_session_id: str | None = None,
-        cloud_url: str | None = None,
-        cloud_end_confirmed_ms: int | None = None,
-        history_choice: str | None = None,
-        history_decided_through_seq: int | None = None,
-        cloud_git_consent_digest: str | None = None,
-    ) -> DevinThreadState:
-        """Upsert supplied fields without inferring an end for a cloud session."""
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT * FROM devin_thread_state WHERE session_id = ?", (session_id,)
-            ).fetchone()
-            current = self._devin_state_from_row(row, session_id)
-            updated = DevinThreadState(
-                session_id=session_id,
-                mode=mode if mode is not None else current.mode,
-                cloud_session_id=(
-                    cloud_session_id if cloud_session_id is not None else current.cloud_session_id
-                ),
-                cloud_url=cloud_url if cloud_url is not None else current.cloud_url,
-                cloud_end_confirmed_ms=(
-                    cloud_end_confirmed_ms
-                    if cloud_end_confirmed_ms is not None
-                    else current.cloud_end_confirmed_ms
-                ),
-                history_choice=(
-                    history_choice if history_choice is not None else current.history_choice
-                ),
-                history_decided_through_seq=(
-                    history_decided_through_seq
-                    if history_decided_through_seq is not None
-                    else current.history_decided_through_seq
-                ),
-                cloud_git_consent_digest=(
-                    cloud_git_consent_digest
-                    if cloud_git_consent_digest is not None
-                    else current.cloud_git_consent_digest
-                ),
-                updated_ms=now_ms(),
-            )
-            self._conn.execute(
-                "INSERT INTO devin_thread_state "
-                "(session_id, mode, cloud_session_id, cloud_url, cloud_end_confirmed_ms, "
-                "history_choice, history_decided_through_seq, cloud_git_consent_digest, "
-                "updated_ms) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(session_id) DO UPDATE SET "
-                "mode = excluded.mode, cloud_session_id = excluded.cloud_session_id, "
-                "cloud_url = excluded.cloud_url, "
-                "cloud_end_confirmed_ms = excluded.cloud_end_confirmed_ms, "
-                "history_choice = excluded.history_choice, "
-                "history_decided_through_seq = excluded.history_decided_through_seq, "
-                "cloud_git_consent_digest = excluded.cloud_git_consent_digest, "
-                "updated_ms = excluded.updated_ms",
-                (
-                    updated.session_id,
-                    updated.mode,
-                    updated.cloud_session_id,
-                    updated.cloud_url,
-                    updated.cloud_end_confirmed_ms,
-                    updated.history_choice,
-                    updated.history_decided_through_seq,
-                    updated.cloud_git_consent_digest,
-                    updated.updated_ms,
-                ),
-            )
-            self._conn.commit()
-        return updated
-
-    def confirm_devin_cloud_end(self, session_id: str, *, confirmed_ms: int | None = None) -> None:
-        """Record an end only after the remote provider explicitly confirms it."""
-        self.save_devin_thread_state(
-            session_id,
-            cloud_end_confirmed_ms=confirmed_ms if confirmed_ms is not None else now_ms(),
-        )
-
-    def devin_folder_trust(self, folder_key: str) -> DevinFolderTrust | None:
-        """Return the exact settings digest previously trusted for a folder key."""
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT folder_key, settings_digest, trusted_ms FROM devin_folder_trust "
-                "WHERE folder_key = ?",
-                (folder_key,),
-            ).fetchone()
-        if row is None:
-            return None
-        return DevinFolderTrust(
-            folder_key=str(row["folder_key"]),
-            settings_digest=str(row["settings_digest"]),
-            trusted_ms=int(row["trusted_ms"]),
-        )
-
-    def save_devin_folder_trust(
-        self, folder_key: str, settings_digest: str, *, trusted_ms: int | None = None
-    ) -> DevinFolderTrust:
-        """Upsert a trust decision for exactly one project-settings digest."""
-        trust = DevinFolderTrust(
-            folder_key=folder_key,
-            settings_digest=settings_digest,
-            trusted_ms=trusted_ms if trusted_ms is not None else now_ms(),
-        )
-        with self._lock:
-            self._conn.execute(
-                "INSERT INTO devin_folder_trust (folder_key, settings_digest, trusted_ms) "
-                "VALUES (?, ?, ?) ON CONFLICT(folder_key) DO UPDATE SET "
-                "settings_digest = excluded.settings_digest, trusted_ms = excluded.trusted_ms",
-                (trust.folder_key, trust.settings_digest, trust.trusted_ms),
-            )
-            self._conn.commit()
-        return trust
 
     # -------------------------------------------------------- thread owners
 
@@ -1354,6 +1218,9 @@ class AgentChatStore:
                 self._conn.execute(
                     "DELETE FROM agent_chat_provider_conversations WHERE session_id = ?",
                     (session_id,),
+                )
+                self._conn.execute(
+                    "DELETE FROM agent_chat_thread_prs WHERE session_id = ?", (session_id,)
                 )
             else:
                 self._conn.execute(
@@ -1832,6 +1699,180 @@ class AgentChatStore:
                 (session_id,),
             ).fetchone()
         return int(row["seq"] or 0) if row else 0
+
+    # --------------------------------------------------------- verified PRs
+
+    def list_thread_prs(self, session_id: str) -> list[dict[str, Any]]:
+        """Verified pull requests persisted for ``session_id``, newest updated first."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT repo, number, url, branch, state, title, additions, deletions, "
+                "status_json, updated_ms "
+                "FROM agent_chat_thread_prs WHERE session_id = ? "
+                "ORDER BY updated_ms DESC, number DESC",
+                (session_id,),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            parsed: dict[str, Any] = {}
+            raw = row["status_json"]
+            if raw:
+                try:
+                    loaded = json.loads(raw)
+                    if isinstance(loaded, dict):
+                        parsed = loaded
+                except (TypeError, ValueError) as exc:
+                    log.debug(
+                        "agent_chat: corrupt status_json for %s #%s: %s",
+                        session_id,
+                        row["number"],
+                        exc,
+                    )
+            parsed.setdefault("repo", str(row["repo"]))
+            parsed.setdefault("number", int(row["number"]))
+            parsed.setdefault("url", str(row["url"]))
+            parsed.setdefault("branch", str(row["branch"] or ""))
+            parsed.setdefault("state", str(row["state"] or ""))
+            parsed.setdefault("title", str(row["title"] or ""))
+            parsed.setdefault("additions", int(row["additions"] or 0))
+            parsed.setdefault("deletions", int(row["deletions"] or 0))
+            parsed["owned"] = True
+            parsed["published"] = True
+            parsed["others"] = []
+            parsed["more"] = 0
+            out.append(parsed)
+        return out
+
+    @staticmethod
+    def _normalize_thread_pr(
+        item: Any,
+    ) -> tuple[str, int, str, str, str, str, int, int, str] | None:
+        """Validate one verified PR dict into its column tuple, or None if invalid."""
+        if not isinstance(item, dict) or not item.get("owned") or not item.get("published"):
+            return None
+        number = item.get("number")
+        state = str(item.get("state") or "")
+        repo = str(item.get("repo") or "").strip()
+        url = str(item.get("url") or "").strip()
+        valid_states = {"draft", "open", "queued", "merged", "closed"}
+        if (
+            not isinstance(number, int)
+            or isinstance(number, bool)
+            or number <= 0
+            or state not in valid_states
+            or not repo
+            or not url
+        ):
+            return None
+        branch = str(item.get("branch") or "")
+        title = str(item.get("title") or "")
+        additions = int(item.get("additions") or 0)
+        deletions = int(item.get("deletions") or 0)
+        flat = {
+            **item,
+            "repo": repo,
+            "number": number,
+            "url": url,
+            "branch": branch,
+            "state": state,
+            "title": title,
+            "additions": additions,
+            "deletions": deletions,
+            "owned": True,
+            "published": True,
+            "others": [],
+            "more": 0,
+        }
+        return (
+            repo,
+            number,
+            url,
+            branch,
+            state,
+            title,
+            additions,
+            deletions,
+            json.dumps(flat, ensure_ascii=False, sort_keys=True),
+        )
+
+    def save_thread_prs(self, session_id: str, items: Sequence[dict[str, Any]]) -> None:
+        """Persist verified pull request associations for ``session_id``.
+
+        Only verified pull request rows (owned, published, numbered, non-branch)
+        are stored. Existing rows are never removed on a partial or failing read,
+        and identical rows are skipped so idle polls never write to SQLite.
+        """
+        cleaned: list[tuple[str, int, str, str, str, str, int, int, str]] = []
+        seen: set[tuple[str, int]] = set()
+        for item in items:
+            row = self._normalize_thread_pr(item)
+            if row is None:
+                continue
+            key = (row[0].casefold(), row[1])
+            if key not in seen:
+                seen.add(key)
+                cleaned.append(row)
+        if not cleaned:
+            return
+        ts_ms = now_ms()
+        with self._lock:
+            existing_rows = self._conn.execute(
+                "SELECT repo, number, url, branch, state, title, additions, deletions "
+                "FROM agent_chat_thread_prs WHERE session_id = ?",
+                (session_id,),
+            ).fetchall()
+            existing = {
+                (str(r["repo"]).casefold(), int(r["number"])): (
+                    str(r["repo"]),
+                    str(r["url"]),
+                    str(r["branch"] or ""),
+                    str(r["state"] or ""),
+                    str(r["title"] or ""),
+                    int(r["additions"] or 0),
+                    int(r["deletions"] or 0),
+                )
+                for r in existing_rows
+            }
+            changed = False
+            for repo, number, url, branch, state, title, additions, deletions, blob in cleaned:
+                prev = existing.get((repo.casefold(), number))
+                if prev is not None and prev[1:] == (
+                    url,
+                    branch,
+                    state,
+                    title,
+                    additions,
+                    deletions,
+                ):
+                    continue
+                stored_repo = prev[0] if prev is not None else repo
+                self._conn.execute(
+                    "INSERT INTO agent_chat_thread_prs "
+                    "(session_id, repo, number, url, branch, state, title, additions, deletions, "
+                    "status_json, updated_ms) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT(session_id, repo, number) DO UPDATE SET "
+                    "url = excluded.url, branch = excluded.branch, state = excluded.state, "
+                    "title = excluded.title, additions = excluded.additions, "
+                    "deletions = excluded.deletions, status_json = excluded.status_json, "
+                    "updated_ms = excluded.updated_ms",
+                    (
+                        session_id,
+                        stored_repo,
+                        number,
+                        url,
+                        branch,
+                        state,
+                        title,
+                        additions,
+                        deletions,
+                        blob,
+                        ts_ms,
+                    ),
+                )
+                changed = True
+            if changed:
+                self._conn.commit()
 
     def latest_turn_window(self, session_id: str) -> tuple[int, int]:
         """Where a reader of the newest turn starts: ``(floor_seq, turns_before)``.

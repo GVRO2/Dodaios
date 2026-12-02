@@ -2,9 +2,7 @@ import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import { AlertCircle, ChevronDown, Mic, MicOff, Phone, Settings2, SlidersHorizontal, Volume2, VolumeX, X } from "lucide-react";
 
 import { useVoiceCall } from "@/components/agentic/useVoiceCall";
-import { VoiceGlow } from "@/components/home/VoiceGlow";
 import { useSpokenCursor } from "@/components/home/useSpokenCursor";
-import { LookSlot } from "@/components/looks/LookSlot";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useStickToBottom } from "@/hooks/useStickToBottom";
 import { fill, useT } from "@/i18n";
@@ -28,7 +26,7 @@ const STATUS_KEY: Record<VoiceState, string> = {
 };
 
 const WINDOW =
-  "call-window pointer-events-auto mb-2.5 flex flex-col overflow-hidden rounded-[18px] bg-card/95 backdrop-blur-md";
+  "call-window pointer-events-auto mb-2.5 flex flex-col overflow-hidden rounded-[16px] bg-card";
 
 const ICON_BUTTON =
   "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-secondary/80 text-muted-foreground transition-colors hover:bg-surface-raised hover:text-foreground disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -175,7 +173,7 @@ function FocusedTranscriptLine({
       )}
       {item.live && !reading && (
         <span
-          className="call-brand-ink ml-1 inline-block h-[0.95em] w-0.5 translate-y-0.5 animate-pulse bg-current motion-reduce:animate-none"
+          className="call-accent-ink ml-1 inline-block h-[0.95em] w-0.5 translate-y-0.5 animate-pulse bg-current motion-reduce:animate-none"
           aria-hidden
         />
       )}
@@ -187,8 +185,8 @@ function FocusedTranscriptLine({
  * The docked voice call card, sitting cleanly in-flow above the composer.
  *
  * It never overlaps the conversation scroll area above it: the chat timeline
- * shrinks to make room while the call runs, and the card and composer sit
- * together inside a warm Dodaios-gold ambient glow.
+ * shrinks to make room while the call runs, and the card docks cleanly right
+ * above the composer without any background glow.
  *
  * The header tracks the active speaker (`You` or the assistant) alongside the
  * elapsed timer and compact controls (mic mute, speaker mute, voice picker,
@@ -310,9 +308,8 @@ export function CallWindow() {
         aria-label={t("notify.urgent_ring_title")}
         className={WINDOW}
       >
-        <VoiceGlow active={false} palette="brand" className="h-[62%] opacity-70" />
         <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-6 py-5 text-center">
-          <Phone className="call-brand-ink h-6 w-6 animate-pulse" aria-hidden />
+          <Phone className="call-accent-ink h-6 w-6 animate-pulse" aria-hidden />
           <p className="text-sm font-semibold text-foreground-strong">
             {ringing.agent ? `${ringing.agent}: ` : ""}
             {t("notify.urgent_ring_title")}
@@ -371,7 +368,6 @@ export function CallWindow() {
     endedAt.current = 0;
     return (
       <section data-testid="call-window" data-state="failed" role="region" aria-label={label} className={WINDOW}>
-        <VoiceGlow active={false} palette="brand" className="h-[58%] opacity-55" />
         <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-6 py-5 text-center" role="alert">
           <span className="flex h-9 w-9 items-center justify-center rounded-full bg-destructive/15 text-destructive">
             <AlertCircle className="h-4.5 w-4.5" aria-hidden />
@@ -428,23 +424,13 @@ export function CallWindow() {
       aria-label={label}
       className={WINDOW}
     >
-      {/* Dodaios-gold voice-reactive aurora rising softly behind the lower edge. */}
-      <LookSlot state={shown} className="absolute inset-x-0 bottom-0 h-[58%] w-full">
-        <VoiceGlow
-          active={active}
-          thinking={shown === "thinking" || shown === "connecting"}
-          palette="brand"
-          className="h-full opacity-75"
-        />
-      </LookSlot>
-
       <header className="relative flex items-center justify-between gap-3 border-b border-border/60 px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           {focused.speaker === "user" ? (
             <Mic
               className={cn(
                 "h-3.5 w-3.5 shrink-0",
-                !ended && !muted ? "call-brand-ink" : "text-muted-foreground",
+                !ended && !muted ? "call-accent-ink" : "text-muted-foreground",
               )}
               aria-hidden
             />
