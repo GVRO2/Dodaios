@@ -356,7 +356,9 @@ class OpenAIChatPolishClient:
             "stream": False,
             # Spend the budget on visible text, not hidden reasoning; an
             # optional hint, dropped by the retry if the server rejects it.
-            "reasoning_effort": "low",
+            "reasoning_effort": (
+                "none" if self._family.id == "ollama" else "low"
+            ),
         }
         data = await self._post(payload, timeout_s=timeout_s)
         _record_openai_usage(self._family.id, self._model, data.get("usage"))
