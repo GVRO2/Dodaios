@@ -1091,3 +1091,46 @@ def test_devin_a_quota_the_plan_hides_is_not_drawn(
     )
     usage = agent_usage.read_usage(_account("devin", tmp_path, builtin=True))
     assert [w.kind for w in usage.windows] == ["weekly"]
+
+
+# ------------------------------------------------------------ antigravity
+
+
+def test_antigravity_usage_is_unified_in_agent_usage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from dodaios.google_cli import usage as google_usage
+
+    account = _account("antigravity", tmp_path, builtin=True)
+    assert agent_usage.supports_usage("antigravity") is True
+
+    monkeypatch.setattr(google_usage, "seat", lambda: None)
+    assert agent_usage.read_usage(account).status == "signed_out"
+
+    live = agent_usage.AccountUsage(
+        account_id=google_usage.ACCOUNT_ID,
+        platform=google_usage.PLATFORM,
+        status="ok",
+        windows=(
+            agent_usage.UsageWindow(
+                kind="session",
+                percent=14.0,
+                severity="normal",
+                window_minutes=300,
+            ),
+        ),
+        source="live",
+        as_of=1000.0,
+    )
+    reads = iter([None, live])
+    monkeypatch.setattr(google_usage, "seat", lambda: SimpleNamespace(account=account))
+    monkeypatch.setattr(google_usage, "reading", lambda: next(reads))
+
+    # First read while background refresh is warming up is not cached for the full TTL.
+    warming = agent_usage.collect([account])[account.id]
+    assert warming.status == "unavailable"
+    ready = agent_usage.collect([account])[account.id]
+    assert ready.status == "ok" and ready.source == "live"
+    assert ready.windows[0].percent == 14.0

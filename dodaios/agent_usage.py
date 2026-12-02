@@ -1636,6 +1636,41 @@ def _devin_usage(account: AgentAccount) -> AccountUsage:
     )
 
 
+def _antigravity_usage(account: AgentAccount) -> AccountUsage:
+    """Read Google Antigravity plan limits via ``google_cli.usage``.
+
+    ``google_cli.usage`` runs ``agy -p /usage`` on its own background thread
+    with an isolated home, so this call never blocks or spawns synchronously.
+    """
+    from dodaios.google_cli import usage as google_usage
+
+    if google_usage.seat() is None:
+        return AccountUsage(
+            account_id=account.id,
+            platform=account.platform,
+            status="signed_out",
+            message="Antigravity is not signed in.",
+        )
+    found = google_usage.reading()
+    if found is None:
+        return AccountUsage(
+            account_id=account.id,
+            platform=account.platform,
+            status="unavailable",
+            message="Reading Antigravity's limits.",
+        )
+    return AccountUsage(
+        account_id=account.id,
+        platform=account.platform,
+        status=found.status,
+        windows=found.windows,
+        source=found.source,
+        as_of=found.as_of,
+        message=found.message,
+        plan=found.plan,
+    )
+
+
 def _generic_usage(account: AgentAccount) -> AccountUsage:
     """The answer for a CLI this build has no usage reader for.
 
@@ -1665,6 +1700,7 @@ _READERS: dict[str, Any] = {
     "codex": _codex_usage,
     "grok-build": _grok_build_usage,
     "devin": _devin_usage,
+    "antigravity": _antigravity_usage,
 }
 
 
@@ -1726,7 +1762,10 @@ def collect(
         ) as pool:
             fresh = list(pool.map(read_usage, pending))
         for account, usage in zip(pending, fresh, strict=True):
-            _CACHE.put(account, usage)
+            # Antigravity owns its own background refresh; avoid caching transient
+            # warm-up or signed-out states for the full TTL.
+            if account.platform != "antigravity" or usage.status == "ok":
+                _CACHE.put(account, usage)
             results[account.id] = usage
     return results
 

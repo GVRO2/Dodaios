@@ -771,6 +771,8 @@ _USAGE_PLATFORMS: Final[dict[str, str]] = {
     "claude-cli": "claude",
     "codex-cli": "codex",
     "grok-cli": "grok-build",
+    "devin-cli": "devin",
+    "agy-cli": "antigravity",
 }
 
 
