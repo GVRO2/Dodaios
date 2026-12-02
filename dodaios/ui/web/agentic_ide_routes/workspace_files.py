@@ -745,7 +745,11 @@ async def grant_outside_file(
     except (OSError, RuntimeError, ValueError) as exc:
         # EditError is a ValueError too. One answer for every refusal.
         raise _r.HTTPException(status_code=404, detail="That file is unavailable.") from exc
-    _r.log.info("Agentic IDE editor: opened path workspace=%s path=%s", workspace_id, opened["path"])
+    _r.log.info(
+        "Agentic IDE editor: opened path workspace=%s path=%s",
+        workspace_id,
+        opened["path"],
+    )
     return {"workspace_id": workspace_id, **opened}
 
 
