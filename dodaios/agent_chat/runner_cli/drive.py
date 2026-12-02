@@ -341,7 +341,7 @@ async def _run_cli_once(
                 # A chat can start before the model picker has loaded its catalog.
                 # Resolve the installed CLI's effort ladder off the event loop so
                 # newly available models keep the required model/effort pairing.
-                await asyncio.to_thread(_rc.read_agy_models, required_model=session.model)
+                await asyncio.to_thread(_rc.read_agy_models_for_turn, session.model)
             plan: CliPlan
             if planner is None:
                 from dodaios.agent_chat.runner_acp import plan_runtime_turn
@@ -695,7 +695,15 @@ async def _drive_cli(
     if plan.acp is not None:
         state: Any = plan.acp
         translate: Any = None
+        # A planner does not know the turn it plans for.
+        state.turn_id = state.turn_id or handle.turn_id
         state.run = run_tag(proc)
+        if state.on_commands is None:
+            from dodaios.agent_chat import typeahead as _typeahead
+
+            state.on_commands = lambda cmds, _r=runner, _cwd=handle.session.cwd: (
+                _typeahead.remember_cli_commands(_r, _cwd, cmds)
+            )
     else:
         make_state, translate = _SHAPES[plan.shape]
         state = make_state(handle.turn_id, vendor_session)
@@ -1188,7 +1196,7 @@ async def _drive_cli(
                     reason = handshake_reason(runner, _rc._ACP_HANDSHAKE_TIMEOUT_S)
                     break
                 continue
-            if now - activity[0] > _rc._ACP_IDLE_TIMEOUT_S:
+            if acp.idle_limit and now - activity[0] > _rc._ACP_IDLE_TIMEOUT_S:
                 from dodaios.agent_chat.turn_errors import stall_reason
 
                 # The runtime's display name, and a hint when a local model is

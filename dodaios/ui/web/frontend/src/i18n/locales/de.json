@@ -338,6 +338,8 @@
     "pets": "Meine Pets",
     "self_build": "Für dich gebaut",
     "self_improvement": "Selbstverbesserung",
+    "folio": "Folio",
+    "factory": "Fabrik",
     "notifications": "Benachrichtigungen",
     "phone": "Telefon"
   },
@@ -817,7 +819,6 @@
       "today": "Heute",
       "tomorrow": "Morgen"
     },
-    "mode_ide": "IDE",
     "automations": "Automationen",
     "automations_empty": "Noch keine. Bitte Dodaios, eine einzurichten.",
     "routines": "Routinen",
@@ -860,11 +861,17 @@
     "wake_word": "Weckwort",
     "files_empty": "Noch keine Dateien.",
     "skills_all": "Alle Skills",
-    "mode_aria": "Unterhaltung oder Agentic IDE",
+    "assistant_working": "Arbeitet",
+    "assistant_new": "Neues im Gespräch",
+    "assistant_panel_show": "Panel des Assistenten einblenden",
+    "assistant_panel_hide": "Panel des Assistenten ausblenden",
+    "terminals": "Terminals",
     "pinned": "Angeheftet",
     "recent": "Letzte",
     "pin_chat": "Chat anheften",
     "unpin_chat": "Chat lösen",
+    "terminals_empty": "Noch kein Terminal-Arbeitsbereich. Starte einen über das Menü eines Projekts.",
+    "pinned_empty": "Zieh einen Chat hierher, um ihn anzuheften",
     "jarvis_tools": "Dodaios Tools",
     "more": "Mehr",
     "instance_dev_hint": "Dev-Instanz — eine zweite, frei neustartbare Kopie der App mit eigenen Daten, Ports und eigenem Icon. Die normale App läuft daneben weiter.",
@@ -928,7 +935,6 @@
     "realtime_transport_offer_unsupported": "Dieses Fenster kann die WebRTC-Verbindung für den Abo-Transport nicht aufbauen. Nutze stattdessen einen API-Realtime-Anbieter.",
     "realtime_transport_socket_unreachable": "Der Kanal für den Abo-Transport war nicht erreichbar. Starte die App neu und versuche es erneut.",
     "resize_hint": "Ziehen, um die Seitenleiste anzupassen — Doppelklick setzt sie zurück",
-    "ide_navigation": "IDE-Navigation",
     "workspace_options": "Workspace-Optionen",
     "open_conversation_failed": "Unterhaltung konnte nicht geöffnet werden"
   },
@@ -1077,6 +1083,8 @@
     "search_models": "Modelle suchen …",
     "no_models": "Keine Modelle gefunden",
     "older_models": "Ältere Modelle",
+    "model_reorder": "Zum Sortieren ziehen (Alt+Pfeil hoch/runter)",
+    "model_order_reset": "Modell-Reihenfolge zurücksetzen",
     "favorites": "Favoriten",
     "favorites_empty": "Markiere ein Modell mit dem Stern, um es hier zu behalten",
     "favorite_add": "Zu Favoriten hinzufügen",
@@ -2246,9 +2254,7 @@
     "hint_open": "Öffnen",
     "hint_close": "Schließen",
     "terminal_grid": "Terminal-Raster",
-    "sidebar_placeholder": "{name} durchsuchen",
     "sidebar_search": "Suchen",
-    "inline_hint": "↑ ↓ auswählen · Enter öffnen · Esc schließen",
     "group_chats": "Chats",
     "group_recent_chats": "Letzte Chats",
     "group_terminals": "Terminals",
@@ -9379,12 +9385,10 @@
       },
       "columns": {
         "building": "In Arbeit",
-        "checks": "Prüfungen",
-        "review": "Im Review",
-        "ready": "Bereit"
+        "waiting": "Wartet",
+        "needs": "Braucht dich",
+        "ready": "Fertig"
       },
-      "active_count": "{count} arbeiten",
-      "resting": "Ruhend · {count}",
       "view": {
         "aria": "Agenten anzeigen als",
         "board": "Board",
@@ -9397,9 +9401,9 @@
       },
       "column_empty": {
         "building": "Kein Agent arbeitet gerade.",
-        "checks": "Es laufen keine Prüfungen.",
-        "review": "Nichts wartet auf ein Review.",
-        "ready": "Nichts ist bereit zum Mergen."
+        "waiting": "Kein Agent wartet gerade.",
+        "needs": "Nichts braucht dich.",
+        "ready": "Noch kein Agent ist fertig."
       },
       "status": {
         "working": "Arbeitet",
@@ -9416,7 +9420,14 @@
         "mergeable": "Bereit zum Mergen",
         "queued": "In der Merge-Warteschlange",
         "merged": "Gemergt",
-        "closed": "Geschlossen"
+        "closed": "Geschlossen",
+        "waiting": "Wartet",
+        "waiting_for": "Wartet: {task}",
+        "waiting_for_many": "Wartet auf {count} Aufgaben",
+        "needs_plan": "Plan zum Prüfen",
+        "needs_access": "Braucht Zugang",
+        "auto_merge": "Wird automatisch gemergt",
+        "open": "Pull Request offen"
       },
       "finished": "Abgeschlossen",
       "show_older": "{count} ältere anzeigen",
@@ -9979,6 +9990,7 @@
     "workspace_actions_for": "Workspace-Aktionen für {target}",
     "workspace_actions": "Workspace-Aktionen",
     "create_workspace": "Workspace erstellen",
+    "new_terminal_workspace": "Neuer Terminal-Arbeitsbereich",
     "open_in": "In {editor} öffnen",
     "not_installed": "Nicht installiert",
     "open_on": "Auf {target} öffnen",
@@ -10741,11 +10753,7 @@
       "hint": "Der Code dieses Agenten: {code}. Klicken zum Kopieren, dann Dodaios geben.",
       "copy_failed": "Der Code ließ sich nicht kopieren: {code}"
     },
-    "layout_grid": "Terminal-Raster",
     "layout_threads": "Threads",
-    "layout_aria": "IDE-Layout",
-    "layout_chat_short": "Chat",
-    "layout_grid_short": "Grid",
     "terminal_needs_folder": "Das Terminal braucht einen Projektordner",
     "hide_terminal": "Terminal ausblenden",
     "show_terminal": "Terminal anzeigen",
@@ -10772,8 +10780,8 @@
     "hint_after_turn": "nach diesem Durchlauf",
     "agent_model_aria": "Coding-Agent und Modell",
     "agent_picker_actions": "Agent-Optionen",
-    "favorite_agents": "Favorisierte Agents",
-    "favorite_agents_empty": "Schalte den Sternfilter aus. Per Rechtsklick kannst du dann einen Agent zu den Favoriten hinzufügen.",
+    "favorite_agents": "Nur Favoriten",
+    "favorite_agents_empty": "Schalte den Sternfilter aus. Dann kannst du ein Modell mit dem Stern markieren oder einen Agent per Rechtsklick zu den Favoriten hinzufügen.",
     "hidden_agents": "Ausgeblendete Agents",
     "hide_agent": "Agent ausblenden",
     "restore_agent": "Agent einblenden",
@@ -10977,6 +10985,12 @@
         "autocompact": "Reserve fürs Zusammenfassen",
         "free": "Frei"
       }
+    },
+    "pane": {
+      "label": "Terminal-Agent: {agent}",
+      "show_in_grid": "Im Grid anzeigen",
+      "close": "Zurück zum Chat (der Agent läuft weiter)",
+      "gone": "Dieser Terminal-Agent wurde geschlossen."
     }
   },
   "plan_review": {

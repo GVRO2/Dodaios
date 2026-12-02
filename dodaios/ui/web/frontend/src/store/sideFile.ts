@@ -20,6 +20,10 @@ export interface SideFile {
   line?: number;
   /** An HTML page no web browser can show: the tab opens on its static preview. */
   preview?: boolean;
+  /** Resolve references written in a chat answer, including folders. */
+  fromChat?: boolean;
+  /** Folder to return to after opening an entry from its listing. */
+  parent?: SideFile;
 }
 
 interface SideFileState {

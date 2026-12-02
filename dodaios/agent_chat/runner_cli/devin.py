@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Final
 from urllib.parse import urlsplit, urlunsplit
 
+from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.devin_acp import DevinAcpTurn, DevinThreadSettings
 from dodaios.agent_chat.devin_gates import (
     DevinFolderGate,
@@ -17,9 +18,21 @@ from dodaios.agent_chat.devin_gates import (
     check_local_devin_folder,
 )
 from dodaios.agent_chat.events import make_event
-from dodaios.agent_chat.runner_cli.base import CliPlan, CliUnavailable
+from dodaios.agent_chat.runner_cli.base import (
+    CLI_BINARIES,
+    CliPlan,
+    CliUnavailable,
+    _behind_shim,
+)
 from dodaios.workspace import devin_cli
 from dodaios.workspace.devin_cli import resolve_devin_binary
+
+
+def devin_argv_prefix() -> list[str]:
+    binary = _rc._which(*CLI_BINARIES["devin-cli"])
+    if not binary:
+        raise CliUnavailable("Devin (devin) is not installed or not on PATH.")
+    return _behind_shim(binary, "devin")
 
 _LOCAL: Final[str] = "devin-cli"
 _CLOUD: Final[str] = "devin-cloud-cli"

@@ -255,6 +255,11 @@ describe("agent-chat store surfaces", () => {
     };
     expect(joinProviderOptions([provider], [])[0].connected).toBe(true);
     expect(joinProviderOptions([{ ...provider, api_key_set: false }], [])[0].connected).toBe(false);
+    // A CLI whose login the catalog tells; without that word, installed is enough.
+    const cli = { ...provider, runner: "devin-cli", cli_installed: true };
+    expect(joinProviderOptions([cli], [])[0].connected).toBe(true);
+    expect(joinProviderOptions([{ ...cli, signed_in: true }], [])[0].connected).toBe(true);
+    expect(joinProviderOptions([{ ...cli, signed_in: false }], [])[0].connected).toBe(false);
   });
 
   it("marks both Devin rows connected only when their shared sign-in is ready", () => {

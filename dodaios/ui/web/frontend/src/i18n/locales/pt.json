@@ -338,6 +338,8 @@
     "pets": "Os meus Pets",
     "self_build": "Feito para si",
     "self_improvement": "Automelhoria",
+    "folio": "Folio",
+    "factory": "Fábrica",
     "notifications": "Notificações",
     "phone": "Telefone"
   },
@@ -817,7 +819,6 @@
       "today": "Hoje",
       "tomorrow": "Amanhã"
     },
-    "mode_ide": "IDE",
     "automations": "Automações",
     "automations_empty": "Ainda nenhuma. Peça ao Dodaios para criar uma.",
     "routines": "Rotinas",
@@ -860,11 +861,17 @@
     "wake_word": "Palavra de ativação",
     "files_empty": "Ainda não há arquivos.",
     "skills_all": "Todas as skills",
-    "mode_aria": "Conversa ou Agentic IDE",
+    "assistant_working": "A trabalhar",
+    "assistant_new": "Novidades na conversa",
+    "assistant_panel_show": "Mostrar o painel do assistente",
+    "assistant_panel_hide": "Ocultar o painel do assistente",
+    "terminals": "Terminais",
     "pinned": "Afixados",
     "recent": "Recentes",
     "pin_chat": "Afixar chat",
     "unpin_chat": "Desafixar chat",
+    "terminals_empty": "Ainda não há nenhum espaço de terminais. Inicia um a partir do menu de um projeto.",
+    "pinned_empty": "Arrasta um chat para aqui para o afixar",
     "jarvis_tools": "Ferramentas Dodaios",
     "more": "Mais",
     "instance_dev_hint": "Instância de desenvolvimento — uma segunda cópia da aplicação, que pode ser reiniciada à vontade, com dados, portas e ícone próprios. A aplicação normal continua a correr ao lado.",
@@ -928,7 +935,6 @@
     "realtime_transport_offer_unsupported": "Esta janela não consegue criar a ligação WebRTC de que o transporte da subscrição precisa. Usa antes um fornecedor Realtime por API.",
     "realtime_transport_socket_unreachable": "Não foi possível contactar o canal de transporte da subscrição. Reinicia a aplicação e tenta novamente.",
     "resize_hint": "Arrasta para redimensionar a barra lateral — duplo clique para repor",
-    "ide_navigation": "Navegação do IDE",
     "workspace_options": "Opções do espaço de trabalho",
     "open_conversation_failed": "Não foi possível abrir a conversa"
   },
@@ -1077,6 +1083,8 @@
     "search_models": "Pesquisar modelos…",
     "no_models": "Nenhum modelo encontrado",
     "older_models": "Modelos mais antigos",
+    "model_reorder": "Arrasta para reordenar (Alt+Cima/Baixo)",
+    "model_order_reset": "Repor a ordem dos modelos",
     "favorites": "Favoritos",
     "favorites_empty": "Marca um modelo com estrela para o manter aqui",
     "favorite_add": "Adicionar aos favoritos",
@@ -2246,9 +2254,7 @@
     "hint_open": "Abrir",
     "hint_close": "Fechar",
     "terminal_grid": "Grelha de terminais",
-    "sidebar_placeholder": "Pesquisar {name}",
     "sidebar_search": "Pesquisar",
-    "inline_hint": "↑ ↓ para escolher · Enter para abrir · Esc para fechar",
     "group_chats": "Chats",
     "group_recent_chats": "Chats recentes",
     "group_terminals": "Terminais",
@@ -9379,12 +9385,10 @@
       },
       "columns": {
         "building": "Em construção",
-        "checks": "Verificações",
-        "review": "Em revisão",
+        "waiting": "À espera",
+        "needs": "Precisa de ti",
         "ready": "Pronto"
       },
-      "active_count": "{count} trabalhando",
-      "resting": "Inativos · {count}",
       "view": {
         "aria": "Mostrar os agentes como",
         "board": "Quadro",
@@ -9396,10 +9400,10 @@
         "unavailable": "Este computador não consegue desenhar a vista 3D. O quadro mostra os mesmos agentes."
       },
       "column_empty": {
-        "building": "Nenhum agente está a construir.",
-        "checks": "Não há verificações a correr.",
-        "review": "Nada espera uma revisão.",
-        "ready": "Nada está pronto para fundir."
+        "building": "Nenhum agente está a trabalhar.",
+        "waiting": "Nenhum agente está à espera.",
+        "needs": "Nada precisa de ti.",
+        "ready": "Nenhum agente terminou ainda."
       },
       "status": {
         "working": "A trabalhar",
@@ -9416,7 +9420,14 @@
         "mergeable": "Pode ser fundido",
         "queued": "Na fila de fusão",
         "merged": "Fundido",
-        "closed": "Fechado"
+        "closed": "Fechado",
+        "waiting": "À espera",
+        "waiting_for": "À espera: {task}",
+        "waiting_for_many": "À espera de {count} tarefas",
+        "needs_plan": "Plano para rever",
+        "needs_access": "Precisa de acesso",
+        "auto_merge": "Funde-se automaticamente",
+        "open": "Pull request aberto"
       },
       "finished": "Concluídos",
       "show_older": "Mostrar {count} mais antigos",
@@ -9979,6 +9990,7 @@
     "workspace_actions_for": "Ações do workspace {target}",
     "workspace_actions": "Ações do workspace",
     "create_workspace": "Criar workspace",
+    "new_terminal_workspace": "Novo espaço de terminais",
     "open_in": "Abrir no {editor}",
     "not_installed": "Não instalado",
     "open_on": "Abrir em {target}",
@@ -10741,11 +10753,7 @@
       "hint": "O código deste agente: {code}. Clique para copiar e dê-o ao Dodaios.",
       "copy_failed": "Não foi possível copiar o código: {code}"
     },
-    "layout_grid": "Grelha de terminais",
     "layout_threads": "Threads",
-    "layout_aria": "Disposição do IDE",
-    "layout_chat_short": "Chat",
-    "layout_grid_short": "Grelha",
     "terminal_needs_folder": "O terminal precisa de uma pasta de projeto",
     "hide_terminal": "Ocultar terminal",
     "show_terminal": "Mostrar terminal",
@@ -10772,8 +10780,8 @@
     "hint_after_turn": "depois deste turno",
     "agent_model_aria": "Agente de programação e modelo",
     "agent_picker_actions": "Opções do agente",
-    "favorite_agents": "Agentes favoritos",
-    "favorite_agents_empty": "Desativa o filtro de favoritos e clica com o botão direito num agente para o adicionar.",
+    "favorite_agents": "Só favoritos",
+    "favorite_agents_empty": "Desativa o filtro de favoritos e marca um modelo com estrela, ou clica com o botão direito num agente para o adicionar.",
     "hidden_agents": "Agentes ocultos",
     "hide_agent": "Ocultar agente",
     "restore_agent": "Mostrar agente",
@@ -10977,6 +10985,12 @@
         "autocompact": "Reserva para resumir",
         "free": "Livre"
       }
+    },
+    "pane": {
+      "label": "Agente de terminal: {agent}",
+      "show_in_grid": "Mostrar na grelha",
+      "close": "Voltar ao chat (o agente continua a funcionar)",
+      "gone": "Este agente de terminal foi fechado."
     }
   },
   "plan_review": {

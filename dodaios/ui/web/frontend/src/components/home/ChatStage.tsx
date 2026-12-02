@@ -27,6 +27,7 @@ import { fill, useT } from "@/i18n";
 import { folderLeaf } from "@/lib/folderPath";
 import { useHistoryPolling } from "@/hooks/useHistoryPolling";
 import { FolderCode } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 // The one-time introduction after setup (components/onboarding/conversation):
 // it shows only while the backend says it is due, else the greeting.
@@ -38,16 +39,15 @@ const CallWindow = lazy(() =>
 );
 
 /**
- * The running call's window (components/home/CallWindow), hung on the top
- * edge of whatever wraps it: the composer, so the window stands on it. It
- * shows for every call, however it was started, the wake word and the call
- * hotkey included. Over a composer the window leaves the microphone switch
- * and the hang-up to the composer's own row.
+ * The running call's docked card (components/home/CallWindow), sitting
+ * cleanly in-flow above the composer so the conversation above is never
+ * overlapped. It shows for every call, however it was started, the wake word
+ * and the call hotkey included.
  */
-function CallSlot({ composerControls = false }: { composerControls?: boolean }) {
+function CallSlot() {
   const callLive = useEventStore((s) => Boolean(s.voiceState) && s.voiceState !== "idle" && s.voiceState !== "error");
   // Asked for at the click, or ended on a problem that still has to be read.
-  const waiting = useHomeStore((s) => s.callPending || s.callProblem !== null);
+  const waiting = useHomeStore((s) => s.callPending || s.callProblem !== null || s.ringing !== null);
   // Starting a call can keep the window busy for seconds; the code is fetched
   // beforehand so the call window is there the moment it is needed.
   useEffect(() => {
@@ -61,7 +61,31 @@ function CallSlot({ composerControls = false }: { composerControls?: boolean }) 
   useEffect(() => {
     if (callLive || waiting) setShown(true);
   }, [callLive, waiting]);
-  return shown || callLive || waiting ? <Suspense fallback={null}><CallWindow composerControls={composerControls} /></Suspense> : null;
+  return shown || callLive || waiting ? <Suspense fallback={null}><CallWindow /></Suspense> : null;
+}
+
+/**
+ * Wraps the docked call card and the composer in one shared Dodaios-gold
+ * ambient aura while a call is active, keeping both elements cleanly in-flow
+ * beneath the conversation scroll area.
+ */
+function CallDock({ children, className }: { children: ReactNode; className?: string }) {
+  const voiceState = useEventStore((s) => s.voiceState) ?? "idle";
+  const pending = useHomeStore((s) => s.callPending);
+  const ringing = useHomeStore((s) => s.ringing !== null);
+  const live = Boolean(voiceState) && voiceState !== "idle" && voiceState !== "error";
+  const active = live || pending || ringing;
+  const state = live ? voiceState : pending ? "connecting" : ringing ? "ringing" : "idle";
+  return (
+    <div
+      className={className}
+      data-call-active={active ? "true" : undefined}
+      data-call-state={active ? state : undefined}
+    >
+      <div className="call-dock-aura" aria-hidden />
+      <div className="selection-text-only relative z-10">{children}</div>
+    </div>
+  );
 }
 
 /**
@@ -306,8 +330,8 @@ function ChatStageContent() {
     return (
       <div className="relative flex min-h-0 flex-1 flex-col">
         <VoiceThreadStage />
-        {/* No composer here: the call window stands on the stage's foot. */}
-        <div className="relative mx-auto mb-4 w-full max-w-[720px]"><CallSlot /></div>
+        {/* No composer here: the call card docks cleanly at the stage's foot. */}
+        <CallDock className="call-dock mx-auto mb-4 w-full max-w-[720px] px-6"><CallSlot /></CallDock>
       </div>
     );
   }
@@ -327,13 +351,13 @@ function ChatStageContent() {
         </div>
         {/* The composer's ground paints no selection (index.css,
             .selection-text-only): WebKit filled it grey around the box. */}
-        <div className="selection-text-only relative w-full max-w-[720px] px-6 pb-5 pt-2">
-          <CallSlot composerControls />
+        <CallDock className="call-dock selection-text-only relative w-full max-w-[720px] px-6 pb-5 pt-2">
+          <CallSlot />
           {/* The digits make way while the pointer is on the composer. */}
           <div data-binary-field-off className="selection-text-only">
             <AgentComposer autoFocus />
           </div>
-        </div>
+        </CallDock>
       </div>
     );
   }
@@ -356,7 +380,10 @@ function ChatStageContent() {
         <div
           ref={columnRef}
           data-select-all
-          className="relative mx-auto flex w-full max-w-[720px] flex-col gap-6 px-6 pb-6 pt-8"
+          className={cn(
+            "relative mx-auto flex w-full max-w-[720px] flex-col gap-6 px-6 pb-6",
+            isJarvis ? "pt-20" : "pt-8",
+          )}
         >
           <AgentTimeline
             items={items}
@@ -382,11 +409,11 @@ function ChatStageContent() {
       {/* A selection reaching the composer left a grey band across the
           ground under it in WebKit; this box only lays out, so it paints no
           selection (index.css, .selection-text-only). */}
-      <div className="selection-text-only relative w-full max-w-[720px] px-6 pb-5 pt-2">
+      <CallDock className="call-dock selection-text-only relative w-full max-w-[720px] px-6 pb-5 pt-2">
         {!atEnd && <ScrollToEndButton onClick={jumpToEnd} testId="chat-scroll-end" />}
-        {isJarvis && <CallSlot composerControls />}
+        {isJarvis && <CallSlot />}
         <AgentComposer />
-      </div>
+      </CallDock>
     </div>
   );
 }

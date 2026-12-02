@@ -246,7 +246,6 @@ _DEVIN: Final[tuple[PermissionMode, ...]] = (
 )
 
 _DEVIN_RUNNERS: Final[frozenset[str]] = frozenset({"devin-cli", "devin-cloud-cli"})
-
 _API: Final[tuple[PermissionMode, ...]] = (
     PermissionMode(
         "ask",

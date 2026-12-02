@@ -886,6 +886,7 @@ export function ThreadComposer({
         <AgentModelPicker providers={providers} liveModels={liveModels} draft={draft}
           lockedProvider={agentLocked ? draft.provider : null} subagentModel={subagentModel}
           lockedHint={teamMember ? undefined : t("ide_threads.hint_after_turn")}
+          onOpen={() => chat.getState().refreshCatalog()}
           onPick={(nextProvider, model) => void pick(nextProvider !== draft.provider ? { provider: nextProvider, model } : { model })} />
         <DevinInstallOffer providers={providers} onInstalled={() => void chat.getState().loadCatalog()} />
         <EffortPicker provider={provider} draft={draft} liveModels={liveModels} separated

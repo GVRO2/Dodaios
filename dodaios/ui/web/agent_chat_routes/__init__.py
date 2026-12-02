@@ -35,6 +35,9 @@ Prefix ``/api/agent-chat``:
     GET    /check-folder?path=               does the folder exist / is it a directory
     GET    /typeahead?trigger=&surface=&provider=&cwd=&q=
                                              what the composer lists after "/", "@" or "$"
+    GET    /factory/orders?limit=            each coding thread's current order (Factory)
+    GET    /factory/orders/{id}/artifacts/{aid}  one file an order produced
+    GET    /factory/orders/{id}/file?path=   one file an order changed
 
 The service lives on ``app.state.agent_chat`` (built in ``server.py``); a
 missing service answers 503 like every other optional subsystem.
@@ -51,6 +54,7 @@ from dodaios.agent_chat.service import resolve_runner  # noqa: E402,F401
 from dodaios.ui.web.agent_chat_routes import (  # noqa: E402
     catalog,
     devin,
+    factory,
     files,
     lead,
     prompts,
@@ -85,6 +89,11 @@ from dodaios.ui.web.agent_chat_routes.common import (  # noqa: E402,F401
     _health_cache,
     _service_from_state,
     log,
+)
+from dodaios.ui.web.agent_chat_routes.factory import (  # noqa: E402,F401
+    get_factory_artifact,
+    get_factory_file,
+    list_factory_orders,
 )
 from dodaios.ui.web.agent_chat_routes.files import (  # noqa: E402,F401
     _folder_check,
@@ -246,3 +255,4 @@ router.include_router(queue.router)
 router.include_router(prompts.router)
 router.include_router(files.router)
 router.include_router(devin.router)
+router.include_router(factory.router)

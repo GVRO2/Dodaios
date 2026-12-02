@@ -127,6 +127,8 @@ export type LocaleChunk =
   | "memory"
   | "self_build"
   | "self_improvement"
+  | "folio"
+  | "factory"
   | "trust"
   | "voice"
   | "node_editors";
@@ -260,6 +262,14 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     zh: () => import("./locales/self_build/zh.json"),
     pt: () => import("./locales/self_build/pt.json"),
   },
+  // Factory: the walkable works. Its signs, consoles and handheld are all in this chunk.
+  factory: {
+    en: () => import("./locales/factory/en.json"),
+    de: () => import("./locales/factory/de.json"),
+    es: () => import("./locales/factory/es.json"),
+    zh: () => import("./locales/factory/zh.json"),
+    pt: () => import("./locales/factory/pt.json"),
+  },
   // Self-improvement: what the assistant measured and changed in itself, opened from its nav row.
   self_improvement: {
     en: () => import("./locales/self_improvement/en.json"),
@@ -267,6 +277,14 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     es: () => import("./locales/self_improvement/es.json"),
     zh: () => import("./locales/self_improvement/zh.json"),
     pt: () => import("./locales/self_improvement/pt.json"),
+  },
+  // Folio: the proposals, runs and reviews of the build loop, opened from its rail icon.
+  folio: {
+    en: () => import("./locales/folio/en.json"),
+    de: () => import("./locales/folio/de.json"),
+    es: () => import("./locales/folio/es.json"),
+    zh: () => import("./locales/folio/zh.json"),
+    pt: () => import("./locales/folio/pt.json"),
   },
   // Settings → Trust and privacy: the rules page and the "what it knows" overview.
   // The nav label and the undo toast ride in the startup bundle (`trust.*` in

@@ -338,6 +338,8 @@
     "pets": "My Pets",
     "self_build": "Built for you",
     "self_improvement": "Self-improvement",
+    "folio": "Folio",
+    "factory": "Factory",
     "notifications": "Notifications",
     "phone": "Phone"
   },
@@ -817,7 +819,6 @@
       "today": "Today",
       "tomorrow": "Tomorrow"
     },
-    "mode_ide": "IDE",
     "automations": "Automations",
     "automations_empty": "None yet. Ask Dodaios to set one up.",
     "routines": "Routines",
@@ -860,11 +861,17 @@
     "wake_word": "Wake word",
     "files_empty": "No files yet.",
     "skills_all": "All skills",
-    "mode_aria": "Conversation or Agentic IDE",
+    "assistant_working": "Working",
+    "assistant_new": "New in the conversation",
+    "assistant_panel_show": "Show the assistant's panel",
+    "assistant_panel_hide": "Hide the assistant's panel",
+    "terminals": "Terminals",
     "pinned": "Pinned",
     "recent": "Recent",
     "pin_chat": "Pin chat",
     "unpin_chat": "Unpin chat",
+    "terminals_empty": "No terminal workspace yet. Start one from a project's menu.",
+    "pinned_empty": "Drag a chat here to pin it",
     "jarvis_tools": "Dodaios Tools",
     "more": "More",
     "instance_dev_hint": "Dev instance — a second, freely restartable copy of the app with its own data, ports and icon. The regular app keeps running beside it.",
@@ -928,7 +935,6 @@
     "realtime_transport_offer_unsupported": "This window cannot create the WebRTC connection the subscription transport needs. Use an API Realtime provider instead.",
     "realtime_transport_socket_unreachable": "The subscription transport channel could not be reached. Restart the app, then try again.",
     "resize_hint": "Drag to resize the sidebar — double-click to reset",
-    "ide_navigation": "IDE navigation",
     "workspace_options": "Workspace options",
     "open_conversation_failed": "Could not open conversation"
   },
@@ -1077,6 +1083,8 @@
     "search_models": "Search models…",
     "no_models": "No models found",
     "older_models": "Older models",
+    "model_reorder": "Drag to reorder (Alt+Up/Down)",
+    "model_order_reset": "Reset model order",
     "favorites": "Favorites",
     "favorites_empty": "Star a model to keep it here",
     "favorite_add": "Add to favorites",
@@ -2246,9 +2254,7 @@
     "hint_open": "Open",
     "hint_close": "Close",
     "terminal_grid": "Terminal grid",
-    "sidebar_placeholder": "Search {name}",
     "sidebar_search": "Search",
-    "inline_hint": "↑ ↓ to choose · Enter to open · Esc to close",
     "group_chats": "Chats",
     "group_recent_chats": "Recent chats",
     "group_terminals": "Terminals",
@@ -9379,12 +9385,10 @@
       },
       "columns": {
         "building": "Building",
-        "checks": "Checks",
-        "review": "In review",
+        "waiting": "Waiting",
+        "needs": "Needs you",
         "ready": "Ready"
       },
-      "active_count": "{count} working",
-      "resting": "Idle · {count}",
       "view": {
         "aria": "Show the agents as",
         "board": "Board",
@@ -9396,10 +9400,10 @@
         "unavailable": "This computer cannot draw the 3D view. The board shows the same agents."
       },
       "column_empty": {
-        "building": "No agent is building.",
-        "checks": "No checks are running.",
-        "review": "Nothing waits for a review.",
-        "ready": "Nothing is ready to merge."
+        "building": "No agent is working.",
+        "waiting": "No agent is waiting.",
+        "needs": "Nothing needs you.",
+        "ready": "No agent is done yet."
       },
       "status": {
         "working": "Working",
@@ -9416,7 +9420,14 @@
         "mergeable": "Mergeable",
         "queued": "In merge queue",
         "merged": "Merged",
-        "closed": "Closed"
+        "closed": "Closed",
+        "waiting": "Waiting",
+        "waiting_for": "Waiting: {task}",
+        "waiting_for_many": "Waiting for {count} tasks",
+        "needs_plan": "Plan to review",
+        "needs_access": "Needs access",
+        "auto_merge": "Merges by itself",
+        "open": "Pull request open"
       },
       "finished": "Finished",
       "show_older": "Show {count} older",
@@ -9979,6 +9990,7 @@
     "workspace_actions_for": "Workspace actions for {target}",
     "workspace_actions": "Workspace actions",
     "create_workspace": "Create workspace",
+    "new_terminal_workspace": "New terminal workspace",
     "open_in": "Open in {editor}",
     "not_installed": "Not installed",
     "open_on": "Open on {target}",
@@ -10741,11 +10753,7 @@
       "hint": "This agent's code: {code}. Click to copy it, then give it to Dodaios.",
       "copy_failed": "The code could not be copied: {code}"
     },
-    "layout_grid": "Terminal grid",
     "layout_threads": "Threads",
-    "layout_aria": "IDE layout",
-    "layout_chat_short": "Chat",
-    "layout_grid_short": "Grid",
     "terminal_needs_folder": "Terminal needs a project folder",
     "hide_terminal": "Hide terminal",
     "show_terminal": "Show terminal",
@@ -10772,8 +10780,8 @@
     "hint_after_turn": "after this turn",
     "agent_model_aria": "Coding agent and model",
     "agent_picker_actions": "Agent options",
-    "favorite_agents": "Favorite agents",
-    "favorite_agents_empty": "Turn off the star filter, then right-click an agent to add it to favorites.",
+    "favorite_agents": "Favorites only",
+    "favorite_agents_empty": "Turn off the star filter, then star a model or right-click an agent to add it to favorites.",
     "hidden_agents": "Hidden agents",
     "hide_agent": "Hide agent",
     "restore_agent": "Show agent",
@@ -10977,6 +10985,12 @@
         "autocompact": "Reserve for summarizing",
         "free": "Free"
       }
+    },
+    "pane": {
+      "label": "Terminal agent: {agent}",
+      "show_in_grid": "Show in the grid",
+      "close": "Back to the chat (the agent keeps running)",
+      "gone": "This terminal agent was closed."
     }
   },
   "plan_review": {

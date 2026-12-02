@@ -25,6 +25,8 @@ import { projectIdFor, rememberedSeat, useThreadChat, useThreadChatStore } from 
 import { TeamThreadView } from "./team/TeamThreadView";
 
 const NO_ITEMS: TimelineItem[] = [];
+/** Fallback when an older catalog omits `subagent_discovery` on provider rows. */
+const DISCOVERY_FALLBACK_RUNNERS = new Set(["codex-cli", "agy-cli", "opencode-cli", "grok-cli"]);
 
 /**
  * The IDE's thread layout: one conversation with a coding agent at a time.
@@ -51,6 +53,8 @@ export function ThreadView({ onScreen, column }: {
     () => (column ? { projectId: column.projectId, sessionId: column.sessionId } : picked),
     [column?.projectId, column?.sessionId, picked],
   );
+  // A terminal agent in front of this thread: the side panel and the drawer are on its folder.
+  const covered = useIdeThreadsStore((state) => state.pane !== null);
   const projectOf = useIdeThreadsStore((state) => state.projectOf);
   const sidebarFocus = useIdeThreadsStore((state) => state.focusNonce);
   // A side column never takes the focus a sidebar click asks for.
@@ -105,15 +109,15 @@ export function ThreadView({ onScreen, column }: {
   }, [originatingProject]);
 
   // The terminal drawer and its caption toggle open shells in this folder.
-  useEffect(() => { if (!column) useThreadTerminalsStore.getState().setFolder(folder); }, [column, folder]);
+  useEffect(() => { if (!column && !covered) useThreadTerminalsStore.getState().setFolder(folder); }, [column, covered, folder]);
   // The side panel (Folder, Changes, Search, Git, editor) shows this thread's
   // folder, not whatever workspace the grid has in front.
   const openWorkspaces = useIdeChatStore((state) => state.workspaces);
   const projectName = project?.name ?? "";
   useEffect(() => {
-    if (column) return;
+    if (column || covered) return;
     useIdeChatStore.getState().setThreadWorkspace(threadPanelWorkspace(folder, projectName, openWorkspaces));
-  }, [column, folder, projectName, openWorkspaces]);
+  }, [column, covered, folder, projectName, openWorkspaces]);
   useEffect(() => (column ? undefined : () => useIdeChatStore.getState().setThreadWorkspace(null)), [column]);
 
   // Keep the store on what the sidebar picked. A draft's first message
@@ -223,11 +227,17 @@ export function ThreadView({ onScreen, column }: {
   }, [isDraft, activeSessionId, lastError]);
 
   const running = timeline.items.some((item) => item.type === "turn" && item.status === "running");
-  // Codex streams the main agent only; its sub-agents' steps come from its own files.
-  const codexThread = Boolean(session && catalog?.providers.find((row) => row.id === session.provider)?.runner === "codex-cli");
+  // CLIs whose sub-agent steps live in disk transcripts rather than the main stream
+  // (Codex, Antigravity, OpenCode, Grok Build) are polled via `/sessions/{id}/subagents`.
+  const discoversSubagents = Boolean(
+    session && (sessionRow?.subagent_discovery ?? DISCOVERY_FALLBACK_RUNNERS.has(sessionRunner)),
+  );
   useEffect(() => {
     const id = selection.sessionId;
-    if (!codexThread || !id || !onScreen) return;
+    if (!discoversSubagents || !id || !onScreen) {
+      setDiscovered((prev) => (prev && prev.sessionId !== id ? null : prev));
+      return;
+    }
     let stopped = false;
     const load = () => {
       fetchDiscoveredAgents(id)
@@ -241,7 +251,7 @@ export function ThreadView({ onScreen, column }: {
       stopped = true;
       if (timer !== undefined) window.clearInterval(timer);
     };
-  }, [codexThread, selection.sessionId, running, onScreen]);
+  }, [discoversSubagents, selection.sessionId, running, onScreen]);
   // The store still holds the thread left behind until it opens the picked one: never show that.
   const timelineItems = selection.sessionId && activeSessionId !== selection.sessionId ? NO_ITEMS : timeline.items;
   const items = useMemo(() => {

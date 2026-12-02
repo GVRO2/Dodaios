@@ -45,6 +45,7 @@ At most :data:`MAX_SERVED` calls are answered in one replay.
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import json
 import logging
@@ -76,6 +77,8 @@ HALT_POLL_S: Final[float] = 0.5
 #: Why a replay cut by a halt has no move (a void result, never kept for reuse).
 HALTED: Final = "stopped: the backend let go of the round"
 _TEXT_KEEP: Final = 400
+#: How much of a failed replay's reason is kept (the store keeps 500 of a result).
+_ERROR_KEEP: Final = 300
 #: Calls one replay answers at most (look-ups and the brief kit together).
 MAX_SERVED: Final[int] = 4
 #: The CLI's own tools that read the disk as it is now: not offered in a replay that
@@ -120,6 +123,29 @@ def _lines(stream: IO[bytes], out: queue.Queue[bytes | None]) -> None:
         out.put(None)
 
 
+def _ends(text: str, room: int) -> str:
+    """``text`` in ``room`` characters: its start and its end.
+
+    A CLI names the cause last ("... failed to initialize: <server>: <why>"), so a
+    cut at the front alone kept the part that is the same for every failure.
+    """
+    if len(text) <= room:
+        return text
+    head = room // 3
+    return f"{text[:head]} ... {text[len(text) - (room - head - 5) :]}"
+
+
+def _keep_last(stream: IO[bytes], said: collections.deque[str]) -> None:
+    """Read the CLI's error output to its end (a full pipe would stop it); keep the last lines."""
+    try:
+        for raw in iter(stream.readline, b""):
+            text = raw.decode("utf-8", errors="replace").strip()
+            if text:
+                said.append(text)
+    except (OSError, ValueError):  # the pipe closed under the reader: the run is over
+        log.debug("replay: the CLI's error output closed", exc_info=True)
+
+
 #: The CLI's own tools that change files. A replay never offers them, whatever the
 #: person's settings allow: the first move is taken from the stream, but under
 #: ``bypassPermissions`` the CLI would carry such a call out before it is stopped.
@@ -145,11 +171,14 @@ class Replay:
         halted: Callable[[], bool] | None = None,
         cwd: Path | None = None,
     ) -> None:
+        # Every path in full. The CLI starts the tool server in the replay's folder,
+        # not in the app's, and a data folder named relative to the app (``data``,
+        # the default) is not there: the server then finds no tool list and ends.
         #: The lead's tool list as :mod:`replay_tools` reads it.
-        self.tools_file = Path(tools_file)
-        self.scratch = Path(scratch)
+        self.tools_file = Path(tools_file).absolute()
+        self.scratch = Path(scratch).absolute()
         #: The empty folder every replay works in.
-        self.cwd = Path(cwd) if cwd is not None else self.scratch / "cwd"
+        self.cwd = Path(cwd).absolute() if cwd is not None else self.scratch / "cwd"
         self.env = dict(env)
         self._prefix = list(argv_prefix) if argv_prefix is not None else None
         #: How the replay's tool server is started (a test may start a stand-in).
@@ -197,18 +226,19 @@ class Replay:
         return os.pathsep.join(p for p in (code, self.env.get("PYTHONPATH", "")) if p)
 
     def _popen(self, argv: list[str], stdin: Any) -> subprocess.Popen[bytes]:
-        from dodaios.core.process_utils import child_argv, child_creationflags
+        from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
-        # A replay runs while the person is away; it yields the CPU when they need it,
-        # and the CLI's own children (its tool server) inherit the lower priority.
-        flags = child_creationflags(background=True)
+        # Normal priority, unlike the round's intake: a replay is a paid call with a
+        # time limit and needs little CPU. Below normal, a busy machine gave the CLI
+        # no time at all (docs/self-improvement.md, "A round stays light").
+        flags = NO_WINDOW_CREATIONFLAGS
         return subprocess.Popen(  # noqa: S603 - the CLI's own argv, built by the subclass
-            child_argv(argv, background=True),
+            argv,
             cwd=self.cwd,
             env=self.env,
             stdin=stdin,
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             creationflags=flags,
         )
 
@@ -225,6 +255,9 @@ class Replay:
         """
         out: queue.Queue[bytes | None] = queue.Queue()
         threading.Thread(target=_lines, args=(proc.stdout, out), daemon=True).start()
+        said: collections.deque[str] = collections.deque(maxlen=5)
+        errors = threading.Thread(target=_keep_last, args=(proc.stderr, said), daemon=True)
+        errors.start()
         try:
             if begin is not None:
                 begin()
@@ -240,7 +273,11 @@ class Replay:
                 except queue.Empty:  # nothing new yet: look at the halt and the deadline again
                     continue
                 if raw is None:
-                    return found.ended(proc.poll())
+                    # Its output is closed; its exit code and last words may take a moment.
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        proc.wait(timeout=2.0)
+                    errors.join(timeout=2.0)
+                    return found.ended(proc.poll(), said[-1] if said else "")
                 try:
                     obj = json.loads(raw.decode("utf-8", errors="replace"))
                 except ValueError:  # a line that is not JSON (a warning) says nothing of the move
@@ -481,8 +518,14 @@ class _FirstMove:
                 model=self.model,
             )
 
-    def ended(self, code: int | None) -> Move:
+    def note_error(self, text: str) -> None:
+        """An error the CLI reported. It is why there is no move only if none follows."""
+        self._error = text or self._error
+
+    def ended(self, code: int | None, said: str = "") -> Move:
+        """The CLI ended. ``said``: the last line of its error output."""
         if self.move is not None:
             return self.move
-        why = self._error or f"the CLI ended before a first move (exit {code})"
-        return Move(error=why[:300], model=self.model)
+        why = f"the CLI ended before a first move (exit {code})"
+        last = _ends(self._error or said, _ERROR_KEEP - len(why) - 2)
+        return Move(error=f"{why}: {last}" if last else why, model=self.model)

@@ -30,12 +30,7 @@ from dodaios import agent_accounts, agent_login_flow
 from dodaios.agent_accounts import MAX_LABEL_CHARS, AccountError, platforms
 from dodaios.agent_login_flow import GuidedLoginUnavailable
 from dodaios.core.interactive_terminal import InteractiveTerminalUnavailable
-from dodaios.google_cli.usage import (
-    GEMINI_ACCOUNT_ID,
-    GEMINI_DISPLAY_NAME,
-    GEMINI_PLATFORM,
-    gemini_seat,
-)
+from dodaios.google_cli import usage as google_usage
 
 log = logging.getLogger(__name__)
 
@@ -89,7 +84,7 @@ def _display_name(platform: str) -> str:
 
 def _collect() -> dict[str, Any]:
     """Every account of every platform, described, plus who is active."""
-    groups: list[dict[str, Any]] = [
+    groups = [
         {
             "platform": platform,
             # Sent so the UI renders whatever platforms this build has,
@@ -103,13 +98,13 @@ def _collect() -> dict[str, Any]:
         }
         for platform in platforms()
     ]
-    seat = gemini_seat()
+    seat = google_usage.seat()
     if seat is not None:
-        # A read-only row: Antigravity has no switchable seats, only limits.
+        # One login with limits and nothing to switch, so no account platform.
         groups.append(
             {
-                "platform": GEMINI_PLATFORM,
-                "display_name": GEMINI_DISPLAY_NAME,
+                "platform": seat.account.platform,
+                "display_name": _display_name(seat.account.platform),
                 "active_account": seat.account.id,
                 "accounts": [seat.to_dict()],
             }
@@ -132,12 +127,18 @@ def _usage(refresh: bool) -> dict[str, Any]:
     from dodaios import agent_usage
 
     accounts = agent_accounts.all_accounts()
-    seat = gemini_seat()
-    if seat is not None:
-        accounts = [*accounts, seat.account]
+    # Asked first: its run happens in the background, so it can already work
+    # while the other seats are read and never holds them up.
+    signed_in = google_usage.seat() is not None
+    google = google_usage.reading(refresh=refresh) if signed_in else None
     readings = agent_usage.collect(accounts, refresh=refresh)
+    rows = [readings[a.id].to_dict() for a in accounts if a.id in readings]
+    if google is not None:
+        rows.append(google.to_dict())
     return {
-        "accounts": [readings[a.id].to_dict() for a in accounts if a.id in readings],
+        "accounts": rows,
+        # A first reading is still under way: the panel asks again soon.
+        "pending": signed_in and google is None,
         # Told to the UI rather than agreed by convention, so the poll interval
         # follows the server's cache instead of a second number that has to be
         # kept in step with it by hand.
@@ -174,9 +175,9 @@ class ResetConsumeRequest(BaseModel):
 
 async def _reset_account(account_id: str) -> agent_accounts.AgentAccount:
     account = await asyncio.to_thread(agent_accounts.resolve, account_id)
-    if account is None and account_id == GEMINI_ACCOUNT_ID:
-        # The read-only Gemini row: no resets, answered as "unsupported".
-        seat = await asyncio.to_thread(gemini_seat)
+    if account is None and account_id == google_usage.ACCOUNT_ID:
+        # It has no earned resets; ``read_resets`` says so instead of a 404.
+        seat = await asyncio.to_thread(google_usage.seat)
         account = seat.account if seat is not None else None
     if account is None:
         raise HTTPException(status_code=404, detail="That account no longer exists.")

@@ -1,11 +1,9 @@
-import { panelWorkspace } from "@/store/ideChat";
-import { openOutsideFile } from "@/components/agentic/editor/editorApi";
+import { openOutsideFile, type OpenedPath } from "@/components/agentic/editor/editorApi";
 import { fetchTypeahead } from "@/lib/agentChatApi";
-import { openLocalPath } from "@/lib/openLocalPath";
-import { revealInExplorer } from "@/store/ideExplorer";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { absoluteFilePath, useSideFileStore } from "@/store/sideFile";
-import { matchProjectPath, type ProjectPathMatch } from "./projectPathMatch";
+import { panelWorkspace } from "../sidePanel/PanelWorkspaceContext";
+import { matchProjectPath } from "./projectPathMatch";
 
 /** A path with no drive, no leading slash and no `~`: an answer named it from some folder. */
 function isRelative(path: string): boolean {
@@ -25,7 +23,7 @@ const LOOKUP_LIMIT = 1000;
  * the thread's own folder, whichever workspace is open, and the server keeps
  * the listing warm.
  */
-async function findInProject(path: string, folder: string): Promise<ProjectPathMatch | null> {
+async function findInProject(path: string, folder: string): Promise<string | null> {
   const target = path.trim().replace(/\\/g, "/").replace(/\/+$/, "");
   const name = target.slice(target.lastIndexOf("/") + 1);
   if (!name) return null;
@@ -34,7 +32,7 @@ async function findInProject(path: string, folder: string): Promise<ProjectPathM
     // Folders come back as `path/`, which is how the match tells them from files.
     const entries = found.items.filter((item) => item.kind === "file" || item.kind === "folder").map((item) => item.value);
     const match = matchProjectPath(path, folder, entries);
-    return match ? { ...match, path: absoluteFilePath(match.path, folder) } : null;
+    return match ? absoluteFilePath(match.path, folder) : null;
   } catch {
     return null; // The lookup is a second chance; without it the path reads as missing.
   }
@@ -50,13 +48,40 @@ export type LocatedPath =
   | { kind: "none"; elsewhere: string | null };
 
 /**
- * Agents do not always name a file from the thread's folder. A relative path
- * that is not there as written is looked for in the project (the one file
- * whose path ends in it: `core/config.py` is `dodaios/core/config.py`), then
- * in the home folder (`Downloads\demo\clip.mp4`), before it reads as missing.
- *
- * Only a click calls this, so it may grant a file outside the project to the
- * panel, the same way a modifier-click on a terminal path does.
+ * Resolve a clicked chat path from the thread's folder. A relative path
+ * can also name a unique match deeper in the project, or a home-relative
+ * path such as Downloads/notes.md.
+ */
+export async function resolveChatPath(
+  workspaceId: string,
+  path: string,
+  folder: string,
+): Promise<{ target: OpenedPath; absolute: string }> {
+  const absolute = absoluteFilePath(path, folder);
+  const open = async (candidate: string) => {
+    const target = await openOutsideFile(workspaceId, candidate, true);
+    return { target, absolute: isRelative(target.path) ? candidate : target.path };
+  };
+  try {
+    return await open(absolute);
+  } catch (error) {
+    if (!isRelative(path) || !folder) throw error;
+  }
+  const inProject = await findInProject(path, folder);
+  if (inProject && inProject !== absolute) {
+    try {
+      return await open(inProject);
+    } catch {
+      // The project index can be stale. Try the home-relative name as well.
+    }
+  }
+  return open(`~/${path.trim().replace(/^\.[\\/]/, "").replace(/\\/g, "/")}`);
+}
+
+/**
+ * Locate a path an answer names from the thread's folder (for HTML link clicks
+ * and other callers that need to know whether a path is a file or directory
+ * before deciding where to open it).
  */
 export async function locatePath(path: string, folder: string): Promise<LocatedPath> {
   const absolute = absoluteFilePath(path, folder);
@@ -76,38 +101,19 @@ export async function locatePath(path: string, folder: string): Promise<LocatedP
 
   const written = await lookUp(absolute);
   if (written) return as(written, path);
-  // A project folder the open workspace has no tree for opens on the computer.
   let elsewhere = absolute;
   if (isRelative(path) && folder) {
     const inProject = await findInProject(path, folder);
-    const found = inProject ? await lookUp(inProject.path) : null;
-    if (inProject && found) return as(found, inProject.path);
-    if (inProject?.kind === "directory") elsewhere = inProject.path;
+    const found = inProject ? await lookUp(inProject) : null;
+    if (inProject && found) return as(found, inProject);
+    if (inProject) elsewhere = inProject;
     const home = `~/${path.trim().replace(/^\.[\\/]/, "").replace(/\\/g, "/")}`;
     const atHome = await lookUp(home);
-    // The server answers with the full path of a file outside the project.
     if (atHome) return as(atHome, isRelative(atHome.path) ? home : atHome.path);
   }
   return { kind: "none", elsewhere };
 }
 
-/**
- * Open a path a thread's answer names, beside the conversation: a file in the
- * side panel's File tab (at `line` when the answer named one), a folder of the
- * project in its Files tab. A folder elsewhere on the computer has no tree
- * here, so the file manager shows it. The File tab shows the path that was found.
- */
-export async function openPathBeside(path: string, folder: string, line?: number): Promise<void> {
-  const show = (shown = path) => useSideFileStore.getState().show({ path: shown, folder, diff: null, ...(line ? { line } : {}) });
-  const found = await locatePath(path, folder);
-  if (found.kind === "file") return show(found.shown);
-  if (found.kind === "folder") {
-    revealInExplorer({ workspaceId: found.workspaceId, path: found.path });
-    return;
-  }
-  // Not a file, and not a folder of the project: a folder elsewhere opens
-  // on the computer; anything else reads as unavailable in the File tab.
-  const { elsewhere } = found;
-  if (elsewhere && !/\.[A-Za-z0-9]{1,10}$/.test(elsewhere.replace(/[\\/]+$/, "")) && await openLocalPath(elsewhere)) return;
-  show();
+export function openPathBeside(path: string, folder: string, line?: number): void {
+  useSideFileStore.getState().show({ path, folder, diff: null, fromChat: true, line });
 }

@@ -328,8 +328,8 @@ with what it was.
 file is written (`dodaios/rsi/bench/at_commit.py`). The commit is read from the
 person's clone's own git objects: the paths and sizes from `git ls-tree`, a
 file's text from one `git cat-file --batch` process, a search from
-`git grep <commit>`. Every git process runs at low priority and without a lock,
-and the clone's working tree, index, branches and worktrees stay as they are.
+`git grep <commit>`. Every git process runs without a lock, and the clone's
+working tree, index, branches and worktrees stay as they are.
 The brief kit reads through the same seam the app uses (`repo_facts.RepoFiles`:
 in the app the folder on disk, here the commit), so it builds the same starting
 points and checks it would build on a checkout of that commit. What differs
@@ -380,8 +380,8 @@ the default mode, and also goes without the CLI's own reading tools: they would
 read the person's clone as it is today, merged change included. Only a call of
 the app's own server is ever answered; everything else stays refused and
 unrun. The replay's tool server runs the replay's own code (`PYTHONPATH`), not
-an installed copy of the app. The CLI starts at low priority, and its tool
-server inherits it.
+an installed copy of the app. The CLI and its tool server run at normal
+priority ("A round stays light" says why).
 
 **Cost and budget.** A task's cost is the lead's message and the brief, in
 tokens: the line under test rides in every message, the brief is what the
@@ -537,6 +537,29 @@ measured. There the checks above hold, and they ask about the switches only:
 `--strict-config` refuses `agents.max_depth` when a version no longer knows it,
 but nothing notices if it comes to mean something else.
 
+**The first two live rounds with it** (2026-11-30, 20:56, and 2026-12-01, 16:55)
+made three replays each, all for briefs. Each ended within seconds without a
+move, and the stop after three failures ended the round's replays. The cause:
+the app's data folder is `data` by default, relative to the app's own folder,
+and the replay handed that relative path of the tool list to its tool server.
+The CLI starts the server in the replay's folder. There the server found no
+tool list and ended, and the CLI gave up ("required MCP servers failed to
+initialize"). Every probe outside the app had named its files in full, so none
+of them showed it: not the stand-in with the round's tool list, programs,
+environment and folders, and not two real replays. The first round kept nothing
+of what the CLI said. The second kept the CLI's error, and with a relative data
+folder the stand-in then failed in the same words. A replay now makes every
+path it hands on absolute (`Replay.__init__`), and a test starts the real tool
+server from another folder than the one the paths were named in. A result
+without a move holds the exit code and the CLI's error, cut in the middle so
+that its end stays: the CLI names the cause last. The app's log gets only the
+part before the first colon. Until this fix no replay had finished in a live
+round.
+
+That round could not read the plan's usage either, so the 80 % and 20 % limits
+did not apply and only the fixed caps did. The usage endpoint answers in a shape
+the app did not read, and the older reading it fell back to was too old.
+
 What differs from the lead's own turn: the lead may have a shell, depending on
 the chat's permission mode, and the model is told about the read-only sandbox.
 Both arms of a comparison have the same limits, and a task whose right first
@@ -566,15 +589,16 @@ first_move and brief replays):
   stop a round): no call while any window is 80 % full, and no more than 20 %
   of a window spent in one round (`budget.BUDGET_SHARE`, measured from where
   the window stood at the round's first call);
+- an older reading never says that there is room, but it can say that there is
+  none: a window it shows at 80 % or more stops the round until that window
+  resets;
 - while they cannot be read: the fixed caps of before, 8 calls to build tasks
   (24 while too few tasks exist to decide on) and **40 replays**;
 - after **three failed replays in a row** (`budget.MAX_FAILED`, both kinds
   counted together) no replay starts in that round. The tasks that are left
-  wait for the next one, and the report says why. A failed replay says
-  nothing, may have been paid for, and can take up to 180 seconds. On
-  2026-11-30, with the CPU at 100 %, a Python that imports two modules took
-  1.3 seconds at normal priority and was not done after 90 seconds at the
-  lower priority a replay runs at;
+  wait for the next one, which then comes after two hours instead of twenty
+  (see "The learning round"), and the report says why. A failed replay says
+  nothing, may have been paid for, and can take up to 180 seconds;
 - and never more than **200 calls of one kind** in a round
   (`budget.CEILING_CALLS`), whatever the plan says. This is a guard against a
   fault, not the limit in practice: the first decision on the person's own
@@ -920,7 +944,13 @@ that are gone.
 Nothing is announced: no notice, no sound, no voice. The backend looks two
 minutes after it starts and then every ten minutes whether a round is due: the
 person must have been away for 15 minutes, and there is at most one round in 20
-hours, at any time of day.
+hours, at any time of day. One exception: a round whose replays were stopped
+because they kept failing comes back after two hours, at most three times in a
+row (`night.RETRY_S`, `night.MAX_RETRIES`). Such a round measured nothing, and
+its cause may be gone by then (a CLI that was updating, a network that was
+down) or fixed by the app's next version. After the third early round the
+usual pause applies again, so a replay that never works costs a few failed
+calls a day.
 
 **A restart waits for a round.** An app that follows main restarts by itself
 when new code is there. While a round runs it puts that restart off, for at
@@ -930,10 +960,20 @@ result of each task that asks a model is stored at once, not at the end of the
 comparison, so a backend that ends during a round loses at most the replay in
 flight.
 
-**A round stays light.** Every process a round starts (git, the replayed CLI
-and its tool server) runs at low priority: below normal on Windows, under
-`nice` on Unix (`process_utils.background_children`; the shared git helper
-honours it inside a round and nowhere else). Before each heavy step (the
+**A round stays light.** The git processes that read the person's past work
+into tasks run at low priority: below normal on Windows, under `nice` on Unix
+(`process_utils.background_children`; the shared git helper honours it inside
+a round and nowhere else). A replay does not. The replayed CLI, its tool
+server, the two checks before it (the CLI's version and its switches) and the
+git reads that answer the replay's look-ups run at normal priority. A replay
+is a paid call with a time limit and needs little CPU itself, and at low
+priority a busy machine gives it no time at all. Measured with the CPU at
+100 %: on 2026-11-30 a Python that imports two modules took 1.3 seconds at
+normal priority and was not done after 90 seconds below it. On 2026-12-01 the
+CLI listed its switches in 1.4 seconds at normal priority and had not answered
+after 150 seconds below it, so the check before a replay gave up after its 60
+seconds and a round at that moment would have replayed nothing. Before each
+heavy step (the
 replay world, the memory copy and task building, every check, proposal,
 decision and advantage measurement) the round asks whether it may go on. Once
 the person is back (input again) or the backend lets go, it starts nothing
@@ -1137,7 +1177,7 @@ There is no other control on purpose: the person only stops or undoes
 | Coding policy changes in `GET /api/self-improvement`, with the measurement that let them in | built |
 | The first_move domain's check, shared with the routing eval; its 226 seed tasks packaged and pinned to the YAML | built |
 | first_move tasks from the person's lead turns: corrected-then-accepted (can show a gain), accepted (guards) | built; taken in every round |
-| The replay of a lead turn on Claude Code or Codex: tools offered, none run, stopped at the first move; results reused per arm | built; not yet run in a learning round; other lead CLIs wait |
+| The replay of a lead turn on Claude Code or Codex: tools offered, none run, stopped at the first move; results reused per arm | built; in the two live rounds so far (Codex) every replay ended on a relative path of the tool list, fixed 2026-12-01; no replay has finished in a live round yet; other lead CLIs wait |
 | The budget of a round: as many calls as the work needs, 20 % of a usage window, never above 80 %, the old caps (8/24 to build, 40 replays) without a usage reading, a ceiling of 200 calls of one kind, only on the plan, only while away | built |
 | The line learner, and `FIRST_LINE` as the one learnable standing line | built |
 | The brief replay: a mined request in the pinned lead input, the kit and the folder look-ups answered from the repository at the task's commit, the hand-off scored | built |
@@ -1145,7 +1185,7 @@ There is no other control on purpose: the person only stops or undoes
 | `BRIEF_LINE` learnable as one of three fixed wordings, measured by the brief domain | built |
 | A brief replay asks in the default mode and has none of the CLI's own file or shell tools; only the app's own server is answered | built |
 | A brief replay reads the repository at the task's commit from git's objects: nothing checked out, no file written | built |
-| A round's children at low priority; a round stops starting heavy work when the person comes back, and carries on next time | built |
+| The intake's git processes at low priority, a replay at normal priority; a round stops starting heavy work when the person comes back, and carries on next time | built |
 | A learned note's track in the person's requests: shown in how many, how many went through, beside the requests without it; a share from 30 on | built; observed, decides nothing |
 | The track on the page: a phrase in the note's row, the sentence and its caveat in the note's sheet | built |
 | Whether a brief said what the person had to add afterwards (a judge) | later |

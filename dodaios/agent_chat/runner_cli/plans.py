@@ -27,6 +27,7 @@ _PLANNERS: Final[dict[str, Any]] = {
     "glm-cli": plan_glm,
     "dsh-cli": plan_dsh,
     "cursor-cli": plan_cursor,
+    "devin-cli": plan_devin,
     "custom-cli": plan_custom_cli,
 }
 

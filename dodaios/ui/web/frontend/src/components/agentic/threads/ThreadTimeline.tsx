@@ -21,7 +21,7 @@ import { callPurpose, callWords, groupPurpose } from "./commandPurpose";
 import { ChatThought } from "./ChatThought";
 import { PetMark } from "@/components/pets/PetMark";
 import { formatTokens, inputTokens, outputTokens } from "@/components/agentchat/toolView";
-import { buildThreadRows, isBookkeeping, isFailed, joinStretches, thoughtGist, type Stretch, type StretchItem, type ThreadRow } from "./threadWork";
+import { buildThreadRows, foldFinished, isFailed, isSteerRow, joinStretches, thoughtGist, type Stretch, type StretchItem, type ThreadRow } from "./threadWork";
 import { flattenMarks } from "@/lib/plainMarks";
 import { SubagentRun } from "./ThreadSubagents";
 import { listSubagents } from "./subagents";
@@ -813,51 +813,7 @@ export function joinAgentRuns(rows: readonly ThreadRow[]): (ThreadRow | { kind: 
   return out;
 }
 
-/** The person's own message sent into the running turn, drawn between the agent's steps. */
-function isSteerRow(row: ThreadRow): boolean {
-  return row.kind === "text" && row.block.id.startsWith(STEER_PREFIX);
-}
-
-export function foldFinished(rows: ThreadRow[]): { work: ThreadRow[]; answer: ThreadRow[] } {
-  const prose = (row: ThreadRow) => row.kind === "text" && !isSteerRow(row);
-  let lastStep = -1;
-  let lastText = -1;
-  rows.forEach((row, index) => {
-    if (row.kind === "work" || row.kind === "thought" || row.kind === "plan" || row.kind === "compaction") lastStep = index;
-    if (prose(row)) lastText = index;
-  });
-  // No prose yet: everything up to the last step is work.
-  if (lastText < 0) return { work: rows.slice(0, lastStep + 1), answer: rows.slice(lastStep + 1) };
-  // The answer is the last run of prose, with what follows every step.
-  let start = lastText;
-  let end = lastText;
-  if (lastText > lastStep) {
-    start = lastStep + 1;
-    end = rows.length - 1;
-  } else {
-    while (start > 0 && prose(rows[start - 1])) start -= 1;
-  }
-  // Words separated from the answer by thoughts alone belong to it. An agent
-  // that ended its message and is woken again (a background task it waited
-  // on finished) often only adds a line ("nothing new, that was my old
-  // watch"); without this, that line read as the whole answer and the real
-  // one sat in the fold. Work in between ends the walk: then the earlier
-  // words were a step on the way, not the answer. Ticking an entry off its
-  // own to-do list is no work either: an agent that writes its answer, marks
-  // the last entry done and adds a closing line has still answered above.
-  for (;;) {
-    let before = start - 1;
-    while (before >= 0 && isBookkeeping(rows[before])) before -= 1;
-    if (before < 0 || !prose(rows[before])) break;
-    start = before;
-    while (start > 0 && prose(rows[start - 1])) start -= 1;
-  }
-  const kept = (row: ThreadRow, index: number) => index >= start && index <= end && !isBookkeeping(row);
-  return {
-    work: rows.filter((row, index) => !kept(row, index)),
-    answer: rows.filter(kept),
-  };
-}
+export { foldFinished } from "./threadWork";
 
 /** "Working for 12s" with the ticking clock in place of the duration. */
 function WorkingFor({ since }: { since: number }) {
@@ -1225,7 +1181,7 @@ function ItemView({ item, tone, plans }: { item: TimelineItem } & Pick<ThreadTur
     if (isDevinNotice(item.kind)) return <DevinNoticeLine item={item} />;
     if (item.kind === ASIDE_ASKED) return <AsideCard item={item} />;
     if (item.kind === CONVERSATION_CLEARED) return <ClearedLine />;
-    return <p className="text-center text-xs text-muted-foreground">{item.agentName ? `${item.agentName}: ` : ""}{item.text}</p>;
+    return <p data-testid={item.kind === "thread_command" && item.text.includes("\n") ? "thread-command-notice" : undefined} className={item.kind === "thread_command" && item.text.includes("\n") ? "overflow-x-auto whitespace-pre-wrap rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 font-mono text-xs leading-5 text-foreground/90" : "text-center text-xs text-muted-foreground"}>{item.agentName ? `${item.agentName}: ` : ""}{item.text}</p>;
   }
   return <div className="rounded-xl border border-border px-3 py-2 text-sm">
     <p className="mb-1 text-xs text-muted-foreground">Message from {item.message.sender_name}</p>
