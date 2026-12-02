@@ -50,8 +50,8 @@ import { cn } from "@/lib/utils";
 export interface ComboboxOption {
   value: string;
   label: string;
-  /** Secondary text on the right — an endonym, a short qualifier. */
-  hint?: string;
+  /** Secondary text or inline badge on the right — an endonym, short qualifier, or cost. */
+  hint?: ReactNode;
   /** Extra text a matcher may search but that is never rendered. */
   searchText?: string;
   icon?: ReactNode;

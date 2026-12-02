@@ -417,7 +417,7 @@ export function ComposerBrainPicker({
         triggerIcon={false}
         triggerPrefix={triggerPrefix}
         chevron={chevron}
-        panelMinWidth={360}
+        panelMinWidth={420}
         className={COMPOSER_CONTROL_CLASS}
       />
     </span>

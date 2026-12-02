@@ -166,6 +166,13 @@ class ProviderTestResponse(BaseModel):
 CatalogSourceLiteral = Literal["live", "cache", "static", "curated"]
 
 
+class ModelPricingInfoSchema(BaseModel):
+    billing: Literal["api", "subscription", "free", "local"]
+    input_per_mtok: float | None = None
+    output_per_mtok: float | None = None
+    cost_tier: Literal["free", "low", "medium", "high", "premium"] | None = None
+
+
 class BrainModelInfo(BaseModel):
     id: str
     label: str
@@ -188,6 +195,9 @@ class BrainModelInfo(BaseModel):
     # means the catalog does not expose it; runtime activation still performs
     # the authoritative capability probe.
     tools: bool | None = None
+    # Presentation-only pricing and usage hint for chat model pickers (AP-21).
+    pricing: ModelPricingInfoSchema | None = None
+    use_case: Literal["thinking", "coding", "everyday", "fast"] | None = None
 
 
 class BrainModelsResponse(BaseModel):
@@ -2535,10 +2545,28 @@ def _current_selection(cfg: Any, provider_id: str, cat: Any) -> str:
     return ""
 
 
-def _brain_model_info(m: ModelInfo) -> BrainModelInfo:
+def _brain_model_info(m: ModelInfo, provider_id: str = "") -> BrainModelInfo:
     """Wire a catalog ``ModelInfo`` into the API model, attaching the
-    presentation-only filter/star tags from ``classify_model``."""
+    presentation-only filter/star tags and pricing/usage hints (AP-21)."""
+    from dodaios.brain import resolve_model_presentation
+
     tags = classify_model(m.id, m.label)
+    pres = resolve_model_presentation(
+        model_id=m.id,
+        label=m.label,
+        provider_id=provider_id,
+        rates=m.pricing,
+    )
+    pricing = (
+        ModelPricingInfoSchema(
+            billing=pres.pricing.billing,
+            input_per_mtok=pres.pricing.input_per_mtok,
+            output_per_mtok=pres.pricing.output_per_mtok,
+            cost_tier=pres.pricing.cost_tier,
+        )
+        if pres.pricing is not None
+        else None
+    )
     return BrainModelInfo(
         id=m.id,
         label=m.label,
@@ -2548,6 +2576,8 @@ def _brain_model_info(m: ModelInfo) -> BrainModelInfo:
         starred=tags.starred,
         vision=(("image" in m.input_modalities) if m.input_modalities is not None else None),
         tools=(("tools" in m.supported_parameters) if m.supported_parameters is not None else None),
+        pricing=pricing,
+        use_case=pres.use_case,
     )
 
 
@@ -2582,7 +2612,7 @@ async def list_brain_models(
     return BrainModelsResponse(
         provider=provider_id,
         current_model=current,
-        models=[_brain_model_info(m) for m in models],
+        models=[_brain_model_info(m, provider_id=provider_id) for m in models],
         source=result.source,
         fetched_at=result.fetched_at,
         selects=result.selects,

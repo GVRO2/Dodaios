@@ -125,6 +125,7 @@ def _catalog_rows(
 ) -> list[dict[str, Any]]:
     """The provider rows for ``surface`` with this machine's runner facts."""
     from dodaios.agent_chat import agent_provider_prefs
+    from dodaios.brain import enrich_model_dict
     from dodaios.core.config import get_provider_secret
     from dodaios.missions.worker_runtime.provider_map import JARVIS_TO_WORKER_SLUG
 
@@ -163,6 +164,15 @@ def _catalog_rows(
                 d["models_source"] = "live"
                 # "Ultracode" is a Claude Code switch; the API has no such step.
                 d["effort_levels"] = [lvl for lvl in d["effort_levels"] if lvl != "ultracode"]
+        d["curated_models"] = [
+            enrich_model_dict(
+                entry,
+                provider_id=row.id,
+                runner=runner,
+                keyless=row.keyless,
+            )
+            for entry in d["curated_models"]
+        ]
         # The permission ladder is the RUNNER's (Claude Code's modes when the
         # CLI answers, the API runner's when only a key is there), so the
         # composer shows the words the thing that runs actually understands —

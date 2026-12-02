@@ -1033,7 +1033,14 @@ export function createAgentChatStore(
         if (get().liveModels[providerId]) return;
         try {
           const models = await fetchProviderModels(providerId);
-          const rows: CuratedModel[] = models.map((m) => ({ id: m.id, label: m.label ?? m.name ?? m.id }));
+          const rows: CuratedModel[] = models.map((m) => ({
+            id: m.id,
+            label: m.label ?? m.name ?? m.id,
+            ...(m.tools !== undefined ? { tools: m.tools } : {}),
+            ...(m.vision !== undefined ? { vision: m.vision } : {}),
+            ...(m.pricing !== undefined ? { pricing: m.pricing } : {}),
+            ...(m.use_case !== undefined ? { use_case: m.use_case } : {}),
+          }));
           set((s) => ({ liveModels: { ...s.liveModels, [providerId]: rows } }));
         } catch {
           /* the curated list stays */

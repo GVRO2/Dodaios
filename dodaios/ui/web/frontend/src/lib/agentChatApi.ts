@@ -3,9 +3,23 @@
 // one-to-one; nothing here decides behaviour.
 import type { ProviderHealth } from "./providerHealth";
 import { createHistoryRequests } from "@/lib/historyRequests";
-import type { CuratedModel, ModelSpeed } from "@/lib/curatedModel";
+import type {
+  CuratedModel,
+  ModelBilling,
+  ModelCostTier,
+  ModelPricing,
+  ModelSpeed,
+  ModelUseCase,
+} from "@/lib/curatedModel";
 
-export type { CuratedModel, ModelSpeed };
+export type {
+  CuratedModel,
+  ModelBilling,
+  ModelCostTier,
+  ModelPricing,
+  ModelSpeed,
+  ModelUseCase,
+};
 
 export interface PermissionModeOption {
   id: string;
@@ -392,6 +406,8 @@ export interface LiveModel {
   name?: string;
   tools?: boolean | null;
   vision?: boolean | null;
+  pricing?: ModelPricing | null;
+  use_case?: ModelUseCase | null;
 }
 
 /** The provider's live model list (brain catalog route); [] when the route has none. */

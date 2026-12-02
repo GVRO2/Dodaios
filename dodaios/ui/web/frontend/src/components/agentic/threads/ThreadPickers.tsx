@@ -11,6 +11,8 @@ import { isApiRunner, type CuratedModel, type ModelSpeed } from "@/lib/agentChat
 import { offeredModels, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
 import { effortLadder } from "@/lib/effortLadder";
 import { rankModels } from "@/lib/modelRanking";
+import { formatModelCost, formatModelUseCase, modelSearchExtras } from "@/lib/modelPresentation";
+import { ModelCostTag } from "@/components/agentchat/ModelCostTag";
 import { planReturnMode, type ComposerDraft, type ProviderOption } from "@/store/agentChat";
 
 /**
@@ -129,23 +131,30 @@ export function AgentModelPicker({
     const locked = lockedProvider !== null && provider.id !== lockedProvider;
     const disabled = !provider.connected || locked;
     const hint = locked ? lockedHint ?? newThreadHint : !provider.connected ? (provider.cli_installed === false ? notInstalledHint : connectFirstHint) : undefined;
+    const access = provider.keyless ? "local" : isApiRunner(provider.runner) ? "api" : "subscription";
     const icon = <ProviderMark provider={provider} />;
     // Whose model a row is, on a quiet second line under its name.
-    const owner = (note?: string) => <span className="inline-flex min-w-0 items-center gap-1.5">
+    const owner = (note?: string, tip?: string) => <span className="inline-flex min-w-0 items-center gap-1.5" title={tip}>
       <span className="inline-flex shrink-0 scale-[0.86]">{icon}</span>
-      <span className="truncate">{[agentName(provider), provider.account_label, note].filter(Boolean).join(" · ")}</span>
+      <span className="truncate">{[agentName(provider), provider.account_label, note, tip].filter(Boolean).join(" · ")}</span>
     </span>;
     // Models switched off on the API Keys page stay out; the current pick stays.
     const current = provider.id === draft.provider ? draft.model : "";
     const models = offeredModels(provider, modelsOf(provider, liveModels), current, saved).filter((model) => model.id);
-    const toOption = (model: CuratedModel): ComboboxOption => ({
-      value: brainValue(provider.id, model.id),
-      label: model.label || model.id,
-      description: owner(model.note),
-      hint,
-      searchText: `${model.id} ${agentName(provider)}`,
-      disabled,
-    });
+    const toOption = (model: CuratedModel): ComboboxOption => {
+      const useCase = formatModelUseCase(model, t);
+      const cost = !disabled ? formatModelCost(model, { access }, t) : null;
+      const extras = modelSearchExtras(model, { access }, t);
+      return {
+        value: brainValue(provider.id, model.id),
+        label: model.label || model.id,
+        badge: useCase?.badge,
+        description: owner(model.note, useCase?.tip),
+        hint: hint ?? (cost ? <ModelCostTag cost={cost} /> : undefined),
+        searchText: extras ? `${model.id} ${agentName(provider)} ${extras}` : `${model.id} ${agentName(provider)}`,
+        disabled,
+      };
+    };
     // Newest of each model line first; earlier versions fold away.
     const ranked = rankModels(models);
     return {
