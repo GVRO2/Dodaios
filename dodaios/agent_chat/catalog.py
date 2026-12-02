@@ -417,17 +417,6 @@ PROVIDER_ROWS: Final[tuple[ProviderRow, ...]] = (
         default_model="",
         agent="deepseek-harness",
     ),
-    ProviderRow(
-        id="devin",
-        label="Devin",
-        family="devin",
-        runner="devin-cli",
-        models_source="curated",
-        curated_models=DEVIN_MODELS,
-        default_model="",
-        native_resume=True,
-        agent="devin",
-    ),
     ProviderRow(id="openai", label="OpenAI", family="openai", runner="api", models_source="live"),
     ProviderRow(
         id="gemini", label="Google Gemini", family="gemini", runner="api", models_source="live"
