@@ -264,6 +264,8 @@ class AcpTurn:
     _thought_parts: list[str] = field(default_factory=list, init=False)
     _thought_started: float | None = field(default=None, init=False)
     _tool_names: dict[str, str] = field(default_factory=dict, init=False)
+    _tool_inputs: dict[str, dict[str, Any]] = field(default_factory=dict, init=False)
+    _tool_titles: dict[str, str] = field(default_factory=dict, init=False)
     _tool_started: dict[str, float] = field(default_factory=dict, init=False)
     _finished_tools: set[str] = field(default_factory=set, init=False)
     _spawn_tools: set[str] = field(default_factory=set, init=False)
@@ -635,15 +637,30 @@ class AcpTurn:
             kind = str(option.get("kind") or "")
             if kind and kind not in by_kind:
                 by_kind[kind] = str(option.get("optionId") or "")
-        call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
+        raw_call = params.get("toolCall")
+        call: dict[str, Any] = raw_call if isinstance(raw_call, dict) else {}
+        meta = _meta_fields(params, call)
         call_id = str(call.get("toolCallId") or uuid.uuid4().hex)
+        name, args, title = _permission_call(call, meta)
         if call_id not in self.emitted_tool_ids and not (self.auto_allow or self.auto_deny):
-            # The approval card sits on a tool row; give it one.
+            # The approval card sits on a tool row; give it one. The row keeps
+            # the call's own fields (locations, kind) and shows what the card
+            # asks with: the enriched name, arguments and title.
             await self._flush_text(io)
-            await self._tool_start(call | {"toolCallId": call_id}, io)
-        name = self._tool_names.get(call_id) or _tool_name(call)
-        args = call.get("rawInput") if isinstance(call.get("rawInput"), dict) else {}
-        summary = str(call.get("title") or name)[:200]
+            shown = dict(call)
+            shown["toolCallId"] = call_id
+            shown["title"] = title or name
+            shown["rawInput"] = args
+            shown_meta = dict(shown.get("_meta") or {})
+            shown_meta.setdefault("toolName", name)
+            shown["_meta"] = shown_meta
+            await self._tool_start(shown, io)
+        name = self._tool_names.get(call_id) or name
+        if not args:
+            args = self._tool_inputs.get(call_id) or {}
+        if not title:
+            title = self._tool_titles.get(call_id) or ""
+        summary = (title or name)[:200]
         if self.auto_deny:
             decision = "deny"
         elif self.auto_allow:
@@ -850,13 +867,19 @@ class AcpTurn:
         if call_id in self.emitted_tool_ids:
             return
         name = normalize_tool_name(_tool_name(update))
-        args = update.get("rawInput") if isinstance(update.get("rawInput"), dict) else {}
+        raw = _json_arg(update.get("rawInput"))
+        args = dict(raw) if isinstance(raw, dict) else {}
         if not args and (path := _location_path(update)):
             # Hermes sends no input for its own file tools, only where they act.
             args = {"path": path}
         self.emitted_tool_ids.add(call_id)
         self._text_since_tool = False
         self._tool_names[call_id] = name
+        if args:
+            self._tool_inputs[call_id] = args
+        title = str(update.get("title") or "").strip()
+        if title:
+            self._tool_titles[call_id] = title[:200]
         self._tool_started[call_id] = time.perf_counter()
         await io.emit(
             make_event(
@@ -1046,6 +1069,87 @@ class AcpTurn:
         self.saw_result = True
 
 
+#: ``_meta`` prefix Devin's ACP agent namespaces its own fields under.
+_COGNITION_META: Final[str] = "cognition.ai/"
+
+
+def _meta_fields(params: dict[str, Any], call: dict[str, Any]) -> dict[str, Any]:
+    """The ``cognition.ai/*`` fields a permission request carries.
+
+    Devin's ``session/request_permission`` can arrive with a bare ``toolCall``
+    (an id and nothing else): the tool's name, arguments and reason then
+    travel in ``_meta`` blocks on the params or the call. Both spellings —
+    flat keys and nested ``_meta`` — are read, first writer wins.
+    """
+    found: dict[str, Any] = {}
+    for source in (params, call):
+        if not isinstance(source, dict):
+            continue
+        for block in (source, source.get("_meta")):
+            if not isinstance(block, dict):
+                continue
+            for key, value in block.items():
+                if isinstance(key, str) and key.startswith(_COGNITION_META):
+                    found.setdefault(key, value)
+    return found
+
+
+def _json_arg(raw: Any) -> Any:
+    """``raw`` parsed when it is a JSON string; unchanged otherwise."""
+    if not isinstance(raw, str):
+        return raw
+    text = raw.strip()
+    if not text.startswith(("{", "[")):
+        return raw
+    try:
+        return json.loads(text)
+    except ValueError:
+        return raw
+
+
+def _meta_str(meta: dict[str, Any], *keys: str) -> str:
+    for key in keys:
+        value = meta.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def _permission_call(
+    call: dict[str, Any], meta: dict[str, Any]
+) -> tuple[str, dict[str, Any], str]:
+    """``(name, args, title)`` the approval asks with.
+
+    The ACP ``toolCall`` is the standard source; the ``cognition.ai/*`` meta
+    fills what it leaves out — Devin can send the id alone and put the tool's
+    name, arguments, command and reason beside it instead.
+    """
+    raw = _json_arg(call.get("rawInput"))
+    args = dict(raw) if isinstance(raw, dict) else {}
+    extra = _json_arg(meta.get("cognition.ai/toolArgs"))
+    if isinstance(extra, dict):
+        args = {**extra, **args}
+    command = _meta_str(
+        meta,
+        "cognition.ai/userShellCommand",
+        "cognition.ai/command",
+        "cognition.ai/editableCommand",
+    )
+    if command and not args.get("command"):
+        args["command"] = command
+    reason = _meta_str(meta, "cognition.ai/permissionReason")
+    if reason and not any(
+        isinstance(args.get(key), str) and args[key].strip()
+        for key in ("description", "reason", "justification", "explanation")
+    ):
+        args["reason"] = reason
+    name = _meta_str(meta, "cognition.ai/toolName") or _tool_name(call)
+    title = str(call.get("title") or "").strip() or _meta_str(
+        meta, "cognition.ai/toolTitle", "cognition.ai/title"
+    )
+    return name, args, title
+
+
 def _tool_name(update: dict[str, Any]) -> str:
     """Best tool name an ACP tool call carries.
 
@@ -1054,7 +1158,7 @@ def _tool_name(update: dict[str, Any]) -> str:
     MCP tools). A descriptive title falls back to the tool ``kind``.
     """
     meta = update.get("_meta") if isinstance(update.get("_meta"), dict) else {}
-    for key in ("toolName", "tool_name", "name"):
+    for key in ("toolName", "tool_name", "name", "cognition.ai/toolName"):
         value = meta.get(key)
         if isinstance(value, str) and value:
             return value
