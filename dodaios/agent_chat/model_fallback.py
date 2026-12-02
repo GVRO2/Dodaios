@@ -46,6 +46,8 @@ EXHAUSTED_KIND: Final[str] = "model_fallback_exhausted"
 DEFAULT_CHAINS: Final[dict[str, tuple[str, ...]]] = {
     "claude-cli": ("claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"),
     "codex-cli": ("gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"),
+    "agy-cli": ("gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"),
+    "devin-cli": ("swe-2.1", "swe-2", "swe-2-flash", "adaptive"),
 }
 
 #: What a resumed thread is told after the switch. The CLI has the whole
@@ -62,11 +64,38 @@ _RATE_DEFAULT_S: Final[float] = 120.0
 #: A reset further away than this is not believed (a parsing slip).
 _MAX_RESET_S: Final[float] = 31 * 24 * 3600.0
 
-#: Claude model families a limit message names ("your Fable limit").
-_FAMILIES: Final[tuple[str, ...]] = ("fable", "opus", "sonnet", "haiku")
-_FAMILY_LIMIT = re.compile(
-    r"\b(?P<family>fable|opus|sonnet|haiku)(?:\s+weekly)?\s+limit\b", re.IGNORECASE
+#: Model families a per-model limit message may name ("your Fable limit",
+#: "Neon quota", "SWE-2.1 limit"). Ordered most-specific first so "swe-2.1"
+#: and "swe-2-flash" match before "swe-2".
+_FAMILIES: Final[tuple[tuple[str, str], ...]] = (
+    ("fable", "Fable"),
+    ("opus", "Opus"),
+    ("sonnet", "Sonnet"),
+    ("haiku", "Haiku"),
+    ("neon", "Neon"),
+    ("carbon", "Carbon"),
+    ("hydrogen", "Hydrogen"),
+    ("argon", "Argon"),
+    ("swe-2.1", "SWE-2.1"),
+    ("swe-2-1", "SWE-2.1"),
+    ("swe-2-flash", "SWE-2 Flash"),
+    ("swe-2", "SWE-2"),
+    ("swe-1.6", "SWE-1.6"),
 )
+_FAMILY_LIMIT = re.compile(
+    r"\b(?P<family>fable|opus|sonnet|haiku|neon|carbon|hydrogen|argon|"
+    r"swe-2\.1|swe-2-1|swe-2-flash|swe-2|swe-1\.6)"
+    r"(?:\s+(?:weekly|daily|5-?hour|model))?\s+(?:limit|quota)\b",
+    re.IGNORECASE,
+)
+_DEVIN_MODEL_LABELS: Final[dict[str, str]] = {
+    "swe-2.1": "SWE-2.1",
+    "swe-2": "SWE-2",
+    "swe-2-flash": "SWE-2 Flash",
+    "swe-1.6": "SWE-1.6",
+    "swe-1.6-slow": "SWE-1.6 Slow",
+    "adaptive": "Adaptive",
+}
 #: A model the CLI cannot run at all (Claude Code: "There's an issue with the
 #: selected model"), or a login it cannot use: the next model of the chain
 #: may still work, so the switch goes on past it.
@@ -202,12 +231,72 @@ def limit_from_codex_error(signal: LimitSignal, err: Any) -> None:
         signal.rate_limited = True
 
 
+def _resets_from_fields(raw: dict[str, Any]) -> float | None:
+    for key in ("resets_at", "resetsAt", "reset_at", "resetAt"):
+        if (val := _epoch(raw.get(key))) is not None:
+            return val
+    for key in ("retry_after_seconds", "retryAfterSeconds", "resets_in_seconds", "retry_after"):
+        if (seconds := _epoch(raw.get(key))) is not None:
+            return time.time() + seconds
+    return None
+
+
+def limit_from_agy_result(signal: LimitSignal, payload: Any) -> None:
+    """Fold an Antigravity ``result`` or failed ``step_update`` into ``signal``."""
+    if not isinstance(payload, dict):
+        return
+    code = str(
+        payload.get("error_code")
+        or payload.get("code")
+        or payload.get("status")
+        or ""
+    ).upper()
+    compact = code.replace("_", "").replace("-", "")
+    if compact in {"RESOURCEEXHAUSTED", "QUOTAEXCEEDED", "MODELQUOTAEXCEEDED", "USAGELIMIT"}:
+        signal.usage_limit = True
+    elif compact in {"RATELIMITEXCEEDED", "TOOMANYREQUESTS", "429"}:
+        signal.rate_limited = True
+    else:
+        return
+    signal.resets_at = _resets_from_fields(payload) or signal.resets_at
+    scope = str(payload.get("quota_group") or payload.get("model") or payload.get("scope") or "")
+    if scope:
+        signal.limit_type = scope
+
+
+def limit_from_acp_error(signal: LimitSignal, error: Any) -> None:
+    """Fold an ACP JSON-RPC error object (Devin / Hermes / OpenClaw) into ``signal``."""
+    if not isinstance(error, dict):
+        return
+    data = error.get("data") if isinstance(error.get("data"), dict) else {}
+    code_raw = data.get("code") or data.get("type") or data.get("error_code") or error.get("code")
+    compact = str(code_raw or "").upper().replace("_", "").replace("-", "")
+    if compact in {
+        "RESOURCEEXHAUSTED",
+        "QUOTAEXCEEDED",
+        "USAGELIMITEXCEEDED",
+        "USAGELIMITREACHED",
+        "MODELQUOTAEXCEEDED",
+    }:
+        signal.usage_limit = True
+    elif compact in {"429", "RATELIMITEXCEEDED", "RATELIMITERROR", "TOOMANYREQUESTS"}:
+        signal.rate_limited = True
+    else:
+        return
+    signal.resets_at = _resets_from_fields(data) or _resets_from_fields(error) or signal.resets_at
+    scope = str(data.get("limitType") or data.get("model") or data.get("scope") or "")
+    if scope:
+        signal.limit_type = scope
+
+
 def family_of(model: str) -> str:
-    """The Claude family a model id belongs to ("Fable"), "" for any other."""
-    low = (model or "").lower()
-    for name in _FAMILIES:
-        if name in low:
-            return name.capitalize()
+    """The model family ``model`` belongs to ("Fable", "Neon", "SWE-2.1"), "" for any other."""
+    low = (model or "").strip().lower()
+    if not low:
+        return ""
+    for token, label in _FAMILIES:
+        if token in low:
+            return label
     return ""
 
 
@@ -298,11 +387,22 @@ def detect(
     """
     text = str(error or "")
     family_match = _FAMILY_LIMIT.search(text)
-    family = family_match.group("family").capitalize() if family_match else ""
+    family = family_of(family_match.group("family")) if family_match else ""
     if not family and signal is not None:
-        # Claude Code's ``rateLimitType`` names a model's own window
-        # ("seven_day_opus") where the sentence does not.
+        # Claude Code's ``rateLimitType`` ("seven_day_opus") or an agy/ACP
+        # ``quota_group``/``model`` field names the spent family where the sentence does not.
         family = family_of(signal.limit_type)
+    if not family and model and text:
+        low_text = text.lower()
+        low_model = model.strip().lower()
+        model_fam = family_of(model)
+        # Error text that explicitly names the active model id (e.g.
+        # "Quota exhausted for gemini-4-neon" or "swe-2.1 capacity reached")
+        # scopes the limit to that model's family.
+        if low_model and low_model in low_text:
+            family = model_fam or model.strip()
+        elif model_fam and re.search(rf"\b{re.escape(model_fam.lower())}\b", low_text):
+            family = model_fam
     if signal is not None and signal.hit:
         long_wait = (
             signal.resets_at is not None and signal.resets_at - time.time() > _RATE_DEFAULT_S
@@ -511,13 +611,19 @@ def model_label(model: str) -> str:
     picked = (model or "").strip()
     if not picked:
         return "the default model"
+    if picked in _DEVIN_MODEL_LABELS:
+        return _DEVIN_MODEL_LABELS[picked]
     try:
         from dodaios.agent_chat import catalog
+        from dodaios.agent_chat.runner_cli.agy import AGY_FALLBACK_MODELS
 
         rows = (*catalog.claude_code_models(), *catalog.CODEX_FALLBACK_MODELS)
         for row in rows:
             if row.id == picked and row.label:
                 return row.label.removeprefix("Claude ").strip()
+        for mid, label, _efforts in AGY_FALLBACK_MODELS:
+            if mid == picked and label:
+                return label.removeprefix("Claude ").strip()
     except Exception:  # noqa: BLE001 — the id below is still a name
         log.debug("Model fallback: catalog unavailable for labels")
     match = re.fullmatch(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?", picked)
@@ -648,6 +754,8 @@ __all__ = [
     "exhausted_error",
     "exhausted_notice",
     "family_of",
+    "limit_from_acp_error",
+    "limit_from_agy_result",
     "limit_from_claude_line",
     "limit_from_codex_error",
     "limit_label",

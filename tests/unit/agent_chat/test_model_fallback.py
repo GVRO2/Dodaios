@@ -597,3 +597,128 @@ def test_the_notice_names_the_reset_time_with_two_digit_hours() -> None:
     )
     moment = datetime.fromtimestamp(RESET)
     assert f"until {moment:%b} {moment.day}, {moment:%H:%M} – " in notice["text"]
+
+
+# ------------------------------------------------------ agy-cli & devin-cli
+
+
+def test_agy_resource_exhausted_moves_neon_to_carbon_in_place() -> None:
+    st = runner_cli._AgyState(turn_id="t-agy", context_model="gemini-4-neon")
+    runner_cli.translate_agy_line(
+        {
+            "event": "result",
+            "result": {
+                "status": "ERROR",
+                "error_code": "RESOURCE_EXHAUSTED",
+                "quota_group": "gemini-4-neon",
+                "resets_at": RESET,
+                "error": "Quota exhausted for gemini-4-neon.",
+                "conversation_id": "agy-conv-1",
+            },
+        },
+        st,
+    )
+    assert st.limit.hit and st.limit.usage_limit and st.limit.resets_at == RESET
+
+    events: list[dict[str, Any]] = []
+    handle = _handle(events, model="gemini-4-neon")
+    first = runner_cli._Outcome("error", st.error, {}, None, "agy-conv-1", st.limit)
+    done = runner_cli._Outcome("done", None, {"output_tokens": 20}, None, "agy-conv-1")
+    runs: list[tuple[str, str, str | None]] = []
+
+    async def run_again(moved: Any, prompt: str, conversation: str | None) -> runner_cli._Outcome:
+        runs.append((moved.session.model, prompt, conversation))
+        return done
+
+    result, after = asyncio.run(
+        runner_cli._continue_on_fallback_model(
+            handle,
+            first,
+            "agy-cli",
+            {},
+            started_work=lambda: True,
+            run_again=run_again,
+            user_text="refactor",
+            resume="agy-conv-1",
+        )
+    )
+    assert result.status == "done"
+    assert after.session.model == "gemini-4-carbon"
+    assert runs == [
+        ("gemini-4-carbon", mf.CONTINUE_PROMPT.format(model="Gemini 4 Carbon"), "agy-conv-1")
+    ]
+    notices = _notices(events)
+    assert notices[0]["from_label"] == "Gemini 4 Neon"
+    assert notices[0]["to_label"] == "Gemini 4 Carbon"
+
+
+async def test_devin_acp_limit_moves_swe21_to_swe2_and_thread_settings_honor_override() -> None:
+    from dodaios.agent_chat.devin_acp import DevinThreadSettings
+    from dodaios.agent_runtimes.acp import AcpTurn
+
+    class _IO:
+        async def write(self, _frame: dict[str, Any]) -> None:
+            return None
+
+        async def emit(self, _event: dict[str, Any]) -> None:
+            return None
+
+        async def ask(self, *_a: Any) -> str:
+            return "deny"
+
+    turn = AcpTurn(turn_id="t-devin", cwd="", prompt_text="fix", model="swe-2.1")
+    await turn.on_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "error": {
+                "code": -32000,
+                "message": "SWE-2.1 usage limit reached",
+                "data": {"code": "usage_limit_exceeded", "model": "swe-2.1", "resetsAt": RESET},
+            },
+        },
+        _IO(),
+    )
+    assert turn.limit.hit and turn.limit.usage_limit and turn.limit.resets_at == RESET
+
+    events: list[dict[str, Any]] = []
+    handle = _handle(events, model="swe-2.1")
+    first = runner_cli._Outcome("error", turn.error, {}, None, "devin-conv-1", turn.limit)
+    done = runner_cli._Outcome("done", None, {"output_tokens": 15}, None, "devin-conv-1")
+    runs: list[tuple[str, str | None]] = []
+
+    async def run_again(moved: Any, _prompt: str, conversation: str | None) -> runner_cli._Outcome:
+        # DevinThreadSettings must read the fallback override even though the store
+        # still holds the original model until the retry succeeds.
+        store_session = SimpleNamespace(session_id="s1", model="swe-2.1")
+        moved.control_service = SimpleNamespace(
+            store=SimpleNamespace(get_session=lambda _sid: store_session)
+        )
+        assert DevinThreadSettings(moved).model() == "swe-2"
+        runs.append((moved.session.model, conversation))
+        return done
+
+    result, after = await runner_cli._continue_on_fallback_model(
+        handle,
+        first,
+        "devin-cli",
+        {},
+        started_work=lambda: False,
+        run_again=run_again,
+        user_text="fix it",
+        resume="devin-conv-1",
+    )
+    assert result.status == "done"
+    assert after.session.model == "swe-2"
+    assert runs == [("swe-2", "devin-conv-1")]
+    assert _notices(events)[0]["to_label"] == "SWE-2"
+
+
+def test_account_wide_devin_and_agy_limits_do_not_switch_models() -> None:
+    hit = mf.detect(
+        "You have reached your account daily quota.",
+        mf.LimitSignal(usage_limit=True),
+        model="swe-2.1",
+    )
+    assert hit is not None and hit.family == ""
+    assert mf.switch_helps(hit) is False

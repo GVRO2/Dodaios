@@ -13,6 +13,7 @@ from dodaios.agent_chat import dodaios_harness, model_lists
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.cli_catalog import catalog_key
 from dodaios.agent_chat.events import make_event
+from dodaios.agent_chat.model_fallback import LimitSignal, limit_from_agy_result
 from dodaios.agent_chat.permissions import (
     normalize_permission,
 )
@@ -464,6 +465,8 @@ class _AgyState:
     context_used: int = 0
     context_window: int | None = None
     context_model: str = ""
+    #: What the stream said about a usage / rate limit (``model_fallback``).
+    limit: LimitSignal = field(default_factory=LimitSignal)
 
 
 _AGY_TOOL_SUMMARY_KEYS: Final[tuple[str, ...]] = (
@@ -756,6 +759,7 @@ def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any
         else:
             st.status = "error"
             st.error = str(res.get("error") or f"agy reported {status}")
+            limit_from_agy_result(st.limit, res)
         return out
     return out
 

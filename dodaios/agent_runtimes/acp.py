@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final, Protocol
 
 from dodaios.agent_chat.events import make_event, plan_steps, plan_update_events
+from dodaios.agent_chat.model_fallback import LimitSignal, limit_from_acp_error
 from dodaios.agent_chat.subagent_events import (
     is_spawn_tool,
     make_subagent_finished,
@@ -242,6 +243,8 @@ class AcpTurn:
     context_used: int = 0
     context_window: int | None = None
     context_model: str = ""
+    #: What ACP error responses said about a usage / rate limit (``model_fallback``).
+    limit: LimitSignal = field(default_factory=LimitSignal)
     emitted_text: bool = False
     result_text: str = ""
     saw_result: bool = False
@@ -499,6 +502,8 @@ class AcpTurn:
         # spec with null or an error; a real load always describes the
         # session (models, modes, _meta).
         if error is not None or (self.resume and not result):
+            if error is not None:
+                limit_from_acp_error(self.limit, error)
             if self._signed_out(error):
                 self._fail(self.sign_in_hint)
             elif self.resume:
@@ -543,6 +548,7 @@ class AcpTurn:
         await self._flush_text(io)
         self.saw_result = True
         if error is not None:
+            limit_from_acp_error(self.limit, error)
             hint = self.sign_in_hint if self._signed_out(error) else ""
             self._fail(hint or _error_text(error))
             return

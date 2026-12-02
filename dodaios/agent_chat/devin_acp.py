@@ -77,7 +77,9 @@ class DevinThreadSettings:
         return normalize_permission("devin-cli", self._session().permission_mode)
 
     def model(self) -> str:
-        return str(self._session().model or "")
+        # Prefer the turn handle's model so an in-memory fallback retry picks
+        # its target model before the switch is persisted on success.
+        return str(getattr(self._handle.session, "model", "") or self._session().model or "")
 
     def effort(self) -> str:
         return str(getattr(self._session(), "effort", "") or "")
