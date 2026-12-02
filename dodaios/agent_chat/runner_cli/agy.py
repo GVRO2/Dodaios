@@ -460,6 +460,10 @@ class _AgyState:
     agents: dict[str, str] = field(default_factory=dict)
     #: text per agent_response step (a DONE step repeats its last delta)
     text_acc: dict[int, str] = field(default_factory=dict)
+    #: single-step context window reading from the latest step_update usage
+    context_used: int = 0
+    context_window: int | None = None
+    context_model: str = ""
 
 
 _AGY_TOOL_SUMMARY_KEYS: Final[tuple[str, ...]] = (
@@ -574,6 +578,40 @@ def _agy_tool_events(
     return out
 
 
+def _agy_take_context(raw: dict[str, Any], st: _AgyState) -> dict[str, Any] | None:
+    """Update ``st``'s single-step context reading from an agy ``usage`` dict."""
+    from dodaios.agent_chat.context_window import learn_window, resolved_window
+    from dodaios.agent_chat.context_window import reading as context_reading
+
+    model = str(raw.get("model") or st.context_model or "").strip()
+    if model:
+        st.context_model = model
+    for size_key in ("context_window", "contextWindow", "max_context_tokens", "size"):
+        size = raw.get(size_key)
+        if isinstance(size, int | float) and size > 0:
+            st.context_window = int(size)
+            if model:
+                learn_window(model, int(size))
+            break
+    explicit = raw.get("used")
+    if isinstance(explicit, int | float) and explicit > 0:
+        used = int(explicit)
+    else:
+        raw_inp = raw.get("input_tokens")
+        raw_cached = raw.get("cache_read_tokens")
+        raw_out = raw.get("output_tokens")
+        inp = int(raw_inp) if isinstance(raw_inp, int | float) else 0
+        cached = int(raw_cached) if isinstance(raw_cached, int | float) else 0
+        out = int(raw_out) if isinstance(raw_out, int | float) else 0
+        used = inp + cached + out
+    if used <= 0:
+        return None
+    st.context_used = used
+    return context_reading(
+        used, st.context_model, st.context_window or resolved_window(st.context_model)
+    )
+
+
 def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any]]:
     """One ``agy --output-format stream-json`` object -> agent-chat events.
 
@@ -591,6 +629,14 @@ def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any
         cid = obj.get("conversation_id")
         if cid:
             st.vendor_session = str(cid)
+        model = str(obj.get("model") or "").strip()
+        if model:
+            st.context_model = model
+        for size_key in ("context_window", "contextWindow", "max_context_tokens"):
+            size = obj.get(size_key)
+            if isinstance(size, int | float) and size > 0:
+                st.context_window = int(size)
+                break
         return out
 
     if kind == "step_update":
@@ -600,12 +646,17 @@ def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any
         cid = su.get("conversation_id")
         if cid and not st.vendor_session:
             st.vendor_session = str(cid)
+        model = str(su.get("model") or "").strip()
+        if model:
+            st.context_model = model
         try:
             idx = int(su.get("step_index") or 0)
         except (TypeError, ValueError):
             idx = 0
         state = str(su.get("state") or "")
         stype = str(su.get("step_type") or "")
+        step_usage = su.get("usage")
+        step_ctx = _agy_take_context(step_usage, st) if isinstance(step_usage, dict) else None
 
         if stype == "agent_response":
             delta = str(su.get("text_delta") or "")
@@ -634,10 +685,32 @@ def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any
                         },
                     )
                 )
+            if step_ctx is not None:
+                out.append(
+                    make_event(
+                        "usage_delta",
+                        {"turn_id": st.turn_id, "usage": dict(st.usage), "context": step_ctx},
+                    )
+                )
             return out
 
         if stype in {"tool", "subagent", "invoke_subagent"}:
-            return _agy_tool_events(su, idx, state, st)
+            out.extend(_agy_tool_events(su, idx, state, st))
+            if step_ctx is not None:
+                out.append(
+                    make_event(
+                        "usage_delta",
+                        {"turn_id": st.turn_id, "usage": dict(st.usage), "context": step_ctx},
+                    )
+                )
+            return out
+        if step_ctx is not None:
+            out.append(
+                make_event(
+                    "usage_delta",
+                    {"turn_id": st.turn_id, "usage": dict(st.usage), "context": step_ctx},
+                )
+            )
         return out
 
     if kind == "result":
@@ -645,6 +718,9 @@ def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any
         cid = res.get("conversation_id")
         if cid:
             st.vendor_session = str(cid)
+        model = str(res.get("model") or "").strip()
+        if model:
+            st.context_model = model
         status = str(res.get("status") or "SUCCESS").upper()
         st.result_text = str(res.get("response") or "")
         usage = res.get("usage") or {}
@@ -658,6 +734,20 @@ def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any
             ):
                 if isinstance(usage.get(k), int | float):
                     st.usage[k] = int(usage[k])
+            # Only use result.usage as context when no per-step usage arrived
+            # and no tool steps ran (multi-step result.usage is cumulative).
+            if st.context_used <= 0 and not st.tool_steps:
+                _agy_take_context(usage, st)
+        if st.context_used > 0:
+            from dodaios.agent_chat.context_window import reading as context_reading
+            from dodaios.agent_chat.context_window import resolved_window
+
+            ctx = context_reading(
+                st.context_used,
+                st.context_model,
+                st.context_window or resolved_window(st.context_model),
+            )
+            out.append(make_event("context_usage", {"turn_id": st.turn_id, **ctx}))
         if status == "SUCCESS":
             st.status = "done"
         elif status in {"CANCELED", "INTERRUPTED"}:

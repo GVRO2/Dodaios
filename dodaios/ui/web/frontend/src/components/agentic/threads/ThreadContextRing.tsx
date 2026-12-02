@@ -21,6 +21,8 @@ export interface ContextBreakdown {
 
 export interface ContextAnswer {
   supported: boolean;
+  /** False for runners that publish live/recorded totals without `/context` categories. */
+  supports_breakdown?: boolean;
   reading: ContextReading | null;
   breakdown: ContextBreakdown | null;
 }
@@ -107,6 +109,7 @@ export function ThreadContextRing({ sessionId, live, running, className }: {
   const locale = useI18nStore((state) => state.ui);
   const [recorded, setRecorded] = useState<ContextReading | null>(null);
   const [breakdown, setBreakdown] = useState<ContextBreakdown | null>(null);
+  const [supportsBreakdown, setSupportsBreakdown] = useState(true);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const [hover, setHover] = useState(false);
@@ -115,37 +118,48 @@ export function ThreadContextRing({ sessionId, live, running, className }: {
   const timer = useRef<number | undefined>(undefined);
   const open = hover || pinned;
 
-  // A thread without a live reading: its last answer, from the CLI's record.
+  // A thread without a live reading: its last answer, from the backend.
   const needsRecord = Boolean(sessionId) && !live?.window;
   useEffect(() => {
     setRecorded(null);
     setBreakdown(null);
+    setSupportsBreakdown(true);
     if (!needsRecord) return;
     const controller = new AbortController();
     fetchContextWindow(sessionId, false, controller.signal)
-      .then((answer) => { if (!controller.signal.aborted) setRecorded(answer?.reading ?? null); })
+      .then((answer) => {
+        if (controller.signal.aborted) return;
+        setRecorded(answer?.reading ?? null);
+        if (answer?.supports_breakdown === false) setSupportsBreakdown(false);
+      })
       .catch((error) => { if (!controller.signal.aborted) console.debug("context reading unavailable", error); });
     return () => controller.abort();
   }, [sessionId, needsRecord]);
 
   // What fills the window: asked each time the panel opens, and again when a turn ends.
   useEffect(() => {
-    if (!open || !sessionId || running) return;
+    if (!open || !sessionId || running || !supportsBreakdown) return;
     const controller = new AbortController();
     setLoading(true);
     setFailed(false);
     fetchContextWindow(sessionId, true, controller.signal)
       .then((answer) => {
         if (controller.signal.aborted) return;
-        setBreakdown(answer?.breakdown ?? null);
-        setFailed(!answer?.breakdown);
+        if (answer?.supports_breakdown === false) {
+          setSupportsBreakdown(false);
+          setBreakdown(null);
+          setFailed(false);
+        } else {
+          setBreakdown(answer?.breakdown ?? null);
+          setFailed(!answer?.breakdown);
+        }
         if (answer?.reading && !live) setRecorded(answer.reading);
       })
       .catch((error) => { if (!controller.signal.aborted) { setFailed(true); console.debug("context breakdown unavailable", error); } })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
     // Not on `live`: it changes with every message, the panel reads once per opening.
-  }, [open, sessionId, running]);
+  }, [open, sessionId, running, supportsBreakdown]);
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
@@ -212,10 +226,10 @@ export function ThreadContextRing({ sessionId, live, running, className }: {
         {loading && parts.length === 0 && <p className="flex items-center gap-1.5 px-2 pb-2 text-xs text-muted-foreground">
           <Loader2 aria-hidden className="h-3 w-3 animate-spin" />{t("ide_threads.context.loading")}
         </p>}
-        {!loading && failed && parts.length === 0 && <p className="px-2 pb-2 text-xs text-muted-foreground">
+        {!loading && failed && supportsBreakdown && parts.length === 0 && <p className="px-2 pb-2 text-xs text-muted-foreground">
           {running ? t("ide_threads.context.after_turn") : t("ide_threads.context.unavailable")}
         </p>}
-        {running && parts.length === 0 && !failed && !loading && <p className="px-2 pb-2 text-xs text-muted-foreground">{t("ide_threads.context.after_turn")}</p>}
+        {running && supportsBreakdown && parts.length === 0 && !failed && !loading && <p className="px-2 pb-2 text-xs text-muted-foreground">{t("ide_threads.context.after_turn")}</p>}
         {compactAt && <p className="border-t border-border px-2 pb-1 pt-2 text-[11px] leading-snug text-muted-foreground">
           {fill(t("ide_threads.context.compact_at"), { percent: compactAt })}
         </p>}

@@ -225,8 +225,22 @@ async def get_context_window(
     if session is None:
         raise HTTPException(status_code=404, detail="session not found")
     runner = _r.resolve_runner(session.provider, surface=session.surface, runtime=session.runtime)
-    if runner != "claude-cli" or session.computer_id:
-        return {"supported": False, "reading": None, "breakdown": None}
+    if not context_window.supports_context_window(runner) or session.computer_id:
+        return {"supported": False, "supports_breakdown": False, "reading": None, "breakdown": None}
+    has_breakdown = context_window.supports_context_breakdown(runner)
+    if not has_breakdown:
+        recorded = await asyncio.to_thread(
+            context_window.read_latest_event,
+            svc.store,
+            session_id,
+            fallback_model=session.model,
+        )
+        return {
+            "supported": True,
+            "supports_breakdown": False,
+            "reading": recorded,
+            "breakdown": None,
+        }
     resume_id, fork_source = split_fork(session.vendor_session)
     vendor = resume_id or fork_source or ""
     found = await asyncio.to_thread(context_window.find_session_file, vendor, session.account_id)
@@ -245,6 +259,7 @@ async def get_context_window(
             )
     return {
         "supported": True,
+        "supports_breakdown": True,
         "reading": recorded,
         "breakdown": breakdown.to_dict() if breakdown and detail else None,
     }

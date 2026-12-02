@@ -46,6 +46,23 @@ _INPUT_KEYS: Final[tuple[str, ...]] = (
 #: Learned from every turn's ``result``; a breakdown probe teaches it too.
 _WINDOWS: dict[str, int] = {}
 
+#: Runners that emit ``context_usage`` / ``usage_delta.context`` readings.
+_CONTEXT_WINDOW_RUNNERS: Final[frozenset[str]] = frozenset(
+    {"claude-cli", "agy-cli", "devin-cli", "devin-cloud-cli", "codex-cli"}
+)
+
+#: Documented context-window sizes by model family, used only when a CLI
+#: reports token usage without naming a window size on the wire. Unknown and
+#: adaptive models stay ``None`` so the ring never guesses.
+_PUBLISHED_WINDOWS: Final[tuple[tuple[str, int], ...]] = (
+    ("gemini-4", 1_000_000),
+    ("gemini-3", 1_000_000),
+    ("gemini-2.5", 1_000_000),
+    ("gemini-pro-orchestrator", 1_000_000),
+    ("swe-2", 200_000),
+    ("gpt-5", 400_000),
+)
+
 #: How far back from the end of a session file the record reader looks.
 _TAIL_BYTES: Final = 2 * 1024 * 1024
 #: The ``/context`` probe gives up after this long.
@@ -64,6 +81,35 @@ def tokens_in_context(usage: dict[str, Any]) -> int:
     return total
 
 
+def supports_context_window(runner: str) -> bool:
+    """Whether ``runner`` publishes live or persisted context-window readings."""
+    if not runner:
+        return False
+    if runner in _CONTEXT_WINDOW_RUNNERS:
+        return True
+    from dodaios.agent_chat.runner_acp import supports_runner
+
+    return supports_runner(runner)
+
+
+def supports_context_breakdown(runner: str) -> bool:
+    """Whether ``runner`` supports a local per-category ``/context`` probe."""
+    return runner == "claude-cli"
+
+
+def published_window(model: str) -> int | None:
+    """Published context window for documented model families; ``None`` when unknown."""
+    low = (model or "").strip().lower()
+    if not low or low == "adaptive":
+        return None
+    if "[1m]" in low or low.endswith("-1m"):
+        return 1_000_000
+    for prefix, size in _PUBLISHED_WINDOWS:
+        if low.startswith(prefix):
+            return size
+    return None
+
+
 def learn_window(model: str, window: int) -> None:
     if model and window > 0:
         _WINDOWS[model] = int(window)
@@ -71,6 +117,58 @@ def learn_window(model: str, window: int) -> None:
 
 def known_window(model: str) -> int | None:
     return _WINDOWS.get(model) if model else None
+
+
+def resolved_window(model: str) -> int | None:
+    """Learned wire window first, then documented fixed-size model families."""
+    return known_window(model) or published_window(model)
+
+
+def read_latest_event(
+    store: Any, session_id: str, *, fallback_model: str = ""
+) -> dict[str, Any] | None:
+    """Newest persisted context reading for ``session_id`` from its event log.
+
+    Prefers explicit ``context_usage`` events. For threads written before a
+    runner emitted ``context_usage``, falls back to the newest ``turn_finished``
+    event whose usage is single-turn (ACP/Devin) and whose model window is known.
+    """
+    events = store.list_events(session_id)
+    for event in reversed(events):
+        if event.get("kind") != "context_usage":
+            continue
+        payload = event.get("payload") or {}
+        used = payload.get("used")
+        if not isinstance(used, int | float) or used <= 0:
+            continue
+        model = str(payload.get("model") or fallback_model or "")
+        raw_window = payload.get("window")
+        window = (
+            int(raw_window)
+            if isinstance(raw_window, int | float) and raw_window > 0
+            else resolved_window(model)
+        )
+        return reading(int(used), model, window)
+    for event in reversed(events):
+        if event.get("kind") != "turn_finished":
+            continue
+        payload = event.get("payload") or {}
+        usage = payload.get("usage")
+        if not isinstance(usage, dict) or not usage:
+            continue
+        # Cumulative agy result.usage reports cache_read_tokens far larger than a
+        # single prompt window; skip those so we never show a multi-turn sum.
+        if "cache_read_tokens" in usage or "total_tokens" in usage:
+            continue
+        inp = int(usage.get("input_tokens") or 0)
+        cached = int(usage.get("cached_input_tokens") or 0)
+        out = int(usage.get("output_tokens") or 0)
+        used = max(inp, cached) + out
+        model = str(payload.get("model") or fallback_model or "")
+        window = resolved_window(model)
+        if used > 0 and window:
+            return reading(used, model, window)
+    return None
 
 
 def window_from_result(model_usage: Any, model: str) -> tuple[str, int | None]:

@@ -239,6 +239,9 @@ class AcpTurn:
     error: str | None = None
     usage: dict[str, int] = field(default_factory=dict)
     cost_usd: float | None = None
+    context_used: int = 0
+    context_window: int | None = None
+    context_model: str = ""
     emitted_text: bool = False
     result_text: str = ""
     saw_result: bool = False
@@ -510,6 +513,7 @@ class AcpTurn:
             self._fail("ACP session/new returned no session id")
             return
         self.vendor_session = self.report_session or self._acp_session
+        self._take_session_model(res)
         self._pending_settings = list(await self.session_setup(res, io))
         if self.saw_result:
             return
@@ -546,6 +550,8 @@ class AcpTurn:
         self.prompt_answered = True
         self.stop_reason = str(res.get("stopReason") or "")
         self._take_usage(res.get("usage"))
+        if (ctx := self._context_payload()) is not None:
+            await io.emit(make_event("context_usage", {"turn_id": self.turn_id, **ctx}))
         if self._failure_reply:
             self._fail(self._failure_reply.strip())
             return
@@ -804,10 +810,12 @@ class AcpTurn:
             return
         if kind == "usage_update":
             self._take_usage(update)
-            if self.usage:
-                await io.emit(
-                    make_event("usage_delta", {"turn_id": self.turn_id, "usage": dict(self.usage)})
-                )
+            ctx = self._context_payload()
+            if self.usage or ctx is not None:
+                payload: dict[str, Any] = {"turn_id": self.turn_id, "usage": dict(self.usage)}
+                if ctx is not None:
+                    payload["context"] = ctx
+                await io.emit(make_event("usage_delta", payload))
             return
         if kind == "plan":
             await self._on_todo_list(update, io)
@@ -1054,6 +1062,30 @@ class AcpTurn:
             )
         )
 
+    def _take_session_model(self, res: dict[str, Any]) -> None:
+        """Record the active model named in ``session/new`` or ``session/load``."""
+        options = res.get("configOptions")
+        if isinstance(options, list):
+            for item in options:
+                if isinstance(item, dict) and item.get("category") == "model":
+                    current = str(item.get("currentValue") or "").strip()
+                    if current:
+                        self.context_model = current
+                        return
+        if not self.context_model and self.model:
+            self.context_model = self.model
+
+    def _context_payload(self) -> dict[str, Any] | None:
+        if self.context_used <= 0:
+            return None
+        from dodaios.agent_chat.context_window import reading as context_reading
+        from dodaios.agent_chat.context_window import resolved_window
+
+        model = self.context_model or self.model
+        return context_reading(
+            self.context_used, model, self.context_window or resolved_window(model)
+        )
+
     def _take_usage(self, raw: Any) -> None:
         """Read ACP usage (``usage_update`` or the prompt response's ``usage``)."""
         if not isinstance(raw, dict):
@@ -1068,6 +1100,31 @@ class AcpTurn:
             value = raw.get(theirs)
             if isinstance(value, int | float):
                 self.usage[ours] = int(value)
+        model = str(raw.get("model") or self.context_model or self.model or "").strip()
+        if model:
+            self.context_model = model
+        for size_key in ("size", "contextWindow", "context_window", "maxContextTokens"):
+            size = raw.get(size_key)
+            if isinstance(size, int | float) and size > 0:
+                self.context_window = int(size)
+                if model:
+                    from dodaios.agent_chat.context_window import learn_window
+
+                    learn_window(model, int(size))
+                break
+        used = raw.get("used")
+        if isinstance(used, int | float) and used > 0:
+            self.context_used = int(used)
+        elif self.usage:
+            # ACP agents report cachedReadTokens as a subset of inputTokens
+            # (measured on Devin); taking max avoids double-counting cached tokens.
+            prompt_tokens = max(
+                int(self.usage.get("input_tokens") or 0),
+                int(self.usage.get("cached_input_tokens") or 0),
+            )
+            total = prompt_tokens + int(self.usage.get("output_tokens") or 0)
+            if total > 0:
+                self.context_used = total
         cost = raw.get("cost")
         if isinstance(cost, dict):
             amount = cost.get("amount")

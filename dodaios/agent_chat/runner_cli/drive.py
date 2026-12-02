@@ -704,9 +704,13 @@ async def _drive_cli(
             state.on_commands = lambda cmds, _r=runner, _cwd=handle.session.cwd: (
                 _typeahead.remember_cli_commands(_r, _cwd, cmds)
             )
+            if not getattr(state, "context_model", "") and handle.session.model:
+                state.context_model = str(handle.session.model)
     else:
         make_state, translate = _SHAPES[plan.shape]
         state = make_state(handle.turn_id, vendor_session)
+        if isinstance(state, _AgyState) and handle.session.model:
+            state.context_model = str(handle.session.model)
         if isinstance(state, _CodexState):
             state.run = run_tag(proc)
         if runner == "grok-cli" and isinstance(state, _ClaudeState):
