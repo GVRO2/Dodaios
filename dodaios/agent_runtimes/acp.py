@@ -300,6 +300,8 @@ class AcpTurn:
         if self.open_session:
             self._acp_session = self.open_session
             self.vendor_session = self.report_session or self._acp_session
+            self._prompt_sent = True
+            self._prompted = True
             return frame_line(self._prompt_request())
         request = self._session_request()
         return frame_line(request) if request is not None else ""
@@ -375,8 +377,14 @@ class AcpTurn:
 
     async def _next_step(self, io: AcpIO) -> None:
         """The next request to be confirmed, or the prompt once all are."""
-        self._prompt_sent = not self._setup
-        await io.write(self._setup[0][0] if self._setup else self._prompt_request())
+        if self.saw_result:
+            return
+        if self._setup:
+            await io.write(self._setup[0][0])
+            return
+        self._prompt_sent = True
+        self._prompted = True
+        await io.write(self._prompt_request())
 
     def _plan_setup(self, session: dict[str, Any]) -> str:
         """Queue what must be set before the prompt; returns why the turn cannot run.
@@ -503,6 +511,8 @@ class AcpTurn:
             return
         self.vendor_session = self.report_session or self._acp_session
         self._pending_settings = list(await self.session_setup(res, io))
+        if self.saw_result:
+            return
         if self._pending_settings:
             await self._send_next(io)
             return
@@ -591,6 +601,7 @@ class AcpTurn:
         if self._pending_settings:
             await self.send_setting(io, *self._pending_settings.pop(0))
             return
+        self._prompt_sent = True
         self._prompted = True
         await io.write(self._prompt_request())
 

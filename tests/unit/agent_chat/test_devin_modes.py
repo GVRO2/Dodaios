@@ -435,3 +435,72 @@ async def test_a_devin_card_offers_only_what_can_reach_devin(
     asking.cancel()
     with pytest.raises(asyncio.CancelledError):
         await asking
+
+
+async def test_mid_turn_setting_after_empty_setup_never_resends_prompt_and_cancels_on_refusal() -> (
+    None
+):
+    """Prompt sent via _next_step marks _prompted so mid-turn settings behave identically."""
+    from dodaios.agent_chat.devin_acp import DevinAcpTurn, DevinThreadSettings
+
+    store = AgentChatStore(":memory:")
+    session = store.create_session(
+        provider="devin",
+        model="",
+        effort="",
+        cwd="",
+        permission_mode="ask",
+        session_id="thread",
+    )
+    handle = TurnHandle(
+        session=session,
+        turn_id="turn-1",
+        emit=lambda _event: asyncio.sleep(0),
+        request_approval=lambda *_a: asyncio.sleep(0, result="deny"),
+        cancel=asyncio.Event(),
+        control_service=SimpleNamespace(store=store),
+    )
+
+    class _IO:
+        def __init__(self) -> None:
+            self.written: list[dict[str, Any]] = []
+
+        async def write(self, frame: dict[str, Any]) -> None:
+            self.written.append(frame)
+
+        async def emit(self, _event: dict[str, Any]) -> None:
+            return None
+
+        async def ask(self, *_a: Any) -> str:
+            return "deny"
+
+    io = _IO()
+    turn = DevinAcpTurn(
+        turn_id="turn-1",
+        cwd="",
+        prompt_text="hello",
+        thread=DevinThreadSettings(handle),
+    )
+    await turn.on_message(
+        {"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s1", **_modes(*_MODES)}},
+        io,
+    )
+    assert [f.get("method") for f in io.written] == ["session/prompt"]
+
+    # Mid-turn mode change accepted must NOT send a duplicate session/prompt.
+    store.update_session("thread", permission_mode="accept-edits")
+    await turn.sync(io)
+    setting_id = io.written[-1]["id"]
+    await turn.on_message({"jsonrpc": "2.0", "id": setting_id, "result": {}}, io)
+    assert [f.get("method") for f in io.written].count("session/prompt") == 1
+
+    # Mid-turn mode change refused MUST cancel the in-flight prompt.
+    store.update_session("thread", permission_mode="smart")
+    await turn.sync(io)
+    refused_id = io.written[-1]["id"]
+    await turn.on_message(
+        {"jsonrpc": "2.0", "id": refused_id, "error": {"code": -1, "message": "refused"}},
+        io,
+    )
+    assert turn.status == "error"
+    assert "session/cancel" in [f.get("method") for f in io.written]
