@@ -35,6 +35,7 @@ _IN_PROCESS: Final[tuple[str, ...]] = ("--process-model", "in-process")
 _TIMEOUT_S: Final[float] = 20.0
 _STATUS_TTL_S: Final[float] = 5.0
 _MODELS_TTL_S: Final[float] = 600.0
+_VERSION_TTL_S: Final[float] = 3600.0
 
 #: ``question -> (asked at, answer)``.
 _ANSWERS: dict[str, tuple[float, Any]] = {}
@@ -188,6 +189,19 @@ def _parse_status(printed: str | None) -> DevinAccount | None:
         email=fields.get("Email", ""),
         tier=fields.get("Tier", ""),
     )
+
+
+def cli_version() -> str:
+    """The release the binary reports, e.g. ``"3000.15.14"``; "" when it cannot say."""
+    return _remembered("version", _VERSION_TTL_S, lambda: _parse_version(_run("--version"))) or ""
+
+
+def _parse_version(printed: str | None) -> str | None:
+    """``devin 3000.15.14 (cfa79668e1a5)`` → ``"3000.15.14"``."""
+    parts = (printed or "").split()
+    if len(parts) >= 2 and parts[0] == "devin":
+        return parts[1]
+    return None
 
 
 def _families() -> list[dict[str, Any]] | None:

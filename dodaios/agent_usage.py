@@ -332,8 +332,14 @@ def _retry_after_s(value: str | None) -> float:
         return 0.0
 
 
-def _http_get_json(url: str, headers: dict[str, str]) -> Any | None:
-    """One short GET, or ``None`` for every failure. Never raises, never logs a token.
+def _http_send(
+    url: str,
+    *,
+    headers: dict[str, str],
+    data: bytes | None = None,
+    content_type: str | None = None,
+) -> Any | None:
+    """One short request's response, or ``None`` for every failure. Never raises.
 
     The import is local because this module is reached from status paths that
     must stay cheap on a host with no network at all; ``httpx`` is a real
@@ -345,8 +351,17 @@ def _http_get_json(url: str, headers: dict[str, str]) -> Any | None:
     login = _login_key(url, headers)
     if time.time() < _RATE_LIMITED_UNTIL.get(login, 0.0):
         return None
+    request_headers = dict(headers)
+    if content_type is not None:
+        request_headers["Content-Type"] = content_type
     try:
-        response = _HTTP_POOL.client().get(url, headers=headers, timeout=HTTP_TIMEOUT_S)
+        client = _HTTP_POOL.client()
+        if data is None:
+            response = client.get(url, headers=request_headers, timeout=HTTP_TIMEOUT_S)
+        else:
+            response = client.post(
+                url, headers=request_headers, content=data, timeout=HTTP_TIMEOUT_S
+            )
     except Exception as exc:  # noqa: BLE001 - every transport failure is "no live answer"
         _UNREACHABLE_UNTIL[url] = time.time() + _UNREACHABLE_COOLDOWN_S
         logger.debug("Agent usage: {} could not be reached ({})", url, type(exc).__name__)
@@ -361,11 +376,27 @@ def _http_get_json(url: str, headers: dict[str, str]) -> Any | None:
     if response.status_code != 200:
         logger.debug("Agent usage: {} answered {}", url, response.status_code)
         return None
+    return response
+
+
+def _http_get_json(url: str, headers: dict[str, str]) -> Any | None:
+    """One short GET as JSON, or ``None``. Never raises, never logs a token."""
+    response = _http_send(url, headers=headers)
+    if response is None:
+        return None
     try:
         return response.json()
     except ValueError as exc:
         logger.debug("Agent usage: {} did not answer with JSON ({})", url, exc)
         return None
+
+
+def _http_post_bytes(
+    url: str, body: bytes, *, headers: dict[str, str], content_type: str
+) -> bytes | None:
+    """One short POST's raw body, or ``None``. Same failure contract as the GET."""
+    response = _http_send(url, headers=headers, data=body, content_type=content_type)
+    return None if response is None else response.content
 
 
 def _read_json_file(path: Path) -> Any | None:
@@ -1354,6 +1385,257 @@ def _grok_build_usage(account: AgentAccount) -> AccountUsage:
     )
 
 
+# ------------------------------------------------------------------- devin
+
+
+#: The seat-management RPC the CLI itself asks for plan status — a Connect
+#: unary call over protobuf, the same one ``devin`` makes for its own usage
+#: surfaces. The request is three nested fields, so it is hand-encoded rather
+#: than pulling a protobuf dependency in for it; the response is walked with
+#: the same tiny reader.
+_DEVIN_USER_STATUS_RPC = "/exa.seat_management_pb.SeatManagementService/GetUserStatus"
+
+
+def _pb_varint(value: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        out.append(byte | (0x80 if value else 0))
+        if not value:
+            return bytes(out)
+
+
+def _pb_len_field(number: int, payload: bytes) -> bytes:
+    """One length-delimited protobuf field (wire type 2)."""
+    return _pb_varint(number << 3 | 2) + _pb_varint(len(payload)) + payload
+
+
+def _pb_fields(data: bytes) -> list[tuple[int, int, Any]]:
+    """``(field number, wire type, value)`` rows of one protobuf message.
+
+    Varints decode to ``int``, length-delimited fields to ``bytes``; the fixed
+    widths decode to ``bytes`` too. Anything else — groups, which none of
+    these messages use — stops the walk rather than guessing.
+    """
+    fields: list[tuple[int, int, Any]] = []
+    pos = 0
+    while pos < len(data):
+        tag, pos = _pb_read_varint(data, pos)
+        number, wire = tag >> 3, tag & 7
+        value: Any
+        if wire == 0:
+            value, pos = _pb_read_varint(data, pos)
+        elif wire == 2:
+            length, pos = _pb_read_varint(data, pos)
+            value = data[pos : pos + length]
+            pos += length
+        elif wire == 1:
+            value = data[pos : pos + 8]
+            pos += 8
+        elif wire == 5:
+            value = data[pos : pos + 4]
+            pos += 4
+        else:
+            break
+        fields.append((number, wire, value))
+    return fields
+
+
+def _pb_read_varint(data: bytes, pos: int) -> tuple[int, int]:
+    value = 0
+    shift = 0
+    while pos < len(data) and shift <= 63:
+        byte = data[pos]
+        pos += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return value, pos
+        shift += 7
+    raise ValueError("truncated protobuf varint")
+
+
+def _pb_field(fields: list[tuple[int, int, Any]], number: int) -> Any:
+    for field_no, _wire, value in fields:
+        if field_no == number:
+            return value
+    return None
+
+
+def _devin_credentials(account: AgentAccount) -> tuple[str, str] | None:
+    """``(api key, api server)`` from the CLI's own credentials file, or ``None``.
+
+    The file is the CLI's sign-in store — the same one ``devin auth status``
+    consults — so its presence IS the signed-in state, and its absence is the
+    honest ``signed_out``. The key is used for the one request and never
+    returned, logged or written anywhere, exactly like the other readers'
+    bearers.
+    """
+    import tomllib
+
+    try:
+        raw = (account.config_dir / "credentials.toml").read_text(encoding="utf-8-sig")
+        data = tomllib.loads(raw)
+    except (OSError, ValueError):
+        return None
+    key = data.get("windsurf_api_key")
+    server = data.get("api_server_url")
+    if not isinstance(key, str) or not key.strip():
+        return None
+    if not isinstance(server, str) or not server.strip():
+        return None
+    return key.strip(), server.strip().rstrip("/")
+
+
+def _devin_user_status_request(api_key: str) -> bytes:
+    """The ``GetUserStatus`` body: ``metadata`` carrying the seat's identity.
+
+    The server insists on the IDE fields being present together with the key —
+    a bare ``api_key`` answers 400 — so all five go every time. The version is
+    the installed CLI's own, asked once an hour, never a made-up string.
+    """
+    from dodaios.workspace import devin_cli
+
+    version = devin_cli.cli_version().encode()
+    metadata = b"".join(
+        (
+            _pb_len_field(1, b"devin-cli"),  # ide_name
+            _pb_len_field(2, version),  # extension_version
+            _pb_len_field(3, api_key.encode()),  # api_key
+            _pb_len_field(7, version),  # ide_version
+            _pb_len_field(12, b"devin-cli"),  # extension_name
+        )
+    )
+    return _pb_len_field(1, metadata)
+
+
+def _devin_plan_status(payload: bytes) -> dict[int, Any] | None:
+    """The ``plan_status`` message out of a ``GetUserStatus`` response."""
+    try:
+        top = _pb_fields(payload)
+        user_status = _pb_field(top, 1)
+        if not isinstance(user_status, bytes):
+            return None
+        status = _pb_field(_pb_fields(user_status), 13)
+        if not isinstance(status, bytes):
+            return None
+        return {no: value for no, _wire, value in _pb_fields(status)}
+    except ValueError:
+        return None
+
+
+def _devin_plan_info(plan_status: dict[int, Any]) -> dict[int, Any]:
+    raw = plan_status.get(1)
+    if not isinstance(raw, bytes):
+        return {}
+    try:
+        return {no: value for no, _wire, value in _pb_fields(raw)}
+    except ValueError:
+        return {}
+
+
+def _devin_quota_window(
+    plan_status: dict[int, Any],
+    plan_info: dict[int, Any],
+    *,
+    remaining_field: int,
+    reset_field: int,
+    hide_field: int,
+    kind: str,
+    window_minutes: int,
+) -> UsageWindow | None:
+    """One quota as a window, or ``None`` when the plan does not meter it."""
+    if plan_info.get(hide_field):
+        return None
+    remaining = plan_status.get(remaining_field)
+    if not isinstance(remaining, int) or isinstance(remaining, bool):
+        return None
+    percent = _clamp_percent(100.0 - remaining)
+    if percent is None:
+        return None
+    reset = plan_status.get(reset_field)
+    return UsageWindow(
+        kind=kind,
+        percent=percent,
+        severity=usage_severity(percent),
+        resets_at=_iso_from_epoch(reset if isinstance(reset, int) else None),
+        window_minutes=window_minutes,
+    )
+
+
+def _devin_usage(account: AgentAccount) -> AccountUsage:
+    """The Devin plan's daily and weekly quotas, as ``GetUserStatus`` reports them.
+
+    The seat-management service states each quota as a percentage REMAINING,
+    so the meter's "used" is its complement; the plan hides a quota it does
+    not meter (``hide_daily_quota`` / ``hide_weekly_quota``), and a hidden or
+    absent one is simply not drawn rather than shown as empty.
+    """
+    credentials = _devin_credentials(account)
+    if credentials is None:
+        return AccountUsage(account.id, account.platform, "signed_out")
+    api_key, api_server = credentials
+    payload = _http_post_bytes(
+        api_server + _DEVIN_USER_STATUS_RPC,
+        _devin_user_status_request(api_key),
+        headers={},
+        content_type="application/proto",
+    )
+    plan_status = _devin_plan_status(payload) if payload else None
+    if plan_status is None:
+        return AccountUsage(
+            account.id,
+            account.platform,
+            "unavailable",
+            message=(
+                "Devin did not report plan usage. "
+                "Open the CLI once and sign in if the login expired."
+            ),
+        )
+    plan_info = _devin_plan_info(plan_status)
+    plan_name = plan_info.get(2)
+    windows = tuple(
+        window
+        for window in (
+            _devin_quota_window(
+                plan_status,
+                plan_info,
+                remaining_field=14,
+                reset_field=17,
+                hide_field=36,
+                kind="other",
+                window_minutes=24 * 60,
+            ),
+            _devin_quota_window(
+                plan_status,
+                plan_info,
+                remaining_field=15,
+                reset_field=18,
+                hide_field=37,
+                kind="weekly",
+                window_minutes=WEEKLY_WINDOW_MINUTES,
+            ),
+        )
+        if window is not None
+    )
+    if not windows:
+        return AccountUsage(
+            account.id,
+            account.platform,
+            "unavailable",
+            message="Devin reported no plan quota for this seat.",
+        )
+    return AccountUsage(
+        account.id,
+        account.platform,
+        "ok",
+        windows=windows,
+        source="live",
+        as_of=time.time(),
+        plan=plan_name.decode() if isinstance(plan_name, bytes) else None,
+    )
+
+
 def _generic_usage(account: AgentAccount) -> AccountUsage:
     """The answer for a CLI this build has no usage reader for.
 
@@ -1375,32 +1657,6 @@ def _generic_usage(account: AgentAccount) -> AccountUsage:
     )
 
 
-def _gemini_usage(account: AgentAccount) -> AccountUsage:
-    """The Google plan's limits, as Antigravity's own ``/usage`` prints them.
-
-    The one reader that starts a process instead of calling the provider: the
-    Gemini quota API needs a token this app never reads. See
-    :mod:`dodaios.google_cli.usage` for why that is the sanctioned path.
-    """
-    from dodaios.google_cli.usage import read_table, windows_from_table
-
-    table = read_table()
-    windows = windows_from_table(table) if table else ()
-    if not windows:
-        return AccountUsage(
-            account.id,
-            account.platform,
-            "unavailable",
-            message=(
-                "Antigravity did not report usage. "
-                "Open it once and sign in if the login expired."
-            ),
-        )
-    return AccountUsage(
-        account.id, account.platform, "ok", windows=windows, source="live", as_of=time.time()
-    )
-
-
 #: Which reader answers for which CLI. A mapping rather than a chain of ``if``s
 #: so that adding a provider is one entry, and so that the absence of an entry
 #: is a visible fact rather than an accidental fallthrough into a neighbour.
@@ -1408,7 +1664,7 @@ _READERS: dict[str, Any] = {
     "claude": _claude_usage,
     "codex": _codex_usage,
     "grok-build": _grok_build_usage,
-    "gemini": _gemini_usage,
+    "devin": _devin_usage,
 }
 
 

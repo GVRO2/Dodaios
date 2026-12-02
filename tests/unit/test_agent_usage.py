@@ -47,6 +47,7 @@ def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     the disk fallbacks are what get exercised.
     """
     monkeypatch.setattr(agent_usage, "_http_get_json", lambda url, headers: None)
+    monkeypatch.setattr(agent_usage, "_http_post_bytes", lambda *a, **k: None)
     # Never read the developer's real macOS Keychain from a unit test.
     monkeypatch.setattr(agent_usage, "_claude_keychain_bearer", lambda config_dir: None)
 
@@ -964,3 +965,129 @@ def test_claude_plan_uses_the_current_plan_names(tier: str, plan: str) -> None:
     """Anthropic renamed Max 20x to Ultra and Max 5x to Max on 2026-10-30."""
     claude_json = {"oauthAccount": {"organizationRateLimitTier": tier}}
     assert agent_usage._claude_plan_name(claude_json) == plan
+
+
+# ------------------------------------------------------------------ devin
+
+
+def _pb_varint(value: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        out.append(byte | (0x80 if value else 0))
+        if not value:
+            return bytes(out)
+
+
+def _pb_len(number: int, payload: bytes) -> bytes:
+    return _pb_varint(number << 3 | 2) + _pb_varint(len(payload)) + payload
+
+
+def _pb_num(number: int, value: int) -> bytes:
+    return _pb_varint(number << 3) + _pb_varint(value)
+
+
+def _devin_credentials_file(directory: Path) -> None:
+    (directory / "credentials.toml").write_text(
+        'windsurf_api_key = "devin-test-key"\n'
+        'api_server_url = "https://seat.example.com"\n',
+        encoding="utf-8",
+    )
+
+
+def _devin_status_payload(
+    *,
+    daily_remaining: int = 97,
+    weekly_remaining: int = 99,
+    plan_name: bytes = b"Free",
+    hide_daily: bool = False,
+    hide_weekly: bool = False,
+) -> bytes:
+    """A ``GetUserStatusResponse`` in the wire shape the seat service sends."""
+    plan_info = _pb_len(2, plan_name)
+    if hide_daily:
+        plan_info += _pb_num(36, 1)
+    if hide_weekly:
+        plan_info += _pb_num(37, 1)
+    plan_status = (
+        _pb_len(1, plan_info)
+        + _pb_num(14, daily_remaining)
+        + _pb_num(15, weekly_remaining)
+        + _pb_num(17, 1796198400)
+        + _pb_num(18, 1796544000)
+    )
+    user_status = _pb_len(13, plan_status)
+    return _pb_len(1, user_status)
+
+
+def _devin_post(payload: bytes | None):
+    calls: list[tuple[str, bytes, str]] = []
+
+    def post(url, body, *, headers, content_type):
+        calls.append((url, body, content_type))
+        return payload
+
+    return post, calls
+
+
+def test_devin_reads_the_daily_and_weekly_quotas_as_used_percent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _devin_credentials_file(tmp_path)
+    monkeypatch.setattr(
+        "dodaios.workspace.devin_cli.cli_version", lambda: "3000.15.14"
+    )
+    post, calls = _devin_post(_devin_status_payload(daily_remaining=97, weekly_remaining=40))
+    monkeypatch.setattr(agent_usage, "_http_post_bytes", post)
+
+    usage = agent_usage.read_usage(_account("devin", tmp_path, builtin=True))
+
+    assert usage.status == "ok" and usage.source == "live"
+    assert usage.plan == "Free"
+    daily, weekly = usage.windows
+    assert (daily.kind, daily.percent, daily.window_minutes) == ("other", 3, 1440)
+    assert daily.resets_at is not None
+    assert (weekly.kind, weekly.percent) == ("weekly", 60)
+    assert weekly.resets_at is not None
+
+    url, body, content_type = calls[0]
+    assert url == (
+        "https://seat.example.com"
+        "/exa.seat_management_pb.SeatManagementService/GetUserStatus"
+    )
+    assert content_type == "application/proto"
+    assert b"devin-test-key" in body
+    assert "devin-test-key" not in json.dumps(usage.to_dict())
+
+
+def test_devin_without_credentials_says_signed_out(tmp_path: Path) -> None:
+    usage = agent_usage.read_usage(_account("devin", tmp_path, builtin=True))
+    assert usage.status == "signed_out" and usage.windows == ()
+
+
+def test_devin_with_no_answer_is_unavailable_not_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _devin_credentials_file(tmp_path)
+    monkeypatch.setattr(
+        "dodaios.workspace.devin_cli.cli_version", lambda: "3000.15.14"
+    )
+    usage = agent_usage.read_usage(_account("devin", tmp_path, builtin=True))
+    assert usage.status == "unavailable" and usage.windows == ()
+
+
+def test_devin_a_quota_the_plan_hides_is_not_drawn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _devin_credentials_file(tmp_path)
+    monkeypatch.setattr(
+        "dodaios.workspace.devin_cli.cli_version", lambda: "3000.15.14"
+    )
+    monkeypatch.setattr(
+        agent_usage,
+        "_http_post_bytes",
+        _devin_post(_devin_status_payload(hide_daily=True))[0],
+    )
+    usage = agent_usage.read_usage(_account("devin", tmp_path, builtin=True))
+    assert [w.kind for w in usage.windows] == ["weekly"]
