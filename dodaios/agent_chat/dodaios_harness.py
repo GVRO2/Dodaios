@@ -887,18 +887,29 @@ CATCHUP_OPEN: Final[str] = "<since_your_last_turn>"
 CATCHUP_CLOSE: Final[str] = "</since_your_last_turn>"
 
 
+def _is_native_resume_runner(runner: str) -> bool:
+    """Whether ``runner`` owns a stateful vendor session (CLI or ACP runtime)."""
+    if not runner:
+        return False
+    if runner.endswith("-cli"):
+        return True
+    from dodaios.agent_chat.runner_acp import supports_runner
+
+    return supports_runner(runner)
+
+
 def _own_turn_end(history: list[dict[str, Any]]) -> int | None:
-    """Index of the last ``turn_finished`` of a turn a CLI itself ran, else ``None``.
+    """Index of the last ``turn_finished`` of a turn a native runner ran, else ``None``.
 
     Spoken turns are filed with ``runner == "voice"`` and the brain runner's
-    turns carry its own name: neither is part of a vendor CLI's own session.
+    turns carry its own name: neither is part of a vendor CLI/ACP session.
     """
     cli_turns: set[str] = set()
     end: int | None = None
     for index, event in enumerate(history):
         payload = event.get("payload") or {}
         kind = event.get("kind")
-        if kind == "turn_started" and str(payload.get("runner") or "").endswith("-cli"):
+        if kind == "turn_started" and _is_native_resume_runner(str(payload.get("runner") or "")):
             cli_turns.add(str(payload.get("turn_id") or ""))
         elif kind == "turn_finished" and str(payload.get("turn_id") or "") in cli_turns:
             end = index
@@ -928,26 +939,34 @@ def _side_threads_during(history: list[dict[str, Any]], end: int) -> list[str]:
     return lines
 
 
-def missed_end(history: list[dict[str, Any]], provider: str) -> int | None:
-    """Where ``provider``'s conversation stops knowing the chat, if others answered since.
+def missed_end(
+    history: list[dict[str, Any]], provider: str, *, account_id: str = ""
+) -> int | None:
+    """Where ``(provider, account_id)`` stops knowing the chat, if others answered since.
 
-    ``None`` when no other agent answered after its last turn. Otherwise the
-    index of its last turn that went through, ``-1`` when none did. A failed
-    turn and a slash command do not count: neither is sure to have read what
-    was put in front of it.
+    ``None`` when no other agent, account or runner answered after its last
+    turn. Otherwise the index of its last turn that went through, ``-1`` when
+    none did. A failed turn and a slash command do not count: neither is sure
+    to have read what was put in front of it.
     """
     from dodaios.agent_chat.runner_cli.claude import opens_with_command
 
     done, others, command = -1, False, False
-    own: dict[str, bool] = {}  # this provider's turn ids -> opened with a command
+    own: dict[str, bool] = {}  # this seat's turn ids -> opened with a command
     for index, event in enumerate(history):
         payload = event.get("payload") or {}
         kind = event.get("kind")
         turn_id = str(payload.get("turn_id") or "")
         if kind == "user_message":
             command = opens_with_command(str(payload.get("text") or ""))
-        elif kind == "turn_started" and str(payload.get("runner") or "").endswith("-cli"):
-            if payload.get("provider") == provider:
+        elif kind == "turn_started":
+            runner = str(payload.get("runner") or "")
+            same_seat = (
+                _is_native_resume_runner(runner)
+                and payload.get("provider") == provider
+                and str(payload.get("account_id") or "") == account_id
+            )
+            if same_seat:
                 own[turn_id] = command
             else:
                 others = True
@@ -957,35 +976,67 @@ def missed_end(history: list[dict[str, Any]], provider: str) -> int | None:
     return done if others else None
 
 
+def _omitted_note(omitted: list[str]) -> str:
+    """Compact digest of entries truncated from the start of a catch-up block."""
+    if not omitted:
+        return ""
+    agents: list[str] = []
+    for line in omitted:
+        if line.startswith("Person: [to "):
+            head = line[len("Person: [to ") :].partition("]")[0].partition(",")[0].strip()
+            if head and head not in agents:
+                agents.append(head)
+    if agents:
+        return f"({len(omitted)} older entries left out; earlier agents: {', '.join(agents)}.)\n\n"
+    return f"({len(omitted)} older entries left out.)\n\n"
+
+
 def since_last_turn_block(
     history: list[dict[str, Any]],
     *,
     max_chars: int = TRANSCRIPT_MAX_CHARS,
     recall_ids: bool = False,
     provider: str = "",
+    account_id: str = "",
+    synced_seq: int = 0,
 ) -> str:
-    """What the conversation gained that a resumed CLI session never saw.
+    """What the conversation gained that a resumed CLI/ACP session never saw.
 
-    A vendor session only holds the CLI's own turns. Spoken turns, agent
-    reports, delegation results and routine results land in the same
-    conversation without passing through it, so the next typed turn would not
-    know about them. Everything after the CLI's last finished turn is rendered
-    as a bounded, labelled block (empty when nothing new landed). When it
-    overflows the newest lines stay and the block says how many older ones
-    were left out.
+    A vendor session only holds that seat's own turns. Spoken turns, agent
+    reports, delegation results, routine results, API/brain turns and other
+    accounts' or providers' turns land in the same conversation without passing
+    through it, so the next typed turn would not know about them. Everything
+    after the seat's last finished turn (or ``synced_seq`` watermark) is
+    rendered as a bounded, labelled block (empty when nothing new landed). When
+    it overflows the newest lines stay and the block notes how many older ones
+    were left out (naming the earlier agents when present).
 
     ``recall_ids`` (the lead): reports are cards with an ``ev:`` id, so a long
     one the lead already answered is read on demand with ``recall``.
 
-    ``provider`` (the one this turn resumes): when other agents answered after
-    its last turn, the block holds what they were asked and answered.
+    ``provider`` / ``account_id`` (the seat this turn resumes): when other
+    agents, accounts or runners answered after its last turn, the block holds
+    what they were asked and answered.
     """
-    missed = missed_end(history, provider) if provider else None
-    end = _own_turn_end(history) if missed is None else missed
+    missed = missed_end(history, provider, account_id=account_id) if provider else None
+    if missed is None and synced_seq > 0 and provider:
+        # Authoritative watermark fallback when earlier own turns are no longer
+        # in the loaded window (or only non-turn events landed after sync).
+        end_by_seq = -1
+        has_later = False
+        for index, event in enumerate(history):
+            seq = int(event.get("seq") or 0)
+            if seq <= synced_seq:
+                end_by_seq = index
+            else:
+                has_later = True
+        end: int | None = end_by_seq if has_later else _own_turn_end(history)
+    else:
+        end = _own_turn_end(history) if missed is None else missed
     if end is None:
         return ""
     later, answerer, others = history[end + 1 :], "You", ""
-    if missed is not None:
+    if missed is not None or (synced_seq > 0 and provider and end < len(history) - 1):
         later, answerer = _with_recipients(later), "Agent"
         others = (
             ' Another agent answered in between: "[to ...]" names the agent a message was '
@@ -1008,7 +1059,7 @@ def since_last_turn_block(
         used += cost
     kept.reverse()
     left_out = len(lines) - len(kept)
-    note = f"({left_out} older entries left out.)\n\n" if left_out else ""
+    note = _omitted_note(lines[:left_out]) if left_out else ""
     return (
         f"{CATCHUP_OPEN}\n"
         "These entries landed in this conversation since your last turn (spoken turns, "
@@ -1199,6 +1250,8 @@ async def build_identity(
     with_file: bool,
     prompt_override: str | None = None,
     provider: str = "",
+    account_id: str = "",
+    synced_seq: int = 0,
 ) -> Identity:
     """The identity for one CLI turn; ``with_file`` for a CLI that takes a file."""
     text = await identity_prompt(
@@ -1214,7 +1267,11 @@ async def build_identity(
         from dodaios.agent_chat.recall import is_lead_session
 
         catchup = since_last_turn_block(
-            history, recall_ids=is_lead_session(session_id), provider=provider
+            history,
+            recall_ids=is_lead_session(session_id),
+            provider=provider,
+            account_id=account_id,
+            synced_seq=synced_seq,
         )
     return Identity(
         session_id=session_id,

@@ -426,3 +426,162 @@ def test_an_empty_vendor_session_counts_as_a_fresh_conversation(override, resume
         )
     )
     assert (FIRST in text) is included
+
+
+def test_switching_accounts_on_same_provider_keeps_parallel_sessions_and_syncs_delta(
+    chat: _Chat, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dodaios import agent_accounts
+
+    seats = {
+        "claude:personal": agent_accounts.AgentAccount(
+            id="claude:personal",
+            platform="claude",
+            label="Personal",
+            config_dir=chat.tmp_path / "personal",
+            builtin=True,
+        ),
+        "claude:work": agent_accounts.AgentAccount(
+            id="claude:work",
+            platform="claude",
+            label="Work",
+            config_dir=chat.tmp_path / "work",
+            builtin=False,
+        ),
+    }
+    monkeypatch.setattr(agent_accounts, "resolve", lambda account_id: seats.get(account_id))
+
+    sid = chat.open("agent", provider=SEAT_A)
+    assert chat.patch(sid, account_id="claude:personal") == 200
+    chat.say(sid, f"Keep personal code: {FIRST}")
+    personal_vendor = chat.vendor(sid)
+    assert personal_vendor
+    personal_sync = chat.service.store.get_provider_synced_seq(sid, SEAT_A, "claude:personal")
+    assert personal_sync > 0
+
+    # Switch to second account on the SAME provider: starts its own conversation with history.
+    assert chat.patch(sid, account_id="claude:work") == 200
+    work_turn = chat.say(sid, f"Keep work code: {SECOND}")
+    work_vendor = chat.vendor(sid)
+    assert work_turn["resume"] is None
+    assert work_vendor and work_vendor != personal_vendor
+    assert FIRST in work_turn["given"]
+
+    # Switch back to personal account: resumes personal_vendor and gets ONLY the work delta.
+    assert chat.patch(sid, account_id="claude:personal") == 200
+    back_turn = chat.say(sid, "What happened while I was on work?")
+    assert back_turn["resume"] == personal_vendor
+    assert SECOND in back_turn["given"]
+    assert FIRST not in back_turn["given"]
+
+    slots = chat.service.store.list_provider_conversations(sid)
+    assert {(row["provider"], row["account_id"]) for row in slots} == {
+        (SEAT_A, "claude:personal"),
+        (SEAT_A, "claude:work"),
+    }
+
+
+def test_missed_end_catches_api_and_acp_turns_between_cli_resumes() -> None:
+    history = [
+        {"seq": 1, "kind": "user_message", "payload": {"text": f"Start {FIRST}"}},
+        {
+            "seq": 2,
+            "kind": "turn_started",
+            "payload": {"turn_id": "t1", "provider": "claude-api", "runner": "claude-cli"},
+        },
+        {"seq": 3, "kind": "assistant_text", "payload": {"turn_id": "t1", "text": "Noted 1."}},
+        {"seq": 4, "kind": "turn_finished", "payload": {"turn_id": "t1", "status": "done"}},
+        {"seq": 5, "kind": "user_message", "payload": {"text": f"Ask API {SECOND}"}},
+        {
+            "seq": 6,
+            "kind": "turn_started",
+            "payload": {"turn_id": "t2", "provider": "openai", "runner": "api", "model": "gpt-5"},
+        },
+        {"seq": 7, "kind": "assistant_text", "payload": {"turn_id": "t2", "text": "API answered."}},
+        {"seq": 8, "kind": "turn_finished", "payload": {"turn_id": "t2", "status": "done"}},
+    ]
+    assert dodaios_harness.missed_end(history, "claude-api") == 3
+    block = dodaios_harness.since_last_turn_block(history, provider="claude-api")
+    assert SECOND in block
+    assert "API answered." in block
+    assert FIRST not in block
+
+
+def test_omitted_delta_digest_names_earlier_agents() -> None:
+    history = [
+        {"seq": 1, "kind": "user_message", "payload": {"text": "First"}},
+        {
+            "seq": 2,
+            "kind": "turn_started",
+            "payload": {"turn_id": "t1", "provider": "claude-api", "runner": "claude-cli"},
+        },
+        {"seq": 3, "kind": "turn_finished", "payload": {"turn_id": "t1", "status": "done"}},
+        {"seq": 4, "kind": "user_message", "payload": {"text": "Long ask " + ("x" * 160)}},
+        {
+            "seq": 5,
+            "kind": "turn_started",
+            "payload": {"turn_id": "t2", "provider": "devin", "runner": "devin-cli"},
+        },
+        {
+            "seq": 6,
+            "kind": "assistant_text",
+            "payload": {"turn_id": "t2", "text": "Devin reply " + ("y" * 160)},
+        },
+        {"seq": 7, "kind": "turn_finished", "payload": {"turn_id": "t2", "status": "done"}},
+        {"seq": 8, "kind": "user_message", "payload": {"text": "Latest short question"}},
+        {
+            "seq": 9,
+            "kind": "turn_started",
+            "payload": {"turn_id": "t3", "provider": "openai-codex", "runner": "codex-cli"},
+        },
+        {"seq": 10, "kind": "assistant_text", "payload": {"turn_id": "t3", "text": "Short answer"}},
+        {"seq": 11, "kind": "turn_finished", "payload": {"turn_id": "t3", "status": "done"}},
+    ]
+    block = dodaios_harness.since_last_turn_block(history, max_chars=120, provider="claude-api")
+    assert "older entries left out; earlier agents: devin-cli" in block
+
+
+def test_store_migrates_legacy_provider_conversations_table_to_per_account_key(
+    tmp_path: Path,
+) -> None:
+    import sqlite3
+
+    db = tmp_path / "legacy.db"
+    conn = sqlite3.connect(db)
+    conn.executescript(
+        """
+        CREATE TABLE agent_chat_provider_conversations (
+            session_id      TEXT NOT NULL,
+            provider        TEXT NOT NULL,
+            vendor_session  TEXT NOT NULL,
+            account_id      TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (session_id, provider)
+        );
+        INSERT INTO agent_chat_provider_conversations
+            (session_id, provider, vendor_session, account_id)
+        VALUES ('s1', 'claude-api', 'legacy-v1', 'claude:personal');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    store = AgentChatStore(db)
+    rows = store.list_provider_conversations("s1")
+    assert len(rows) == 1
+    assert rows[0]["vendor_session"] == "legacy-v1"
+    assert rows[0]["account_id"] == "claude:personal"
+    assert rows[0]["synced_seq"] == 0
+
+    # Can now hold a second account for the same (session_id, provider).
+    session = store.create_session(
+        provider="claude-api",
+        model="",
+        effort="",
+        cwd=str(tmp_path),
+        session_id="s1",
+        account_id="claude:work",
+    )
+    store.keep_vendor_session(session, "work-v2")
+    store.record_provider_sync("s1", "claude-api", "claude:work", 42)
+    assert store.get_provider_synced_seq("s1", "claude-api", "claude:work") == 42
+    assert len(store.list_provider_conversations("s1")) == 2

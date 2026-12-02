@@ -269,20 +269,28 @@ async def _leave_provider(svc: Any, session_id: str) -> None:
 _RESUMING_SURFACES = ("agent", "jarvis")
 
 
-def _carry_conversations(svc: Any, before: Any, fields: dict[str, Any]) -> None:
-    """Settle which CLI conversation the patched session holds.
+def _carry_conversations(
+    svc: Any,
+    before: Any,
+    fields: dict[str, Any],
+    *,
+    explicit_account: str | None = None,
+) -> None:
+    """Settle which CLI/ACP conversation the patched session holds.
 
-    A move to another provider takes up the one it had there; a new folder or
+    A move to another provider or subscription account takes up the
+    conversation that ``(provider, account)`` slot had here; a new folder or
     computer leaves them all behind.
     """
     if fields.get("cwd", before.cwd) != before.cwd or "computer_id" in fields:
         svc.store.forget_conversations(before.session_id)
     elif (
         fields.get("provider", before.provider) != before.provider
-        and before.surface in _RESUMING_SURFACES
-    ):
+        or fields.get("account_id", before.account_id) != before.account_id
+    ) and before.surface in _RESUMING_SURFACES:
+        target_provider = fields.get("provider", before.provider)
         fields["vendor_session"], fields["account_id"] = svc.store.switch_conversation(
-            before.session_id, fields["provider"]
+            before.session_id, target_provider, account_id=explicit_account
         )
 
 
@@ -300,6 +308,8 @@ async def patch_session(
         raise HTTPException(status_code=409, detail="Agent chat is working")
     fields: dict[str, Any] = {}
     provider_moves = False
+    account_moves = False
+    explicit_account: str | None = None
     if body.title is not None:
         fields["title"] = body.title.strip()[:120]
     if body.provider is not None:
@@ -315,6 +325,25 @@ async def patch_session(
             fields["account_id"] = ""
             # A provider change resets the vendor conversation: the new CLI
             # cannot resume the old one's id.
+            fields["vendor_session"] = ""
+    if body.account_id is not None:
+        picked_account = body.account_id.strip()
+        target_provider = fields.get("provider") or existing.provider
+        if picked_account:
+            from dodaios import agent_accounts
+            from dodaios.agent_chat.catalog import provider_row
+
+            account = agent_accounts.resolve(picked_account)
+            row = provider_row(target_provider)
+            if account is None or row is None or account.platform != row.agent:
+                raise HTTPException(
+                    status_code=400,
+                    detail="This subscription account does not belong to the provider",
+                )
+        explicit_account = picked_account
+        if picked_account != existing.account_id or provider_moves:
+            fields["account_id"] = picked_account
+            account_moves = picked_account != existing.account_id
             fields["vendor_session"] = ""
     if body.model is not None:
         fields["model"] = body.model.strip()
@@ -400,12 +429,12 @@ async def patch_session(
             or fields.get("permission_mode") == "plan"
         ):
             await svc.controls.pause(session_id, "Model or permission settings changed")
-    if provider_moves:
+    if provider_moves or account_moves:
         # After the pause above, which stops a goal's turn.
         await _leave_provider(svc, session_id)
     if current.surface == "society" and svc.is_running(session_id):
         raise HTTPException(status_code=409, detail="Agent chat is working")
-    _carry_conversations(svc, current, fields)
+    _carry_conversations(svc, current, fields, explicit_account=explicit_account)
     session = svc.store.update_session(session_id, **fields)
     assert session is not None
     if session.surface == "jarvis" and {"provider", "model", "effort"}.intersection(fields):

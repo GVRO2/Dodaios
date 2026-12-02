@@ -80,6 +80,7 @@ class FromTerminalBody(BaseModel):
 class PatchSessionBody(BaseModel):
     title: str | None = None
     provider: str | None = None
+    account_id: str | None = None
     model: str | None = None
     effort: str | None = None
     speed: str | None = Field(default=None, max_length=32)

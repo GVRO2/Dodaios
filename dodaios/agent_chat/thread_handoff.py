@@ -91,12 +91,29 @@ def _cloud_may_read_history(handle: Any) -> bool:
 
 
 def _with_missed(handle: Any, prompt: str, limit: int) -> str:
-    """A resumed conversation's ``prompt``, with what other agents did since in front."""
+    """A resumed conversation's ``prompt``, with what other agents/accounts did since in front."""
     history = list(handle.history or [])
     provider = str(getattr(handle.session, "provider", "") or "")
-    if missed_end(history, provider) is None:
+    account_id = str(getattr(handle.session, "account_id", "") or "")
+    synced_seq = 0
+    store = getattr(getattr(handle, "control_service", None), "store", None)
+    session_id = str(getattr(handle.session, "session_id", "") or "")
+    if store is not None and session_id and provider and hasattr(store, "get_provider_synced_seq"):
+        synced_seq = int(store.get_provider_synced_seq(session_id, provider, account_id) or 0)
+    missed = missed_end(history, provider, account_id=account_id)
+    has_unsynced = synced_seq > 0 and any(int(e.get("seq") or 0) > synced_seq for e in history)
+    if missed is None and not has_unsynced:
         return prompt
-    return since_last_turn_block(history, max_chars=limit, provider=provider) + prompt
+    return (
+        since_last_turn_block(
+            history,
+            max_chars=limit,
+            provider=provider,
+            account_id=account_id,
+            synced_seq=synced_seq,
+        )
+        + prompt
+    )
 
 
 __all__ = ["opening_prompt"]

@@ -156,14 +156,17 @@ CREATE TABLE IF NOT EXISTS agent_chat_side_threads (
 );
 CREATE INDEX IF NOT EXISTS idx_agent_chat_side_threads_parent
     ON agent_chat_side_threads(parent_session, status);
--- The CLI conversation a provider had in a chat that moved to another one
--- (``switch_conversation``), taken up again when the chat comes back.
+-- The CLI/ACP conversation a (provider, account) pair had in a chat
+-- (``switch_conversation``), taken up again when the chat comes back with
+-- its exact synced event watermark (``synced_seq``).
 CREATE TABLE IF NOT EXISTS agent_chat_provider_conversations (
     session_id      TEXT NOT NULL,
     provider        TEXT NOT NULL,
-    vendor_session  TEXT NOT NULL,
     account_id      TEXT NOT NULL DEFAULT '',
-    PRIMARY KEY (session_id, provider)
+    vendor_session  TEXT NOT NULL,
+    synced_seq      INTEGER NOT NULL DEFAULT 0,
+    updated_ms      INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (session_id, provider, account_id)
 );
 CREATE TABLE IF NOT EXISTS devin_thread_state (
     session_id                  TEXT PRIMARY KEY,
@@ -421,6 +424,35 @@ class AgentChatStore:
             # which is what a session from before the column returned to.
             self._conn.execute(
                 "ALTER TABLE agent_chat_sessions ADD COLUMN build_mode TEXT NOT NULL DEFAULT ''"
+            )
+        pc_cols = {
+            row["name"]
+            for row in self._conn.execute(
+                "PRAGMA table_info(agent_chat_provider_conversations)"
+            ).fetchall()
+        }
+        if pc_cols and "synced_seq" not in pc_cols:
+            # Upgrade older (session_id, provider) rows to the per-account
+            # registry keyed on (session_id, provider, account_id) + synced_seq.
+            self._conn.executescript(
+                """
+                CREATE TABLE agent_chat_provider_conversations_v2 (
+                    session_id      TEXT NOT NULL,
+                    provider        TEXT NOT NULL,
+                    account_id      TEXT NOT NULL DEFAULT '',
+                    vendor_session  TEXT NOT NULL,
+                    synced_seq      INTEGER NOT NULL DEFAULT 0,
+                    updated_ms      INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (session_id, provider, account_id)
+                );
+                INSERT OR REPLACE INTO agent_chat_provider_conversations_v2
+                    (session_id, provider, account_id, vendor_session, synced_seq, updated_ms)
+                SELECT session_id, provider, COALESCE(account_id, ''), vendor_session, 0, 0
+                FROM agent_chat_provider_conversations;
+                DROP TABLE agent_chat_provider_conversations;
+                ALTER TABLE agent_chat_provider_conversations_v2
+                    RENAME TO agent_chat_provider_conversations;
+                """
             )
         if "cleared_seq" not in have:
             # Where a cleared conversation starts; 0 = never cleared, which is
@@ -828,17 +860,82 @@ class AgentChatStore:
 
     def keep_vendor_session(self, session: AgentChatSession, vendor: str) -> None:
         """Save a turn's resume id only while its provider still owns the chat."""
+        ts = now_ms()
         with self._lock:
-            self._conn.execute(
+            cur = self._conn.execute(
                 "UPDATE agent_chat_sessions SET vendor_session = ?, updated_ms = ? "
-                "WHERE session_id = ? AND provider = ? AND runtime = ? "
+                "WHERE session_id = ? AND provider = ? AND account_id = ? AND runtime = ? "
                 "AND cwd = ? AND computer_id = ?",
                 (
-                    vendor, now_ms(), session.session_id, session.provider, session.runtime,
-                    session.cwd, session.computer_id,
+                    vendor,
+                    ts,
+                    session.session_id,
+                    session.provider,
+                    session.account_id,
+                    session.runtime,
+                    session.cwd,
+                    session.computer_id,
                 ),
             )
+            if cur.rowcount and vendor and not vendor.startswith("fork:"):
+                self._conn.execute(
+                    "INSERT INTO agent_chat_provider_conversations "
+                    "(session_id, provider, account_id, vendor_session, synced_seq, updated_ms) "
+                    "VALUES (?, ?, ?, ?, 0, ?) "
+                    "ON CONFLICT(session_id, provider, account_id) DO UPDATE SET "
+                    "synced_seq = CASE WHEN vendor_session = excluded.vendor_session "
+                    "THEN synced_seq ELSE 0 END, "
+                    "vendor_session = excluded.vendor_session, "
+                    "updated_ms = excluded.updated_ms",
+                    (session.session_id, session.provider, session.account_id, vendor, ts),
+                )
             self._conn.commit()
+
+    def record_provider_sync(
+        self, session_id: str, provider: str, account_id: str, synced_seq: int
+    ) -> None:
+        """Advance the synced event watermark for a (session, provider, account) slot."""
+        if synced_seq <= 0:
+            return
+        ts = now_ms()
+        with self._lock:
+            self._conn.execute(
+                "UPDATE agent_chat_provider_conversations "
+                "SET synced_seq = MAX(synced_seq, ?), updated_ms = ? "
+                "WHERE session_id = ? AND provider = ? AND account_id = ?",
+                (synced_seq, ts, session_id, provider, account_id),
+            )
+            self._conn.commit()
+
+    def get_provider_synced_seq(self, session_id: str, provider: str, account_id: str) -> int:
+        """Last event seq synced into ``(provider, account_id)``'s native session, or 0."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT synced_seq FROM agent_chat_provider_conversations "
+                "WHERE session_id = ? AND provider = ? AND account_id = ?",
+                (session_id, provider, account_id),
+            ).fetchone()
+        return int(row["synced_seq"]) if row is not None else 0
+
+    def list_provider_conversations(self, session_id: str) -> list[dict[str, Any]]:
+        """Every saved native conversation slot for ``session_id``, newest first."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT provider, account_id, vendor_session, synced_seq, updated_ms "
+                "FROM agent_chat_provider_conversations "
+                "WHERE session_id = ? ORDER BY updated_ms DESC, provider ASC, account_id ASC",
+                (session_id,),
+            ).fetchall()
+        return [
+            {
+                "provider": str(row["provider"]),
+                "account_id": str(row["account_id"] or ""),
+                "vendor_session": str(row["vendor_session"]),
+                "synced_seq": int(row["synced_seq"] or 0),
+                "updated_ms": int(row["updated_ms"] or 0),
+            }
+            for row in rows
+        ]
 
     def adopt_model(self, session_id: str, provider: str, model: str) -> bool:
         """Keep the model the CLI said it runs on; True when the thread is on it.
@@ -876,13 +973,18 @@ class AgentChatStore:
             )
             self._conn.commit()
 
-    def switch_conversation(self, session_id: str, provider: str) -> tuple[str, str]:
-        """Set aside the CLI conversation the chat holds and take up ``provider``'s.
+    def switch_conversation(
+        self, session_id: str, provider: str, account_id: str | None = None
+    ) -> tuple[str, str]:
+        """Set aside the active native conversation and take up ``(provider, account_id)``'s.
 
-        Call before the session's row moves to ``provider``. Returns the
-        ``(vendor_session, account_id)`` to store with it, both empty when that
-        provider has no conversation here. A fork that never ran is not kept.
+        Call before the session's row moves to ``provider`` (or another
+        ``account_id`` on the same provider). When ``account_id`` is ``None``,
+        the most recently used account slot for ``provider`` is resumed. Returns
+        ``(vendor_session, account_id)`` to store on the session row. A fork
+        that never ran is not kept.
         """
+        ts = now_ms()
         with self._lock:
             now = self._conn.execute(
                 "SELECT provider, vendor_session, account_id FROM agent_chat_sessions "
@@ -890,28 +992,38 @@ class AgentChatStore:
                 (session_id,),
             ).fetchone()
             if now is None:
-                return "", ""
+                return "", account_id or ""
             held = str(now["vendor_session"] or "")
+            held_account = str(now["account_id"] or "")
             if held and not held.startswith("fork:"):
                 self._conn.execute(
-                    "INSERT OR REPLACE INTO agent_chat_provider_conversations "
-                    "(session_id, provider, vendor_session, account_id) VALUES (?, ?, ?, ?)",
-                    (session_id, now["provider"], held, now["account_id"] or ""),
+                    "INSERT INTO agent_chat_provider_conversations "
+                    "(session_id, provider, account_id, vendor_session, synced_seq, updated_ms) "
+                    "VALUES (?, ?, ?, ?, 0, ?) "
+                    "ON CONFLICT(session_id, provider, account_id) DO UPDATE SET "
+                    "synced_seq = CASE WHEN vendor_session = excluded.vendor_session "
+                    "THEN synced_seq ELSE 0 END, "
+                    "vendor_session = excluded.vendor_session, "
+                    "updated_ms = excluded.updated_ms",
+                    (session_id, now["provider"], held_account, held, ts),
                 )
-            there = self._conn.execute(
-                "SELECT vendor_session, account_id FROM agent_chat_provider_conversations "
-                "WHERE session_id = ? AND provider = ?",
-                (session_id, provider),
-            ).fetchone()
-            self._conn.execute(
-                "DELETE FROM agent_chat_provider_conversations "
-                "WHERE session_id = ? AND provider = ?",
-                (session_id, provider),
-            )
+            if account_id is not None:
+                there = self._conn.execute(
+                    "SELECT vendor_session, account_id FROM agent_chat_provider_conversations "
+                    "WHERE session_id = ? AND provider = ? AND account_id = ?",
+                    (session_id, provider, account_id),
+                ).fetchone()
+            else:
+                there = self._conn.execute(
+                    "SELECT vendor_session, account_id FROM agent_chat_provider_conversations "
+                    "WHERE session_id = ? AND provider = ? "
+                    "ORDER BY updated_ms DESC LIMIT 1",
+                    (session_id, provider),
+                ).fetchone()
             self._conn.commit()
         if there is None:
-            return "", ""
-        return str(there["vendor_session"]), str(there["account_id"])
+            return "", account_id or ""
+        return str(there["vendor_session"]), str(there["account_id"] or "")
 
     def forget_conversations(self, session_id: str) -> None:
         """Drop the set-aside conversations: the chat starts over or moves elsewhere."""

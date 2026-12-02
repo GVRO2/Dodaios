@@ -202,13 +202,23 @@ def adopt_seat(svc: Any, seat: dict[str, Any]) -> Any | None:
         value = wanted.get(key)
         if value is not None and value != getattr(session, key, None):
             fields[key] = value
-    if "provider" in fields:
+    if "provider" in fields or "account_id" in fields:
         if svc.is_running(session.session_id):
             raise SeatBusy(SEAT_BUSY)
-        # The provider's own conversation from before, if it had one here.
-        held, account = svc.store.switch_conversation(session.session_id, fields["provider"])
+        target_provider = fields.get("provider", session.provider)
+        explicit_account: str | None = (
+            str(seat["account_id"])
+            if seat.get("account_id")
+            else ("" if "provider" not in fields else None)
+        )
+        # The (provider, account) pair's own conversation from before, if it had one here.
+        held, account = svc.store.switch_conversation(
+            session.session_id, target_provider, account_id=explicit_account
+        )
         fields["vendor_session"] = held
-        if held and not seat.get("account_id"):
+        if explicit_account is not None:
+            fields["account_id"] = explicit_account
+        elif held:
             fields["account_id"] = account
     if not fields:
         return session

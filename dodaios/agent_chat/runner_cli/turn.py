@@ -608,6 +608,14 @@ async def run_cli_turn(
     seats_token = _TURN_SEATS.set(turn_seats)
     _ensure_seat_watch()
     if identity:
+        provider_name = str(getattr(session, "provider", "") or "")
+        account_name = str(getattr(session, "account_id", "") or "")
+        store = getattr(getattr(handle, "control_service", None), "store", None)
+        synced_seq = (
+            int(store.get_provider_synced_seq(session.session_id, provider_name, account_name) or 0)
+            if store is not None and provider_name and hasattr(store, "get_provider_synced_seq")
+            else 0
+        )
         ident = await dodaios_harness.build_identity(
             session_id=session.session_id,
             turn_id=handle.turn_id,
@@ -616,7 +624,9 @@ async def run_cli_turn(
             resume=resume,
             with_file=(runner in _CLAUDE_CODE_RUNNERS),
             prompt_override=prompt_override,
-            provider=str(getattr(session, "provider", "")),
+            provider=provider_name,
+            account_id=account_name,
+            synced_seq=synced_seq,
         )
         if bridge is not None:
             from dodaios.agent_chat.approval_bridge import ChatGrant

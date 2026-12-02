@@ -876,6 +876,7 @@ class SendMixin(_HostBase):
                     "effort": _s.normalize_effort(st.session.provider, st.session.effort),
                     "runner": st.runner,
                     "surface": st.session.surface,
+                    **({"account_id": st.session.account_id} if st.session.account_id else {}),
                 },
             ),
         )
@@ -1260,8 +1261,26 @@ class SendMixin(_HostBase):
             bridge=self._bridge_for(st.bus) if as_jarvis else None,
             always_allowed=self.always_allowed(st.session_id),
         )
-        if vendor and vendor != st.session.vendor_session:
+        if vendor:
             self.store.keep_vendor_session(st.session, vendor)
+            from dodaios.agent_chat.runner_cli.claude import opens_with_command
+
+            if not opens_with_command(st.text):
+                recent = self.store.list_events(st.session_id, after_seq=st.history_start)
+                for ev in reversed(recent):
+                    ev_payload = ev.get("payload") or {}
+                    if (
+                        ev.get("kind") == "turn_finished"
+                        and ev_payload.get("turn_id") == st.turn_id
+                        and ev_payload.get("status") == "done"
+                    ):
+                        self.store.record_provider_sync(
+                            st.session_id,
+                            st.session.provider,
+                            st.session.account_id,
+                            int(ev.get("seq") or 0),
+                        )
+                        break
 
     async def _send_report_completion(self, st: _SendState, origin: _s.ChatTurn) -> None:
         """Hand the finished turn to the surface's own completion hook."""
