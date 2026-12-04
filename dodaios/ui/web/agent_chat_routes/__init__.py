@@ -53,6 +53,7 @@ router = APIRouter(prefix="/api/agent-chat", tags=["agent-chat"])
 from dodaios.agent_chat.service import resolve_runner  # noqa: E402,F401
 from dodaios.ui.web.agent_chat_routes import (  # noqa: E402
     catalog,
+    cloud,
     devin,
     factory,
     files,
@@ -256,3 +257,4 @@ router.include_router(prompts.router)
 router.include_router(files.router)
 router.include_router(devin.router)
 router.include_router(factory.router)
+router.include_router(cloud.router)

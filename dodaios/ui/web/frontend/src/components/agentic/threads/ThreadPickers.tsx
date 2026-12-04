@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo, useState } from "react";
 import { Pause, Zap } from "lucide-react";
-import { brainValue, splitBrainValue } from "@/components/agentchat/AgentComposer";
+import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/AgentComposer";
 import { ComposerBrainPicker, type BrainSection } from "@/components/agentchat/ComposerBrainPicker";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
@@ -9,6 +9,7 @@ import { useT } from "@/i18n";
 import { ConnectAgentRow, canConnect } from "./ConnectAgentRow";
 import { ComposerQuotaBar, summarizePlanUsage, usePlanUsages } from "./ThreadPlanUsage";
 import { isApiRunner, type CuratedModel, type ModelSpeed } from "@/lib/agentChatApi";
+import { isCloudTarget } from "@/lib/agentCloudApi";
 import { offeredModels, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
 import { effortLadder } from "@/lib/effortLadder";
 import { rankModels } from "@/lib/modelRanking";
@@ -104,26 +105,32 @@ export function AgentModelPicker({
   draft,
   lockedProvider,
   lockedHint,
+  handoverFrom = null,
   subagentModel = "",
   onPick,
   onOpen,
+  testId = "thread-model-picker",
 }: {
   providers: ProviderOption[];
   liveModels: Record<string, CuratedModel[]>;
   draft: ComposerDraft;
-  /** The only coding agent on offer right now; null offers every connected one. */
+  /** Non-null while switching to another provider is disabled (e.g. a turn is actively running). */
   lockedProvider: string | null;
-  /** Why the others are not on offer; the default says a new thread takes them. */
+  /** Optional hint shown on locked providers; defaults to `ide_threads.hint_new_thread`. */
   lockedHint?: string;
+  /** Current provider of an already-started idle thread: other connected providers show a context-handover hint. */
+  handoverFrom?: string | null;
   /** The model of the sub-agent open on screen; it stands in for the pick, which cannot change it. */
   subagentModel?: string;
   onPick: (provider: string, model: string) => void;
   /** The list was opened: the moment to ask the CLIs for newer models. */
   onOpen?: () => void;
+  testId?: string;
 }) {
   const t = useT();
   const olderLabel = t("agent_chat.older_models");
-  const newThreadHint = t("ide_threads.hint_new_thread");
+  const effectiveLockedHint = lockedHint ?? t("ide_threads.hint_new_thread");
+  const handoverHint = t("ide_threads.hint_context_handover");
   const notInstalledHint = t("agent_chat.provider_not_installed");
   const connectFirstHint = t("ide_threads.hint_connect_first");
   const saved = useSavedHiddenModels((state) => state.hidden);
@@ -132,8 +139,15 @@ export function AgentModelPicker({
   const providers = useMemo(() => listed.filter((provider) => isOffered(provider, draft.provider)), [listed, draft.provider]);
   const groups = useMemo<ComboboxGroup[]>(() => providers.map((provider) => {
     const locked = lockedProvider !== null && provider.id !== lockedProvider;
+    const handover = !locked && handoverFrom !== null && provider.id !== handoverFrom && provider.connected;
     const disabled = !provider.connected || locked;
-    const hint = locked ? lockedHint ?? newThreadHint : !provider.connected ? (provider.cli_installed === false ? notInstalledHint : connectFirstHint) : undefined;
+    const hint = locked
+      ? effectiveLockedHint
+      : !provider.connected
+        ? (provider.cli_installed === false ? notInstalledHint : connectFirstHint)
+        : handover
+          ? handoverHint
+          : undefined;
     const access = provider.keyless ? "local" : isApiRunner(provider.runner) ? "api" : "subscription";
     const icon = <ProviderMark provider={provider} />;
     // Whose model a row is, on a quiet second line under its name.
@@ -151,6 +165,8 @@ export function AgentModelPicker({
       return {
         value: brainValue(provider.id, model.id),
         label: model.label || model.id,
+        // The agent's mark sits beside the trigger, so it names only the model.
+        triggerLabel: shortModelLabel(model.label || model.id, agentName(provider)),
         badge: useCase?.badge,
         description: owner(model.note, useCase?.tip),
         hint: hint ?? (cost ? <ModelCostTag cost={cost} /> : undefined),
@@ -170,7 +186,7 @@ export function AgentModelPicker({
         : [{ value: brainValue(provider.id, ""), label: agentName(provider), description: owner(), hint, disabled, searchText: agentName(provider) }],
       more: ranked.older.length ? { label: olderLabel, options: ranked.older.map(toOption) } : undefined,
     };
-  }), [providers, liveModels, lockedProvider, lockedHint, draft.provider, draft.model, saved, olderLabel, newThreadHint, notInstalledHint, connectFirstHint]);
+  }), [providers, liveModels, lockedProvider, lockedHint, handoverFrom, draft.provider, draft.model, saved, olderLabel, effectiveLockedHint, handoverHint, notInstalledHint, connectFirstHint]);
   // The rail on the panel's left: one mark per coding agent, plus favourites.
   const sections = useMemo<BrainSection[]>(() => providers.map((provider) => {
     const reading = !draft.computerId && provider.agent && !isApiRunner(provider.runner)
@@ -185,8 +201,9 @@ export function AgentModelPicker({
       icon: <ProviderMark provider={provider} />,
       muted: !provider.connected || (lockedProvider !== null && provider.id !== lockedProvider),
       installed: provider.cli_installed,
-      // A thread on another computer runs on that computer's login, not on this one's.
-      connect: !draft.computerId && canConnect(provider)
+      // A thread on another SSH computer runs on that computer's login, not on this one's.
+      // A provider-cloud thread still uses this computer's subscription login.
+      connect: (!draft.computerId || isCloudTarget(draft.computerId)) && canConnect(provider)
         ? <ConnectAgentRow provider={provider} name={agentName(provider)} /> : undefined,
       quota: quota ? { percent: quota.percent, severity: quota.severity, label: quota.summary } : undefined,
       quotaHeader: quota && reading ? <ComposerQuotaBar reading={reading} /> : undefined,
@@ -202,15 +219,19 @@ export function AgentModelPicker({
   }
   // A model off the list keeps a readable name. A thread whose agent has not
   // said yet which model it runs shows the agent: one is chosen already.
-  const fallbackLabel = draft.model
-    ? modelName(draft.model, picked ? modelsOf(picked, liveModels) : [])
-    : lockedProvider !== null && picked ? agentName(picked)
+  const runnerLabel = picked ? agentName(picked) : draft.provider;
+  const modelLabel = modelName(draft.model, picked ? modelsOf(picked, liveModels) : []);
+  // The mark beside the trigger names a known agent; only an unknown one keeps its name in words.
+  const fullLabel = modelLabel ? [runnerLabel, modelLabel].filter(Boolean).join(" · ") : "";
+  const fallbackLabel = modelLabel
+    ? (picked ? shortModelLabel(modelLabel, runnerLabel) : fullLabel)
+    : (lockedProvider !== null || handoverFrom !== null) && runnerLabel ? runnerLabel
     : t(providers.length ? "ide_threads.choose_agent" : "ide_threads.loading_agents");
-  return <ComposerBrainPicker agentRail testId="thread-model-picker" ariaLabel={t("ide_threads.agent_model_aria")}
+  return <ComposerBrainPicker agentRail testId={testId} ariaLabel={t("ide_threads.agent_model_aria")}
     value={brainValue(draft.provider, draft.model)} groups={groups} sections={sections} currentSection={draft.provider}
     onOpen={() => { setOpenCount((count) => count + 1); onOpen?.(); }}
     onChange={(value) => { const [provider, model] = splitBrainValue(value); onPick(provider, model); }}
-    fallbackLabel={fallbackLabel} searchPlaceholder={t("ide_threads.search_agents_models")}
+    fallbackLabel={fallbackLabel} title={fullLabel || fallbackLabel} searchPlaceholder={t("ide_threads.search_agents_models")}
     triggerPrefix={picked ? <ProviderMark provider={picked} /> : undefined} />;
 }
 

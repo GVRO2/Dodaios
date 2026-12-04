@@ -71,7 +71,7 @@ def _with_history(handle: Any, runner: str, prompt: str, resume: str | None) -> 
             return prompt
     if resume:
         return _with_missed(handle, prompt, limit)
-    transcript = render_transcript(list(handle.history or []), max_chars=limit)
+    transcript = render_transcript(list(getattr(handle, "history", None) or []), max_chars=limit)
     if not transcript:
         return prompt
     # Recorded text must not end the block early and read as the person's words.
@@ -83,7 +83,7 @@ def _cloud_may_read_history(handle: Any) -> bool:
     """Whether the person let this thread's earlier turns leave the computer."""
     from dodaios.agent_chat.devin_gates import check_devin_cloud_history
 
-    store = getattr(handle.control_service, "store", None)
+    store = getattr(getattr(handle, "control_service", None), "store", None)
     if store is None:
         return False
     check = check_devin_cloud_history(store, handle.session.session_id)
@@ -92,7 +92,7 @@ def _cloud_may_read_history(handle: Any) -> bool:
 
 def _with_missed(handle: Any, prompt: str, limit: int) -> str:
     """A resumed conversation's ``prompt``, with what other agents/accounts did since in front."""
-    history = list(handle.history or [])
+    history = list(getattr(handle, "history", None) or [])
     provider = str(getattr(handle.session, "provider", "") or "")
     account_id = str(getattr(handle.session, "account_id", "") or "")
     synced_seq = 0

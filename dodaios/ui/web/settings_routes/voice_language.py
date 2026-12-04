@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import threading
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -142,8 +143,9 @@ def put_reply_language(body: ReplyLanguageBody, request: Request) -> dict[str, o
     if body.persist:
         try:
             from dodaios.core import config_writer
+            from dodaios.core.config import resolve_config_path
 
-            config_writer.set_reply_language(lang)
+            config_writer.set_reply_language(lang, path=resolve_config_path())
             persisted = True
         except Exception as exc:  # noqa: BLE001
             _r.log.warning("reply-language persist failed (live switch still applied): %s", exc)
@@ -796,8 +798,8 @@ def _live_apply_wake_plan(request: Request, *, log_tag: str) -> bool:
     now (multilingual stt_match) and provision the model in the background,
     then re-apply so it upgrades to the fast vosk_kws path. Best-effort
     throughout; a headless/down pipeline just applies on the next voice start.
-    Shared by the stt-language and wake-language PUT routes (must be called
-    from a running event loop). Returns True when a live pipeline took the plan.
+    Shared by stt-language and wake-language PUT routes (thread-safe).
+    Returns True when a live pipeline took the plan.
     """
     applied_live = False
     try:
@@ -825,15 +827,15 @@ def _live_apply_wake_plan(request: Request, *, log_tag: str) -> bool:
 
         if not _wmf.vosk_model_present(wake_lang):
 
-            async def _provision_then_reapply() -> None:
+            def _provision_then_reapply() -> None:
                 try:
-                    landed = await asyncio.to_thread(_wmf.ensure_vosk_model, wake_lang)
+                    landed = _wmf.ensure_vosk_model(wake_lang)
                     if landed is not None:
                         _apply_plan(_resolve_plan())
                 except Exception as exc:  # noqa: BLE001 — background best-effort
                     _r.log.debug("%s background provision skipped: %s", log_tag, exc)
 
-            asyncio.create_task(_provision_then_reapply())
+            threading.Thread(target=_provision_then_reapply, daemon=True).start()
     except Exception as exc:  # noqa: BLE001 — never fail the language save on a live hiccup
         _r.log.warning("%s wake live-apply skipped: %s", log_tag, exc)
     return applied_live

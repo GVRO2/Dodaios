@@ -1,0 +1,475 @@
+"""Unit tests for the shared provider-cloud execution contract and runners."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from fastapi import HTTPException
+
+from dodaios.agent_chat.runner_cli import agy as agy_mod
+from dodaios.agent_chat.runner_cli import cloud as cloud_mod
+from dodaios.agent_chat.runner_cli import cloud_runner
+from dodaios.agent_chat.runner_cli import drive as drive_mod
+from dodaios.agent_chat.runner_cli.plans import CLI_RUNNERS
+from dodaios.agent_chat.store import AgentChatStore
+from dodaios.society.remote import placement_for_session
+from dodaios.ui.web.agent_chat_routes.helpers import _validate_computer
+
+
+class _FakeHandle:
+    def __init__(self, turn_id: str = "t1", session: Any | None = None) -> None:
+        self.turn_id = turn_id
+        self.cancel = asyncio.Event()
+        self.events: list[dict[str, Any]] = []
+        self.conversations: list[str] = []
+        self.session = session or SimpleNamespace(
+            model="",
+            cloud_repo="",
+            cloud_branch="",
+        )
+
+    async def emit(self, event: dict[str, Any]) -> None:
+        self.events.append(event)
+
+    def on_conversation(self, sid: str) -> None:
+        self.conversations.append(sid)
+
+
+def test_cloud_capability_contract_covers_every_runner_honestly() -> None:
+    """Every CLI runner and ACP runtime has an explicit cloud capability answer."""
+    supported = {r for r in CLI_RUNNERS if cloud_mod.cloud_capability(r) is not None}
+    assert supported == {"claude-cli", "codex-cli", "devin-cli"}
+
+    claude_cap = cloud_mod.cloud_capability("claude-cli")
+    assert claude_cap is not None
+    assert claude_cap.label == "Claude Cloud"
+    assert claude_cap.mode == "session"
+    assert claude_cap.requires_env is False
+    assert claude_cap.supports_env is False
+    assert claude_cap.supports_apply is True
+
+    codex_cap = cloud_mod.cloud_capability("codex-cli")
+    assert codex_cap is not None
+    assert codex_cap.label == "Codex Cloud"
+    assert codex_cap.mode == "task"
+    assert codex_cap.requires_env is False
+    assert codex_cap.supports_env is False
+    assert codex_cap.supports_diff is True
+    assert codex_cap.supports_apply is True
+
+    devin_cap = cloud_mod.cloud_capability("devin-cli")
+    assert devin_cap is not None
+    assert devin_cap.label == "Devin Cloud"
+    assert devin_cap.mode == "session"
+    assert devin_cap.portal_url == "https://app.devin.ai"
+
+    # agy-cli (--remote-agent lacks headless print mode) and other runners report None.
+    for runner in (
+        "agy-cli",
+        "opencode-cli",
+        "kimi-cli",
+        "grok-cli",
+        "glm-cli",
+        "cursor-cli",
+        "hermes-acp",
+    ):
+        assert cloud_mod.cloud_capability(runner) is None
+
+
+def test_cloud_target_and_repo_validation() -> None:
+    assert cloud_mod.is_cloud_target("cloud") is True
+    assert cloud_mod.is_cloud_target("cloud:env_abc") is True
+    assert cloud_mod.is_cloud_target("") is False
+    assert cloud_mod.is_cloud_target("srv_123") is False
+
+    assert cloud_mod.cloud_env_from_target("cloud") == ""
+    assert cloud_mod.cloud_env_from_target("cloud:env_abc") == "env_abc"
+    assert cloud_mod.make_cloud_target("") == "cloud"
+    assert cloud_mod.make_cloud_target("  env_abc  ") == "cloud:env_abc"
+
+    assert cloud_mod.validate_cloud_repo("") == ""
+    assert cloud_mod.validate_cloud_repo("Dodaios/Dodaios") == "Dodaios/Dodaios"
+    with pytest.raises(ValueError, match="Invalid GitHub repository"):
+        cloud_mod.validate_cloud_repo("not a repo; rm -rf /")
+
+    with pytest.raises(ValueError, match="Invalid cloud environment"):
+        cloud_mod.make_cloud_target("env bad spaces; rm -rf /")
+
+    assert _validate_computer("cloud", "agent", runner="claude-cli") == "cloud"
+    assert _validate_computer("cloud", "agent", runner="codex-cli") == "cloud"
+    assert _validate_computer("cloud", "agent", runner="devin-cli") == "cloud"
+
+    with pytest.raises(HTTPException) as non_agent:
+        _validate_computer("cloud", "jarvis", runner="claude-cli")
+    assert non_agent.value.status_code == 400
+
+    with pytest.raises(HTTPException) as unsupported:
+        _validate_computer("cloud", "agent", runner="opencode-cli")
+    assert unsupported.value.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_cloud_target_never_routes_to_ssh_placement() -> None:
+    for target in ("cloud", "cloud:env_99"):
+        session = SimpleNamespace(surface="agent", session_id="s1", computer_id=target)
+        assert await placement_for_session(session) is None
+
+
+def test_plan_agy_cloud_omits_local_only_flags(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr("dodaios.agent_chat.runner_cli.agy_argv_prefix", lambda: ["agy"])
+    monkeypatch.setattr("dodaios.agent_chat.runner_cli._account_env", lambda _p: {})
+    monkeypatch.setattr("dodaios.agent_chat.runner_cli._agy_catalog_cached", lambda: None)
+
+    plan = agy_mod.plan_agy(
+        prompt="hello cloud",
+        cwd=tmp_path,
+        model="gemini-4-neon",
+        effort="high",
+        permission_mode="accept-edits",
+        resume="conv-42",
+        cloud=True,
+        cloud_env="my-remote-proj",
+    )
+    assert "--remote-agent" in plan.argv
+    assert "--project" in plan.argv
+    assert "--add-dir" not in plan.argv
+    assert "--dangerously-skip-permissions" not in plan.argv
+    assert "--conversation" in plan.argv
+
+
+@pytest.mark.asyncio
+async def test_drive_async_cloud_turn_returns_sid_as_vendor_session(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Regression test: sid must land in _Outcome.vendor_session, never cost_usd."""
+
+    async def _fake_run_async_cloud_turn(handle: Any, **kwargs: Any):
+        assert kwargs["cloud_repo"] == "Dodaios/Dodaios"
+        assert kwargs["cloud_branch"] == "main"
+        return "done", None, "session_cloud_99"
+
+    monkeypatch.setattr(cloud_runner, "run_async_cloud_turn", _fake_run_async_cloud_turn)
+    session = SimpleNamespace(
+        model="claude-sonnet-4-6",
+        cloud_repo="Dodaios/Dodaios",
+        cloud_branch="main",
+    )
+    handle = _FakeHandle("t1", session=session)
+    is_cloud, _env, outcome = await drive_mod._maybe_run_async_cloud_turn(
+        handle,
+        runner="claude-cli",
+        prompt="Hello",
+        cwd=tmp_path,
+        effort="",
+        resume=None,
+        computer_id="cloud",
+    )
+    assert is_cloud is True
+    assert outcome is not None
+    assert outcome.status == "done"
+    assert outcome.cost_usd is None
+    assert outcome.vendor_session == "session_cloud_99"
+
+
+@pytest.mark.asyncio
+async def test_claude_cloud_turn_create_vs_followup_and_ansi_stripping(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: list[tuple[list[str], str | None]] = []
+
+    async def _fake_subproc(argv: list[str], *, stdin_text: str | None = None, **_kw: Any):
+        seen.append((list(argv), stdin_text))
+        if len(seen) == 1:
+            # New session prints plain text (possibly with ANSI codes), not JSON.
+            out = "Created session \x1b[32mhttps://claude.ai/code/session_01XYZ\x1b[0m\n"
+            return 0, out, "", False
+        payload = {
+            "ok": True,
+            "session_id": "session_01XYZ",
+            "url": "https://claude.ai/code/session_01XYZ",
+        }
+        return 0, json.dumps(payload), "", False
+
+    monkeypatch.setattr("dodaios.agent_chat.runner_cli.claude_argv_prefix", lambda: ["claude"])
+    monkeypatch.setattr("dodaios.agent_chat.runner_cli._account_env", lambda _p: {})
+    monkeypatch.setattr(cloud_runner, "_run_subproc", _fake_subproc)
+
+    # First turn creates a new cloud session WITHOUT -p / --output-format json.
+    h1 = _FakeHandle("t1")
+    status, err, sid = await cloud_runner.run_async_cloud_turn(
+        h1,
+        runner="claude-cli",
+        prompt="Build feature X",
+        cwd=tmp_path,
+        model="claude-sonnet-4-6",
+        effort="ultracode",
+        resume=None,
+        cloud_env="",
+        cloud_repo="Dodaios/Dodaios",
+    )
+    assert (status, err, sid) == ("done", None, "session_01XYZ")
+    assert "-p" not in seen[0][0]
+    assert "--output-format" not in seen[0][0]
+    assert "--effort" in seen[0][0]
+    assert seen[0][0][seen[0][0].index("--effort") + 1] == "xhigh"
+    assert "--settings" in seen[0][0]
+    assert seen[0][0][-2:] == ["--cloud", "Build feature X"]
+    assert seen[0][1] is None
+    assert h1.conversations == ["session_01XYZ"]
+
+    # Follow-up turn uses -p --output-format json --cloud <sid> with stdin prompt.
+    h2 = _FakeHandle("t2")
+    status2, err2, sid2 = await cloud_runner.run_async_cloud_turn(
+        h2,
+        runner="claude-cli",
+        prompt="Also add tests",
+        cwd=tmp_path,
+        model="claude-sonnet-4-6",
+        effort="high",
+        resume="session_01XYZ",
+        cloud_env="",
+    )
+    assert (status2, err2, sid2) == ("done", None, "session_01XYZ")
+    assert seen[1][0] == ["claude", "-p", "--output-format", "json", "--cloud", "session_01XYZ"]
+    assert seen[1][1] == "Also add tests"
+
+    # Rejects non-ccpool_ environment IDs cleanly.
+    h3 = _FakeHandle("t3")
+    st3, err3, _ = await cloud_runner.run_async_cloud_turn(
+        h3,
+        runner="claude-cli",
+        prompt="Hi",
+        cwd=tmp_path,
+        model="",
+        effort="",
+        resume=None,
+        cloud_env="env_anthropic_123",
+    )
+    assert st3 == "error"
+    assert err3 and "ccpool_" in err3
+
+    # Teleport helper returns the exact CLI command.
+    applied = cloud_runner.apply_cloud_result("claude-cli", "session_01XYZ", tmp_path)
+    assert applied["ok"] is True
+    assert applied["applied"] is False
+    assert applied["command"] == "claude --teleport session_01XYZ"
+
+
+@pytest.mark.asyncio
+async def test_codex_cloud_auto_resolves_env_and_handles_exit_code_1_status(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls: list[tuple[list[str], str | None]] = []
+    status_poll = 0
+
+    async def _fake_subproc(argv: list[str], *, stdin_text: str | None = None, **_kw: Any):
+        nonlocal status_poll
+        calls.append((list(argv), stdin_text))
+        if argv[1:3] == ["cloud", "exec"]:
+            out = "https://chatgpt.com/codex/tasks/task_abc123\n"
+            return 0, out, "", False
+        if argv[1:3] == ["cloud", "status"]:
+            status_poll += 1
+            if status_poll == 1:
+                # codex cloud status exits 1 for PENDING, and title contains "error"!
+                return 1, "[PENDING] Fix error in auth flow\ndodaios • 2s ago\nno diff", "", False
+            return 0, "[READY] Fix error in auth flow\ndodaios • 10s ago\n+2/-1 • 1 file", "", False
+        if argv[1:3] == ["cloud", "diff"]:
+            return 0, "diff --git a/a.py b/a.py\n+fixed\n", "", False
+        return 1, "", "unexpected", False
+
+    monkeypatch.setattr("dodaios.agent_chat.runner_cli.codex_argv_prefix", lambda: ["codex"])
+    monkeypatch.setattr("dodaios.agent_chat.runner_cli._account_env", lambda _p: {})
+    monkeypatch.setattr(
+        cloud_runner,
+        "resolve_codex_environment",
+        lambda repo, _cwd: cloud_mod.CodexEnvResolution(
+            env_id="env_auto_dodaios",
+            label="Dodaios/Dodaios",
+            environments=({"id": "env_auto_dodaios", "label": "Dodaios/Dodaios", "detail": ""},),
+        ),
+    )
+    monkeypatch.setattr(cloud_runner, "_POLL_INITIAL_S", 0.01)
+    monkeypatch.setattr(cloud_runner, "_run_subproc", _fake_subproc)
+
+    h1 = _FakeHandle("t1")
+    status, err, sid = await cloud_runner.run_async_cloud_turn(
+        h1,
+        runner="codex-cli",
+        prompt="-Fix error in auth flow",
+        cwd=tmp_path,
+        model="",
+        effort="",
+        resume=None,
+        cloud_env="",
+        cloud_repo="Dodaios/Dodaios",
+        cloud_branch="main",
+    )
+    assert (status, err, sid) == ("done", None, "task_abc123")
+    assert h1.conversations == ["task_abc123"]
+    assert calls[0][0] == [
+        "codex", "cloud", "exec", "--env", "env_auto_dodaios", "--branch", "main", "-"
+    ]
+    assert calls[0][1] == "-Fix error in auth flow"
+    assert status_poll == 2
+    full_text = "".join(e.get("payload", {}).get("text", "") for e in h1.events)
+    assert "Dodaios/Dodaios" in full_text
+    assert "+fixed" in full_text
+
+
+@pytest.mark.asyncio
+async def test_codex_cloud_reports_caas_split_cleanly(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        cloud_runner,
+        "resolve_codex_environment",
+        lambda _repo, _cwd: cloud_mod.CodexEnvResolution(caas_only=True),
+    )
+    h = _FakeHandle("t1")
+    status, err, sid = await cloud_runner.run_async_cloud_turn(
+        h,
+        runner="codex-cli",
+        prompt="Hi",
+        cwd=tmp_path,
+        model="",
+        effort="",
+        resume=None,
+        cloud_env="",
+        cloud_repo="Dodaios/Dodaios",
+    )
+    assert status == "error"
+    assert sid is None
+    assert err and "chatgpt.com/codex" in err
+
+
+def test_codex_status_classification_and_wham_discovery(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Leading header only: "error" in task title must NOT misclassify PENDING as failed.
+    assert cloud_runner._classify_codex_status("[PENDING] Fix error in login") == "pending"
+    assert cloud_runner._classify_codex_status("[READY] Fix error in login") == "ready"
+    assert cloud_runner._classify_codex_status("[APPLIED] Fix error in login") == "applied"
+    assert cloud_runner._classify_codex_status("[ERROR] Build failed") == "failed"
+
+    monkeypatch.setattr("dodaios.agent_chat.runner_cli.codex_argv_prefix", lambda: ["codex"])
+    monkeypatch.setattr("dodaios.agent_chat.runner_cli._account_env", lambda _p: {})
+    monkeypatch.setattr(cloud_mod, "_codex_auth_tokens", lambda _env: ("tok_123", "acct_1"))
+    monkeypatch.setattr(
+        cloud_mod,
+        "_chatgpt_get_json",
+        lambda url, _tok, _acct: (
+            [{"id": "env_repo", "label": "Dodaios/Dodaios", "is_pinned": True}]
+            if "by-repo/github/Dodaios/Dodaios" in url
+            else []
+        ),
+    )
+
+    res = cloud_mod.resolve_codex_environment("Dodaios/Dodaios", tmp_path)
+    assert res.env_id == "env_repo"
+    assert res.label == "Dodaios/Dodaios"
+
+    def _fake_run(argv: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
+        if argv[1:3] == ["cloud", "status"]:
+            # Exit code 1 on PENDING must still report status == "pending", not "error".
+            return subprocess.CompletedProcess(argv, 1, "[PENDING] Working on error fix\n", "")
+        if argv[1:3] == ["cloud", "diff"]:
+            return subprocess.CompletedProcess(argv, 0, "--- a/x\n+++ b/x\n", "")
+        if argv[1:3] == ["cloud", "apply"]:
+            return subprocess.CompletedProcess(argv, 0, "Applied patch cleanly", "")
+        return subprocess.CompletedProcess(argv, 1, "", "bad command")
+
+    monkeypatch.setattr(cloud_runner.subprocess, "run", _fake_run)
+
+    st = cloud_runner.read_cloud_status("codex-cli", "task_77", tmp_path)
+    assert st["status"] == "pending"
+    assert st["can_diff"] is False
+    assert st["can_apply"] is False
+
+    diff = cloud_runner.read_cloud_diff("codex-cli", "task_77", tmp_path)
+    assert "+++ b/x" in diff["diff"]
+
+    applied = cloud_runner.apply_cloud_result("codex-cli", "task_77", tmp_path)
+    assert applied["ok"] is True
+    assert applied["applied"] is True
+
+
+@pytest.mark.asyncio
+async def test_devin_cloud_turn_creates_and_resumes_session(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: list[list[str]] = []
+
+    async def _fake_subproc(argv: list[str], **_kw: Any):
+        seen.append(list(argv))
+        return 0, "Session started: https://app.devin.ai/sessions/devin_sess_42\n", "", False
+
+    monkeypatch.setattr("dodaios.agent_chat.runner_cli.devin_argv_prefix", lambda: ["devin"])
+    monkeypatch.setattr("dodaios.agent_chat.runner_cli._account_env", lambda _p: {})
+    monkeypatch.setattr("dodaios.agent_chat.runner_cli._registry_env", lambda _p, e: e)
+    monkeypatch.setattr(cloud_runner, "_run_subproc", _fake_subproc)
+
+    h1 = _FakeHandle("t1")
+    st1, err1, sid1 = await cloud_runner.run_async_cloud_turn(
+        h1,
+        runner="devin-cli",
+        prompt="Refactor router",
+        cwd=tmp_path,
+        model="",
+        effort="",
+        resume=None,
+        cloud_env="",
+        cloud_repo="Dodaios/Dodaios",
+    )
+    assert (st1, err1, sid1) == ("done", None, "devin_sess_42")
+    assert seen[0] == ["devin", "--cloud", "-p", "Refactor router"]
+    assert h1.conversations == ["devin_sess_42"]
+
+    h2 = _FakeHandle("t2")
+    st2, err2, sid2 = await cloud_runner.run_async_cloud_turn(
+        h2,
+        runner="devin-cli",
+        prompt="Add tests",
+        cwd=tmp_path,
+        model="",
+        effort="",
+        resume="devin_sess_42",
+        cloud_env="",
+    )
+    assert (st2, err2, sid2) == ("done", None, "devin_sess_42")
+    assert seen[1] == ["devin", "--cloud", "-r", "devin_sess_42", "-p", "Add tests"]
+
+
+def test_store_persists_cloud_repo_and_branch(tmp_path: Path) -> None:
+    store = AgentChatStore(tmp_path / "chat.db")
+    try:
+        s = store.create_session(
+            provider="codex",
+            model="",
+            effort="",
+            cwd=str(tmp_path),
+            computer_id="cloud",
+            cloud_repo="Dodaios/Dodaios",
+            cloud_branch="main",
+        )
+        assert s.cloud_repo == "Dodaios/Dodaios"
+        assert s.cloud_branch == "main"
+
+        updated = store.update_session(
+            s.session_id,
+            cloud_repo="Dodaios/other-repo",
+            cloud_branch="dev",
+        )
+        assert updated is not None
+        assert updated.cloud_repo == "Dodaios/other-repo"
+        assert updated.cloud_branch == "dev"
+    finally:
+        store.close()

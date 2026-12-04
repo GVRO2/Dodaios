@@ -1,7 +1,7 @@
 {
   "agent_brief_rule": {
-    "approx_tokens": 403,
-    "chars": 1612
+    "approx_tokens": 392,
+    "chars": 1567
   },
   "agent_brief_skill": {
     "approx_tokens": 3919,
@@ -24,8 +24,8 @@
     "chars": 7749
   },
   "lead_doctrine": {
-    "approx_tokens": 700,
-    "chars": 2798
+    "approx_tokens": 690,
+    "chars": 2759
   },
   "lead_message_lines": {
     "approx_tokens": 764,
@@ -36,16 +36,16 @@
     "chars": 4506
   },
   "lead_system_prompt": {
-    "approx_tokens": 3042,
-    "chars": 12169
+    "approx_tokens": 3032,
+    "chars": 12130
   },
   "lead_tool_descriptions": {
-    "approx_tokens": 12905,
-    "chars": 51621
+    "approx_tokens": 12891,
+    "chars": 51565
   },
   "lead_tool_schemas": {
-    "approx_tokens": 18791,
-    "chars": 75163
+    "approx_tokens": 18820,
+    "chars": 75279
   },
   "line_brief": {
     "approx_tokens": 372,

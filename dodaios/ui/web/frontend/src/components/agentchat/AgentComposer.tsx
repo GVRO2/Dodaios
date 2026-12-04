@@ -631,12 +631,12 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
   );
   const hasPlan = Boolean((provider?.permission_modes ?? []).some((m) => m.id === "plan"));
   const planOn = draft.permissionMode === "plan";
-  // The front page has no Plan switch (maintainer, 2026-10-05): a chat left
-  // in Plan from before would stay read-only with nothing on screen saying
-  // so, so it returns to the stance Build would use.
+  // The front page has no Plan switch (maintainer, 2026-10-05): a chat left in Plan returns
+  // to the stance Build would use, once the seat's ladder has arrived (#2103: before it, the
+  // mode to go back to was a guess the session route refused, and so was every message after).
   useEffect(() => {
-    if (minimal && planOn && !locks?.permissionMode) void setPlan(false);
-  }, [minimal, planOn, locks?.permissionMode, setPlan]);
+    if (minimal && planOn && permissionModes.length > 0 && !locks?.permissionMode) void setPlan(false);
+  }, [minimal, planOn, permissionModes.length, locks?.permissionMode, setPlan]);
   // Every mode wears its stance's glyph (permissionIcons.ts) in the list and,
   // once picked, on the pill — the Combobox draws the selected option's icon
   // on its trigger, so the column's shield below only shows for a pick the
@@ -1062,7 +1062,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
                   onFocus={() => warmVoiceCall()}
                   disabled={voiceMode.busy}
                   aria-label={t("assistant_chat.voice_enter")}
-                  title={fill(t("assistant_chat.voice_enter_hint"), { name: assistantName })}
+                  title={fill(t("assistant_chat.voice_enter_hint"), { agent: assistantName })}
                   data-testid="composer-voice-mode"
                   className={cn(ROUND_ACTION_CLASS, "bg-foreground text-background hover:bg-foreground/85 disabled:opacity-60")}
                 >
@@ -1430,14 +1430,14 @@ function Pick({
 
 /**
  * A model's name without its family's word when the provider's mark already
- * says it: "Claude Opus 5.5" from "Claude Code" reads "Opus 5.5". A name that
- * would be left empty, or that does not start with that word, stays whole.
+ * says it: "Claude Opus 5.5" from "Claude Code" reads "Opus 5.5". A name left
+ * empty, or not led by that word, or by only a version ("Gemini 3.1 Pro"), stays.
  */
 export function shortModelLabel(label: string, providerLabel: string): string {
   const family = providerLabel.trim().split(/\s+/)[0] ?? "";
   if (!family || !label.toLowerCase().startsWith(`${family.toLowerCase()} `)) return label;
   const rest = label.slice(family.length).trim();
-  return rest || label;
+  return rest && !/^\d/.test(rest) ? rest : label;
 }
 
 /** The front page's one round action — voice mode or Send. */

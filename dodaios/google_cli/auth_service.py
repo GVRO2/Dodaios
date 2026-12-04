@@ -26,6 +26,7 @@ from dodaios.core.interactive_terminal import (
     InteractiveTerminalUnavailable,
     launch_interactive_terminal,
 )
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.google_cli.resolver import (
     AGY_TURN_FLAGS,
     GoogleCli,
@@ -113,30 +114,34 @@ def _advapi32() -> Any:
     return ctypes.WinDLL("advapi32", use_last_error=True)
 
 
-def _keychain_command(action: str) -> list[str]:
-    """``security`` argv for agy's Keychain item; never asks for the secret (no -w/-g)."""
-    return [
-        _SECURITY_TOOL,
-        action,
-        "-s",
-        _AGY_KEYCHAIN_SERVICE,
-        "-a",
-        _AGY_KEYCHAIN_ACCOUNT,
-    ]
+def _mac_keychain(action: str) -> int:
+    """Run ``security`` for agy's Keychain item; never asks for the secret (no -w/-g)."""
+    try:
+        return subprocess.run(
+            [
+                _SECURITY_TOOL,
+                action,
+                "-s",
+                _AGY_KEYCHAIN_SERVICE,
+                "-a",
+                _AGY_KEYCHAIN_ACCOUNT,
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+            check=False,
+        ).returncode
+    except subprocess.TimeoutExpired as exc:
+        raise OSError(f"{action} on the {_AGY_KEYRING_TARGET} Keychain item timed out") from exc
 
 
 def _agy_keychain_login_present() -> bool:
     """True when agy's macOS Keychain login item exists."""
     try:
-        done = subprocess.run(
-            _keychain_command("find-generic-password"),
-            capture_output=True,
-            timeout=5,
-            check=False,
-        )
+        return _mac_keychain("find-generic-password") == 0
     except (OSError, subprocess.SubprocessError):  # a probe failure means "not detected"
         return False
-    return done.returncode == 0
 
 
 def _agy_keyring_login_present() -> bool:
@@ -179,20 +184,9 @@ def agy_login_present(home: Path | None = None) -> bool:
 def _delete_agy_keyring_login() -> None:
     """Remove agy's Credential Manager or Keychain login entry; absent is not an error."""
     if sys.platform == "darwin":
-        try:
-            done = subprocess.run(
-                _keychain_command("delete-generic-password"),
-                capture_output=True,
-                timeout=5,
-                check=False,
-            )
-        except subprocess.TimeoutExpired as exc:
-            # logout_blocking handles OSError only; a hung tool must not be a 500.
-            raise OSError(f"removing the {_AGY_KEYRING_TARGET} Keychain item timed out") from exc
-        if done.returncode not in (0, _KEYCHAIN_ITEM_NOT_FOUND):
-            raise OSError(
-                done.returncode, f"could not remove the {_AGY_KEYRING_TARGET} Keychain item"
-            )
+        code = _mac_keychain("delete-generic-password")
+        if code not in (0, _KEYCHAIN_ITEM_NOT_FOUND):  # item absent is already disconnected
+            raise OSError(code, f"could not remove the {_AGY_KEYRING_TARGET} Keychain item")
         return
     if sys.platform != "win32":
         return
