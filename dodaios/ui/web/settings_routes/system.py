@@ -834,6 +834,8 @@ async def open_external(body: OpenExternalBody) -> dict[str, object]:
 
 class OpenPathBody(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
+    # The folder the chat works in: a relative link resolves inside it first.
+    cwd: str = Field(default="", max_length=4096)
 
 
 @router.post("/open-path")
@@ -850,7 +852,7 @@ async def open_local_path(body: OpenPathBody, request: Request) -> dict[str, obj
     from dodaios.platform.open_path import ChatOpenRejected, open_file, prepare_chat_open
 
     try:
-        target = prepare_chat_open(body.path)
+        target = prepare_chat_open(body.path, cwd=body.cwd or None)
     except ChatOpenRejected as exc:
         status = 404 if exc.reason == "not-found" else 400
         raise HTTPException(status_code=status, detail=exc.reason) from exc
