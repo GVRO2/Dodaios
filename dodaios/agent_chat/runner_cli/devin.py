@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Final
 from urllib.parse import urlsplit, urlunsplit
 
+from dodaios import __version__, devin_auth
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.devin_acp import DevinAcpTurn, DevinThreadSettings
 from dodaios.agent_chat.devin_gates import (
@@ -162,7 +163,13 @@ def plan_devin(
             "to continue there with the conversation so far."
         )
     acp = DevinAcpTurn(
-        turn_id=turn_id, cwd=str(cwd), prompt_text=prompt, resume=resume, thread=thread
+        turn_id=turn_id,
+        cwd=str(cwd),
+        prompt_text=prompt,
+        resume=resume,
+        thread=thread,
+        sign_in_hint=devin_auth.NOT_SIGNED_IN,
+        client_version=__version__,
     )
     return _plan(["acp"], acp)
 
@@ -187,6 +194,8 @@ def plan_devin_cloud(
         resume=resume,
         thread=thread,
         cloud=True,
+        sign_in_hint=devin_auth.NOT_SIGNED_IN,
+        client_version=__version__,
     )
     return _plan(["acp", "--cloud"], acp)
 

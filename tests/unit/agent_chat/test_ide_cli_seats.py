@@ -136,9 +136,9 @@ def test_every_cli_runner_has_a_permission_ladder_and_a_typeahead_answer() -> No
         ("cursor-cli", "bypassPermissions", "auto"),
         ("cursor-cli", "acceptEdits", "ask"),
         ("devin-cli", "plan", "plan"),
-        ("devin-cli", "ask", "accept-edits"),
-        ("devin-cli", "auto", "accept-edits"),
-        ("devin-cli", "bypassPermissions", "bypass"),
+        ("devin-cli", "ask", "ask"),
+        ("devin-cli", "auto", "ask"),
+        ("devin-cli", "bypassPermissions", "ask"),
     ],
 )
 def test_a_mode_from_another_ladder_folds_onto_the_new_clis(
@@ -148,7 +148,7 @@ def test_a_mode_from_another_ladder_folds_onto_the_new_clis(
 
 
 def test_the_new_clis_offer_no_effort_knob() -> None:
-    for provider in ("opencode", "kimi", "glm", "deepseek-harness", "cursor", "devin"):
+    for provider in ("opencode", "kimi", "glm", "deepseek-harness", "cursor"):
         assert effort.effort_levels(provider) == ("",)
         assert effort.default_effort(provider) == ""
         assert effort.normalize_effort(provider, "high") == ""

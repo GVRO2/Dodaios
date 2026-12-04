@@ -263,6 +263,8 @@ class DevinAcpTurn(AcpTurn):
     thread: DevinThreadSettings | None = None
     #: A cloud session waits on its own machine while a request goes unanswered.
     cloud: bool = False
+    #: A thinking agent is never stopped for silence once its session is open.
+    idle_limit: bool = False
     _control: _ModeControl | None = field(default=None, init=False)
     #: The last mode sent because the person picked it.
     _applied_mode: str = field(default="", init=False)

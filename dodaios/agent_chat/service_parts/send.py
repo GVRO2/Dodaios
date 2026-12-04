@@ -1279,7 +1279,8 @@ class SendMixin(_HostBase):
             always_allowed=self.always_allowed(st.session_id),
         )
         if vendor:
-            self.store.keep_vendor_session(st.session, vendor)
+            if vendor != st.session.vendor_session:
+                self.store.keep_vendor_session(st.session, vendor)
             from dodaios.agent_chat.runner_cli.claude import opens_with_command
 
             if not opens_with_command(st.text):
