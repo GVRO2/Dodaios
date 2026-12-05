@@ -238,3 +238,41 @@ def test_revision_changes_with_the_decision() -> None:
     # answered state feeds the revision parts
     after = mod.find_decision(svc, ["s1"], "q_q1")["revision"]
     assert before != after
+
+
+def test_tp05_credential_and_plan_approvals_stay_desktop_required() -> None:
+    """TP-05/AC-14: credentials and plan tools never get once-only phone caps."""
+    futs = {
+        "a1": (_pending_future(), "s1"),
+        "a2": (_pending_future(), "s1"),
+        "a3": (_pending_future(), "s1"),
+    }
+    svc = _service({"s1": _session("s1")}, approvals=futs)
+    svc._approval_call = {
+        # Carries a credential in its arguments: desktop-only.
+        "a1": ("run_command", {"command": "cat .env"}),
+        # A plan-review tool: the review window is a desktop affair.
+        "a2": ("exit_plan_mode", {"plan": "do the thing"}),
+        # An ordinary safe call stays once-only on the phone.
+        "a3": ("run_command", {"command": "ls"}),
+    }
+    items = {i["id"]: i for i in mod.project_decisions(svc, ["s1"])}
+    assert items["a_a1"]["state"] == "desktop_required"
+    assert items["a_a1"]["reason_code"] == "credential_request"
+    assert items["a_a1"]["capabilities"] == {
+        "answer": False, "allow_once": False, "deny_once": False}
+    assert items["a_a2"]["state"] == "desktop_required"
+    assert items["a_a2"]["reason_code"] == "plan_review_desktop"
+    assert items["a_a3"]["state"] == "pending"
+    assert items["a_a3"]["capabilities"]["allow_once"] is True
+
+
+def test_tp05_revision_binds_the_exact_action() -> None:
+    """A changed argument is a different revision: stale submissions 409."""
+    futs = {"a1": (_pending_future(), "s1")}
+    svc = _service({"s1": _session("s1")}, approvals=futs)
+    svc._approval_call = {"a1": ("run_command", {"command": "ls"})}
+    first = mod.project_decisions(svc, ["s1"])[0]["revision"]
+    svc._approval_call = {"a1": ("run_command", {"command": "rm -rf build"})}
+    second = mod.project_decisions(svc, ["s1"])[0]["revision"]
+    assert first != second

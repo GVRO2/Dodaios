@@ -30,7 +30,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from dodaios.mobile.devices import PairedDevice, PairingError, PushSubscription, get_devices
 from dodaios.ui.web.surface_security import (
@@ -466,12 +466,18 @@ _OPERATION_ID = r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[
 
 
 class QuestionAnswersBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     operation_id: str = Field(pattern=_OPERATION_ID)
     revision: str = Field(min_length=1, max_length=128)
     answers: list[dict[str, Any]] = Field(max_length=20)
 
 
 class ApprovalOnceBody(BaseModel):
+    """Once-only by construction: no scope, edits, review or standing-rule fields."""
+
+    model_config = ConfigDict(extra="forbid")
+
     operation_id: str = Field(pattern=_OPERATION_ID)
     revision: str = Field(min_length=1, max_length=128)
     decision: str = Field(pattern=r"^(allow_once|deny_once)$")

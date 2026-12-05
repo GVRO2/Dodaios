@@ -183,8 +183,26 @@ def _approval_decision(
         card = {}
     action = _action(name, card)
     safe = bool(card) and action["preview_complete"]
-    state = "pending" if safe else "desktop_required"
-    reason = None if safe else ("unsafe_preview" if card else "unsupported_adapter")
+    # T7: once-only authority never covers credentials, plan tools or unsafe
+    # previews — those stay visible but desktop-required (AC-07/AC-14).
+    from dodaios.agent_chat import plan_review as _plan_review
+    from dodaios.trust.hard_limits import hard_limit_for
+
+    limit = hard_limit_for(name, args or {})
+    plan_tool = _plan_review.is_plan_tool(name)
+    allowed = safe and limit != "credentials" and not plan_tool
+    state = "pending" if allowed else "desktop_required"
+    reason = (
+        None
+        if allowed
+        else (
+            "credential_request"
+            if limit == "credentials"
+            else "plan_review_desktop"
+            if plan_tool
+            else ("unsafe_preview" if card else "unsupported_adapter")
+        )
+    )
     return _decision(
         f"a_{approval_id}",
         session_id,
@@ -192,7 +210,7 @@ def _approval_decision(
         "approval",
         state,
         [name, args, summary, card],
-        _CAPS_ONCE if safe else _CAPS_NONE,
+        _CAPS_ONCE if allowed else _CAPS_NONE,
         reason,
         action=action,
     )

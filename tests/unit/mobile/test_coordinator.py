@@ -59,6 +59,8 @@ def _service(store: AgentChatStore, **over: Any) -> Any:
     calls = {"questions": [], "approvals": []}
 
     def _card(session_id, name, args, summary):
+        if over.get("unsafe_card"):
+            return {}
         return {
             "brief": "Run ls",
             "where": "work",
@@ -460,3 +462,36 @@ def test_tp04_deferred_ask_submits_through_turn_question_path(env) -> None:
             payload={"answers": [{"index": 0, "option_indices": [0]}]},
         )
     assert _codes(err.value) == {"missing_answer"}
+
+
+def test_tp05_deny_once_maps_to_deny_and_unsafe_stays_desktop(env) -> None:
+    """TP-05: only the exact once decision reaches the shared resolver."""
+    svc = _service(
+        env.store,
+        approvals={"a1": _Future()},
+        approval_session={"a1": "s1"},
+    )
+    dev = env.device
+    rev = _current_revision(svc, dev, "a_a1")
+    receipt = _submit(
+        svc, dev, "a_a1", revision=rev,
+        payload={"decision": "deny_once"}, operation_id="op-3",
+    )
+    assert receipt["dispatch_state"] == "acknowledged"
+    assert svc.calls["approvals"] == [("s1", "a1", "deny")]
+
+    unsafe = _service(
+        env.store, unsafe_card=True,
+        approvals={"a2": _Future()}, approval_session={"a2": "s1"},
+        approval_call={"a2": ("run_command", {"command": "ls"}, "Run ls")},
+    )
+    rev2 = _current_revision(unsafe, dev, "a_a2")
+    from dodaios.mobile import decisions as decisions_mod
+
+    item = decisions_mod.find_decision(unsafe, dev.session_ids, "a_a2")
+    assert item["state"] == "desktop_required"
+    with pytest.raises(coordinator.SubmitError) as err:
+        _submit(unsafe, dev, "a_a2", revision=rev2, operation_id="op-4",
+                payload={"decision": "allow_once"})
+    assert err.value.status == 409
+    assert unsafe.calls["approvals"] == []
