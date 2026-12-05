@@ -60,6 +60,85 @@ MEDIA_TYPES = {
     ".flac": "audio/flac",
     ".aac": "audio/aac",
 }
+
+
+def media_header_matches(mime: str, head: bytes) -> bool:
+    """Whether a local preview's bytes agree with its declared media type.
+
+    This is a bounded format check, not a decoder. Unknown formats fail closed;
+    in particular an HTML or SVG file renamed to a media suffix is never served.
+    """
+    if mime == "image/png":
+        return head.startswith(b"\x89PNG\r\n\x1a\n")
+    if mime == "image/jpeg":
+        return head.startswith(b"\xff\xd8\xff")
+    if mime == "image/gif":
+        return head.startswith((b"GIF87a", b"GIF89a"))
+    if mime == "image/webp":
+        return head.startswith(b"RIFF") and head[8:12] == b"WEBP"
+    if mime == "image/bmp":
+        return head.startswith(b"BM")
+    if mime == "image/x-icon":
+        return head.startswith(b"\x00\x00\x01\x00")
+    if mime == "image/tiff":
+        return head.startswith((b"II*\x00", b"MM\x00*"))
+    if mime in {"image/avif", "image/heic", "image/heif"}:
+        brands = {
+            "image/avif": {b"avif", b"avis"},
+            "image/heic": {b"heic", b"heix", b"heim", b"heis", b"hevc"},
+            "image/heif": {b"mif1", b"msf1"},
+        }
+        brand = _media_iso_brand(head)
+        return brand in brands[mime]
+    if mime in {"video/mp4", "video/quicktime", "audio/mp4"}:
+        brand = _media_iso_brand(head)
+        if brand is None:
+            return mime == "video/quicktime" and head[4:8] in {b"moov", b"mdat"}
+        if mime == "audio/mp4":
+            return brand in {b"M4A ", b"M4B ", b"M4P "}
+        if mime == "video/quicktime":
+            return brand == b"qt  "
+        return brand not in {
+            b"avif", b"avis", b"heic", b"heix", b"mif1", b"msf1",
+            b"M4A ", b"M4B ", b"M4P ", b"qt  ",
+        }
+    if mime in {"video/webm", "video/x-matroska"}:
+        return head.startswith(b"\x1aE\xdf\xa3")
+    if mime in {"video/ogg", "audio/ogg"}:
+        return head.startswith(b"OggS")
+    if mime == "video/x-msvideo":
+        return head.startswith(b"RIFF") and head[8:12] == b"AVI "
+    if mime == "video/mpeg":
+        return head.startswith((b"\x00\x00\x01\xb3", b"\x00\x00\x01\xba"))
+    if mime == "video/x-ms-wmv":
+        return head.startswith(bytes.fromhex("3026b2758e66cf11a6d900aa0062ce6c"))
+    if mime == "audio/mpeg":
+        return head.startswith(b"ID3") or (
+            len(head) > 1 and head[0] == 0xff and head[1] & 0xe0 == 0xe0
+        )
+    if mime == "audio/wav":
+        return head.startswith(b"RIFF") and head[8:12] == b"WAVE"
+    if mime == "audio/flac":
+        return head.startswith(b"fLaC")
+    if mime == "audio/aac":
+        return len(head) > 1 and head[0] == 0xff and head[1] in {0xf1, 0xf9}
+    return False
+
+
+def _media_iso_brand(head: bytes) -> bytes | None:
+    """Find an ISO media brand after a small number of harmless leading atoms."""
+    offset = 0
+    for _ in range(4):
+        if offset + 12 > len(head):
+            return None
+        size = int.from_bytes(head[offset:offset + 4], "big")
+        kind = head[offset + 4:offset + 8]
+        if kind == b"ftyp":
+            return head[offset + 8:offset + 12]
+        if kind not in {b"free", b"wide", b"skip"} or size < 8:
+            return None
+        offset += size
+    return None
 #: A self-contained page an answer shows (see the module text). Not one of
 #: ``MEDIA_TYPES``: those are also found in prose and in tool results.
 PAGE_TYPE = "text/html"

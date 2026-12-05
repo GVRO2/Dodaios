@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -726,7 +727,7 @@ def _refuse_program(target: Path) -> None:
         raise ChatOpenRejected("refused-program")
 
 
-def _existing_absolute(native: str) -> Path | None:
+def _existing_absolute(native: str, *, strict_local: bool = False) -> Path | None:
     """Resolve an absolute local path, or None when it is not on this computer."""
     if native.startswith("~"):
         native = str(Path(native).expanduser())
@@ -734,18 +735,22 @@ def _existing_absolute(native: str) -> Path | None:
     if drive and os.name != "nt":
         return None
     path = Path(native)
-    if not path.is_absolute():
+    if not path.is_absolute() or _is_share_path(path) or _on_network_drive(path):
+        return None
+    if strict_local and _has_link_or_reparse(path):
         return None
     try:
         target = path.resolve()
     except OSError:  # An unresolvable target is not an openable local path.
+        return None
+    if (_is_share_path(target) or _on_network_drive(target)):
         return None
     if target.exists() and (target.is_file() or target.is_dir()):
         return target
     return None
 
 
-def _existing_under(base: str, raw: str) -> Path | None:
+def _existing_under(base: str, raw: str, *, strict_local: bool = False) -> Path | None:
     """``raw`` resolved inside ``base``, or None when it is not there.
 
     Only a relative link takes this path: an absolute one, a ``~/`` one and a
@@ -768,16 +773,31 @@ def _existing_under(base: str, raw: str) -> Path | None:
         return None
     if ".." in text.replace("\\", "/").split("/"):
         return None
+    root = Path(base).expanduser()
+    if _is_share_path(root) or _on_network_drive(root):
+        return None
+    candidate = root / text
+    if strict_local and (_has_link_or_reparse(root) or _has_link_or_reparse(candidate)):
+        return None
     try:
-        target = (Path(base).expanduser() / text).resolve()
+        resolved_root = root.resolve()
+        target = candidate.resolve()
     except OSError:  # An unresolvable target is not an openable local path.
+        return None
+    if (
+        _is_share_path(resolved_root)
+        or _on_network_drive(resolved_root)
+        or _is_share_path(target)
+        or _on_network_drive(target)
+        or not _inside(resolved_root, target)
+    ):
         return None
     if target.exists() and (target.is_file() or target.is_dir()):
         return target
     return None
 
 
-def prepare_chat_open(raw: str, cwd: str | None = None) -> Path:
+def prepare_chat_open(raw: str, cwd: str | None = None, *, strict_local: bool = False) -> Path:
     """Existing local file or folder a chat link may open.
 
     A full path opens that exact file, whatever its type: video, picture,
@@ -791,9 +811,15 @@ def prepare_chat_open(raw: str, cwd: str | None = None) -> Path:
     working directory.
     """
     native = chat_link_path(raw)
-    target = _existing_absolute(native) if native is not None else None
+    if strict_local and native is None and _relative_file_name(raw) is None:
+        raise ChatOpenRejected("not-a-local-path")
+    if cwd and strict_local and _has_link_or_reparse(Path(cwd).expanduser()):
+        raise ChatOpenRejected("network-file")
+    target = _existing_absolute(native, strict_local=strict_local) if native is not None else None
     if target is None and cwd:
-        target = _existing_under(cwd, raw)
+        target = _existing_under(cwd, raw, strict_local=strict_local)
+    if target is None and strict_local:
+        raise ChatOpenRejected("not-found")
     if target is None:
         named = Path(native).name if native else raw
         target = _find_named_file(named)
@@ -827,8 +853,8 @@ class HtmlOpenRejected(ValueError):
 
 def _is_share_path(path: Path) -> bool:
     raw = str(path).replace("\\", "/")
-    if raw.upper().startswith("//?/") and not raw.upper().startswith("//?/UNC/"):
-        return False  # The long-path form of a local drive.
+    if raw.startswith("//?/"):
+        return re.match(r"^//\?/[A-Za-z]:/", raw) is None
     return raw.startswith("//")
 
 
@@ -842,6 +868,26 @@ def _on_network_drive(path: Path) -> bool:
     import ctypes
 
     return ctypes.windll.kernel32.GetDriveTypeW(drive + "\\") == _DRIVE_REMOTE
+
+
+def _has_link_or_reparse(path: Path) -> bool:
+    """Reject network paths and links before resolving an untrusted media path."""
+    if _is_share_path(path) or _on_network_drive(path):
+        return True
+    absolute = path.absolute()
+    for part in reversed((absolute, *absolute.parents)):
+        try:
+            info = part.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return True
+        if stat.S_ISLNK(info.st_mode) or (
+            getattr(info, "st_file_attributes", 0)
+            & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+        ):
+            return True
+    return False
 
 
 def prepare_html_open(path: Path) -> Path:

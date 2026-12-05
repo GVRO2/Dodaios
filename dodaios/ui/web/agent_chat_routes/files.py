@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -187,30 +188,99 @@ async def local_media_file(request: Request, path: str, cwd: str = "") -> Any:
     only to the app's own window: a request another site started, or one that
     did not come from this machine, gets a 404.
     """
-    from fastapi.responses import FileResponse
+    from fastapi.responses import StreamingResponse
 
-    from dodaios.agent_chat.media import MEDIA_TYPES
+    from dodaios.agent_chat.media import MEDIA_TYPES, media_header_matches
     from dodaios.platform.open_path import ChatOpenRejected, prepare_chat_open
     from dodaios.ui.web.surface_security import foreign_site_initiated, is_loopback_request
 
     if not is_loopback_request(request.scope) or foreign_site_initiated(request.scope):
         raise HTTPException(status_code=404, detail="local media unavailable")
     try:
-        target = await asyncio.to_thread(prepare_chat_open, path, cwd or None)
+        target = await asyncio.to_thread(prepare_chat_open, path, cwd or None, strict_local=True)
     except ChatOpenRejected as exc:
         raise HTTPException(status_code=404, detail="local media unavailable") from exc
-    mime = MEDIA_TYPES.get(target.suffix.lower(), "") if target.is_file() else ""
+    mime = MEDIA_TYPES.get(target.suffix.lower(), "")
     if not mime or mime == "image/svg+xml":
         raise HTTPException(status_code=404, detail="local media unavailable")
-    return FileResponse(
-        target,
+
+    def _open_checked():
+        source = target.open("rb")
+        try:
+            head = source.read(256)
+            if not media_header_matches(mime, head):
+                source.close()
+                return None
+            size = os.fstat(source.fileno()).st_size
+            source.seek(0)
+            return source, size
+        except BaseException:
+            source.close()
+            raise
+
+    try:
+        opened = await asyncio.to_thread(_open_checked)
+    except OSError as exc:
+        raise HTTPException(status_code=404, detail="local media unavailable") from exc
+    if opened is None:
+        raise HTTPException(status_code=404, detail="local media unavailable")
+    source, size = opened
+    start, end = 0, size - 1
+    status = 200
+    requested = request.headers.get("range")
+    if requested:
+        match = re.fullmatch(r"bytes=(\d*)-(\d*)", requested)
+        if (
+            not match
+            or not any(match.groups())
+            or any(len(part) > 20 for part in match.groups())
+        ):
+            source.close()
+            raise HTTPException(status_code=416, detail="invalid media range")
+        first, last = match.groups()
+        if first:
+            start = int(first)
+            end = min(int(last), end) if last else end
+        else:
+            start = max(0, size - int(last))
+        if start >= size or end < start:
+            source.close()
+            raise HTTPException(status_code=416, detail="invalid media range")
+        status = 206
+    length = end - start + 1
+    source.seek(start)
+
+    def _chunks():
+        remaining = length
+        while remaining:
+            chunk = source.read(min(64 * 1024, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+            yield chunk
+
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "private, no-store",
+        "Content-Disposition": "inline",
+        "Content-Length": str(length),
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+        "X-Content-Type-Options": "nosniff",
+    }
+    if status == 206:
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    class _ClosingMediaResponse(StreamingResponse):
+        async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+            try:
+                await super().__call__(scope, receive, send)
+            finally:
+                source.close()
+
+    return _ClosingMediaResponse(
+        _chunks(),
+        status_code=status,
         media_type=mime,
-        content_disposition_type="inline",
-        headers={
-            "Cache-Control": "private, no-store",
-            "Content-Security-Policy": "default-src 'none'; sandbox",
-            "X-Content-Type-Options": "nosniff",
-        },
+        headers=headers,
     )
 
 
