@@ -511,3 +511,4 @@ eval-results/
 
 # Per-worktree SDD preferences.
 .claude/*.local.md
+.pytest_tmp/
