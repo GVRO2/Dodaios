@@ -1,0 +1,24 @@
+{
+  "devices": [
+    {
+      "id": "e3a203acf383ef79",
+      "name": "Phone",
+      "digest": "f6250bca8abe7c5f49299cca246f643e3001b5ee93158da2562bbd9fc6aaf325",
+      "created_at": 1000.0,
+      "last_seen_at": 83800.0,
+      "user_agent": "",
+      "push": null,
+      "policy_version": "mobile_decisions_v1",
+      "capabilities": [
+        "decisions.read",
+        "decisions.respond",
+        "operations.read"
+      ],
+      "session_ids": [],
+      "credential_epoch": 1,
+      "issued_at": 1000.0,
+      "expires_at": 605800.0,
+      "last_activity_at": 83800.0
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "devices": [
+    {
+      "id": "f70a604af967a1dd",
+      "name": "New name",
+      "digest": "96648b521009a179159b34d06787e656af6d91d415af1c9a9ba1be904c251c5b",
+      "created_at": 1796508045.3948505,
+      "last_seen_at": 1796508045.3948505,
+      "user_agent": "",
+      "push": null,
+      "policy_version": "mobile_decisions_v1",
+      "capabilities": [
+        "decisions.read",
+        "decisions.respond",
+        "operations.read"
+      ],
+      "session_ids": [
+        "s1"
+      ],
+      "credential_epoch": 1,
+      "issued_at": 1796508045.3948505,
+      "expires_at": 1797112845.3948505,
+      "last_activity_at": 1796508045.3948505
+    }
+  ]
+}

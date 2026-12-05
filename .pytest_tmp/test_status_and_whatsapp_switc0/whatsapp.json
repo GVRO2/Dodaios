@@ -1,0 +1,6 @@
+{
+  "enabled": true,
+  "owner_jid": "",
+  "bridge_url": "http://127.0.0.1:3737",
+  "pair_on_first_private_message": true
+}

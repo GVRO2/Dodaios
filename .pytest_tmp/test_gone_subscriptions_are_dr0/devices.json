@@ -1,0 +1,44 @@
+{
+  "devices": [
+    {
+      "id": "c1f92f74f9c16f31",
+      "name": "One",
+      "digest": "37ffd66135e685f2703f0fb4d1d51c3cf417109fa9cc351004158e00f5b06332",
+      "created_at": 1796508045.4652612,
+      "last_seen_at": 1796508045.4652612,
+      "user_agent": "",
+      "push": null,
+      "policy_version": "mobile_decisions_v1",
+      "capabilities": [
+        "decisions.read",
+        "decisions.respond",
+        "operations.read"
+      ],
+      "session_ids": [],
+      "credential_epoch": 1,
+      "issued_at": 1796508045.4652612,
+      "expires_at": 1797112845.4652612,
+      "last_activity_at": 1796508045.4652612
+    },
+    {
+      "id": "3d5879560f76d6ad",
+      "name": "Two",
+      "digest": "7b789334bc30f4400ab580fc3c3ce06276af049a3a764a3cdd3c4b421d026a1a",
+      "created_at": 1796508045.46626,
+      "last_seen_at": 1796508045.46626,
+      "user_agent": "",
+      "push": null,
+      "policy_version": "mobile_decisions_v1",
+      "capabilities": [
+        "decisions.read",
+        "decisions.respond",
+        "operations.read"
+      ],
+      "session_ids": [],
+      "credential_epoch": 1,
+      "issued_at": 1796508045.46626,
+      "expires_at": 1797112845.46626,
+      "last_activity_at": 1796508045.46626
+    }
+  ]
+}

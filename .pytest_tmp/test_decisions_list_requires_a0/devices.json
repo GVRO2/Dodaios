@@ -1,0 +1,40 @@
+{
+  "devices": [
+    {
+      "id": "5ad6d11321017633",
+      "name": "Phone",
+      "digest": "ffb504d4d8b4c83bc168776bcc06e5c261d4894d66e905a1a1137bddbb18989a",
+      "created_at": 1796508047.1656358,
+      "last_seen_at": 1796508047.1656358,
+      "user_agent": "testclient",
+      "push": null,
+      "policy_version": "mobile_decisions_v1",
+      "capabilities": [
+        "decisions.read",
+        "decisions.respond",
+        "operations.read"
+      ],
+      "session_ids": [],
+      "credential_epoch": 1,
+      "issued_at": 1796508047.1656358,
+      "expires_at": 1797112847.1656358,
+      "last_activity_at": 1796508047.1656358
+    },
+    {
+      "id": "old1",
+      "name": "Old",
+      "digest": "eba069f0fc5fb94cef82623b64e54a2cd9cafe8a67f2e8c690d62764a0632c14",
+      "created_at": 1.0,
+      "last_seen_at": 1796508047.1791475,
+      "user_agent": "",
+      "push": null,
+      "policy_version": "",
+      "capabilities": [],
+      "session_ids": [],
+      "credential_epoch": 0,
+      "issued_at": 0.0,
+      "expires_at": 0.0,
+      "last_activity_at": 0.0
+    }
+  ]
+}

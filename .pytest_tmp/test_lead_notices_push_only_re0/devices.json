@@ -1,0 +1,52 @@
+{
+  "devices": [
+    {
+      "id": "559a4c633a68bf05",
+      "name": "One",
+      "digest": "52c0f0d82a29096b63b1bae2ae7a43363df3129c70bdc835e6ee3da59c8a7f44",
+      "created_at": 1796508045.4943202,
+      "last_seen_at": 1796508045.4943202,
+      "user_agent": "",
+      "push": {
+        "endpoint": "https://push.test/one",
+        "p256dh": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+        "auth": "aaaaaaaaaaaaaaaa"
+      },
+      "policy_version": "mobile_decisions_v1",
+      "capabilities": [
+        "decisions.read",
+        "decisions.respond",
+        "operations.read"
+      ],
+      "session_ids": [],
+      "credential_epoch": 1,
+      "issued_at": 1796508045.4943202,
+      "expires_at": 1797112845.4943202,
+      "last_activity_at": 1796508045.4943202
+    },
+    {
+      "id": "00c8dd4734419113",
+      "name": "Two",
+      "digest": "c9235b3a88965f3ac152c3e5c8236a3314637d0fdacd063ac41f5ea8cc97ec56",
+      "created_at": 1796508045.4953296,
+      "last_seen_at": 1796508045.4953296,
+      "user_agent": "",
+      "push": {
+        "endpoint": "https://push.test/two",
+        "p256dh": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+        "auth": "aaaaaaaaaaaaaaaa"
+      },
+      "policy_version": "mobile_decisions_v1",
+      "capabilities": [
+        "decisions.read",
+        "decisions.respond",
+        "operations.read"
+      ],
+      "session_ids": [],
+      "credential_epoch": 1,
+      "issued_at": 1796508045.4953296,
+      "expires_at": 1797112845.4953296,
+      "last_activity_at": 1796508045.4953296
+    }
+  ]
+}

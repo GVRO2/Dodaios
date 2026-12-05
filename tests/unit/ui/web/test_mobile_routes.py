@@ -474,3 +474,119 @@ def test_mobile_page_is_served_from_the_build(harness) -> None:
     assert page.status_code == 200 and "Phone" in page.text
     assert page.headers["cache-control"].startswith("no-store")
     assert harness.phone.get("/m").status_code == 200
+
+
+def _v1_token(harness) -> str:
+    code = harness.desktop.post(
+        "/api/mobile/pair/code", json={"session_ids": [LEAD]}
+    ).json()
+    harness.phone.post(
+        "/api/mobile/pair/redeem", json={"code": code["code"], "name": "Phone"}
+    )
+    return harness.phone.cookies.get(MOBILE_COOKIE_NAME, path=MOBILE_COOKIE_PATH)
+
+
+def _legacy_token(harness) -> str:
+    import json as _json
+
+    token = "mdt_" + "legacy" * 6
+    data = _json.loads(harness.store.path.read_text(encoding="utf-8"))
+    data["devices"].append(
+        {"id": "old1", "name": "Old", "digest": devices_mod._digest(token),
+         "created_at": 1.0, "last_seen_at": 0.0, "user_agent": "", "push": None}
+    )
+    harness.store.path.write_text(_json.dumps(data), encoding="utf-8")
+    devices_mod.set_devices(devices_mod.MobileDevices(harness.store.path))
+    return token
+
+
+def test_decision_submit_and_reconcile_routes(harness, monkeypatch) -> None:
+    """TP-06/07 wiring: grant-gated submit returns the receipt; lookups reconcile."""
+    from dodaios.mobile import coordinator
+
+    token = _v1_token(harness)
+    seen: dict[str, Any] = {}
+    receipt = {
+        "receipt_id": "r1",
+        "operation_id": "op-1",
+        "decision_id": "q_q1",
+        "revision": "rev",
+        "outcome": "accepted",
+        "dispatch_state": "acknowledged",
+        "accepted_at": "2025-01-01T00:00:00+00:00",
+    }
+
+    async def fake_submit(svc, device, decision_id, *, operation_id, revision, payload):
+        seen.update(
+            decision_id=decision_id, operation_id=operation_id,
+            revision=revision, payload=payload, device=device.id,
+        )
+        return receipt
+
+    monkeypatch.setattr(coordinator, "submit", fake_submit)
+    monkeypatch.setattr(
+        coordinator, "receipt_for_operation", lambda svc, dev, op: receipt if op == "op-1" else None
+    )
+    monkeypatch.setattr(
+        coordinator, "receipt_by_id", lambda svc, dev, rid: receipt if rid == "r1" else None
+    )
+
+    answers = harness.phone.post(
+        "/api/mobile/app/decisions/q_q1/answers",
+        json={"operation_id": "op-1", "revision": "rev",
+              "answers": [{"option_index": 0}]},
+        headers=_auth(token),
+    )
+    assert answers.status_code == 200 and answers.json()["receipt_id"] == "r1"
+    assert seen["decision_id"] == "q_q1" and seen["payload"]["answers"]
+
+    approval = harness.phone.post(
+        "/api/mobile/app/decisions/a_a1/approval",
+        json={"operation_id": "op-2", "revision": "rev", "decision": "allow_once"},
+        headers=_auth(token),
+    )
+    assert approval.status_code == 200
+    assert seen["payload"] == {"decision": "allow_once"}
+
+    assert harness.phone.get(
+        "/api/mobile/app/operations/op-1", headers=_auth(token)
+    ).json()["receipt_id"] == "r1"
+    assert harness.phone.get(
+        "/api/mobile/app/operations/op-x", headers=_auth(token)
+    ).status_code == 404
+    assert harness.phone.get(
+        "/api/mobile/app/receipts/r1", headers=_auth(token)
+    ).status_code == 200
+    assert harness.phone.get(
+        "/api/mobile/app/receipts/rx", headers=_auth(token)
+    ).status_code == 404
+
+    # A legacy credential has no decision authority on any of the four routes.
+    legacy = _legacy_token(harness)
+    for method, path, kwargs in (
+        ("post", "/api/mobile/app/decisions/q_q1/answers",
+         {"json": {"revision": "r", "answers": [{}]}}),
+        ("post", "/api/mobile/app/decisions/a_a1/approval",
+         {"json": {"revision": "r", "decision": "allow_once"}}),
+        ("get", "/api/mobile/app/operations/op-1", {}),
+        ("get", "/api/mobile/app/receipts/r1", {}),
+    ):
+        response = getattr(harness.phone, method)(path, headers=_auth(legacy), **kwargs)
+        assert response.status_code == 403, (method, path, response.status_code)
+
+
+def test_decision_submit_maps_coordinator_errors(harness, monkeypatch) -> None:
+    from dodaios.mobile import coordinator
+
+    token = _v1_token(harness)
+
+    async def stale(*_a, **_kw):
+        raise coordinator.SubmitError(409, "This decision changed; review it again.")
+
+    monkeypatch.setattr(coordinator, "submit", stale)
+    response = harness.phone.post(
+        "/api/mobile/app/decisions/q_q1/answers",
+        json={"revision": "old", "answers": [{"option_index": 0}]},
+        headers=_auth(token),
+    )
+    assert response.status_code == 409

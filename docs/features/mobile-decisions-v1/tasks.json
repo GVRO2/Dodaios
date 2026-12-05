@@ -110,7 +110,7 @@
         "dodaios/agent_chat/approval_defer.py"
       ],
       "file": "docs/features/mobile-decisions-v1/tasks/t5.md",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T6",

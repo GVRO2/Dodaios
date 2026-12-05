@@ -462,6 +462,112 @@ async def phone_decision(
     return _json(found)
 
 
+class QuestionAnswersBody(BaseModel):
+    operation_id: str = Field(default="", max_length=64)
+    revision: str = Field(min_length=1, max_length=128)
+    answers: list[dict[str, Any]] = Field(min_length=1, max_length=50)
+
+
+class ApprovalOnceBody(BaseModel):
+    operation_id: str = Field(default="", max_length=64)
+    revision: str = Field(min_length=1, max_length=128)
+    decision: str = Field(pattern=r"^(allow_once|deny_once)$")
+
+
+@router.post(
+    "/api/mobile/app/decisions/{decision_id}/answers",
+    operation_id="mobile_question_submit",
+)
+async def phone_question_submit(
+    request: Request,
+    decision_id: str,
+    body: QuestionAnswersBody,
+    device: PairedDevice = Depends(require_device),  # noqa: B008
+) -> JSONResponse:
+    """Commit the whole question card once; the receipt is the authority."""
+    _require_decision_grant(device)
+    from dodaios.mobile import coordinator
+
+    svc = await _async_service(request)
+    try:
+        receipt = await coordinator.submit(
+            svc,
+            device,
+            decision_id,
+            operation_id=body.operation_id,
+            revision=body.revision,
+            payload={"answers": body.answers},
+        )
+    except coordinator.SubmitError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+    return _json(receipt)
+
+
+@router.post(
+    "/api/mobile/app/decisions/{decision_id}/approval",
+    operation_id="mobile_approval_once_submit",
+)
+async def phone_approval_submit(
+    request: Request,
+    decision_id: str,
+    body: ApprovalOnceBody,
+    device: PairedDevice = Depends(require_device),  # noqa: B008
+) -> JSONResponse:
+    """Allow or deny the exact reviewed action once — never a standing rule."""
+    _require_decision_grant(device)
+    from dodaios.mobile import coordinator
+
+    svc = await _async_service(request)
+    try:
+        receipt = await coordinator.submit(
+            svc,
+            device,
+            decision_id,
+            operation_id=body.operation_id,
+            revision=body.revision,
+            payload={"decision": body.decision},
+        )
+    except coordinator.SubmitError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+    return _json(receipt)
+
+
+@router.get("/api/mobile/app/operations/{operation_id}", operation_id="mobile_operation_get")
+async def phone_operation(
+    request: Request,
+    operation_id: str,
+    device: PairedDevice = Depends(require_device),  # noqa: B008
+) -> JSONResponse:
+    """Reconcile a lost submission response; read-only, never re-dispatches."""
+    _require_decision_grant(device)
+    from dodaios.mobile import coordinator
+
+    svc = await _async_service(request)
+    found = await asyncio.to_thread(
+        coordinator.receipt_for_operation, svc, device, operation_id
+    )
+    if found is None:
+        raise HTTPException(404, "No such operation.")
+    return _json(found)
+
+
+@router.get("/api/mobile/app/receipts/{receipt_id}", operation_id="mobile_receipt_get")
+async def phone_receipt(
+    request: Request,
+    receipt_id: str,
+    device: PairedDevice = Depends(require_device),  # noqa: B008
+) -> JSONResponse:
+    """Fetch one receipt this device owns."""
+    _require_decision_grant(device)
+    from dodaios.mobile import coordinator
+
+    svc = await _async_service(request)
+    found = await asyncio.to_thread(coordinator.receipt_by_id, svc, device, receipt_id)
+    if found is None:
+        raise HTTPException(404, "No such receipt.")
+    return _json(found)
+
+
 @router.get("/api/mobile/app/lead", operation_id="mobile_lead")
 async def phone_lead(
     request: Request,

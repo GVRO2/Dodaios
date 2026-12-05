@@ -1,0 +1,24 @@
+{
+  "devices": [
+    {
+      "id": "ea97bc686f4a1bf0",
+      "name": "Ruby's phone",
+      "digest": "ee843a4393830150b69f44aba93ff3eae53e8828c96b93bf287b81e0169c035f",
+      "created_at": 1796508045.2151926,
+      "last_seen_at": 1796508045.2151926,
+      "user_agent": "",
+      "push": null,
+      "policy_version": "mobile_decisions_v1",
+      "capabilities": [
+        "decisions.read",
+        "decisions.respond",
+        "operations.read"
+      ],
+      "session_ids": [],
+      "credential_epoch": 1,
+      "issued_at": 1796508045.2151926,
+      "expires_at": 1797112845.2151926,
+      "last_activity_at": 1796508045.2151926
+    }
+  ]
+}

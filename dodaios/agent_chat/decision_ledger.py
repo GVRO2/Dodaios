@@ -334,6 +334,15 @@ class DecisionLedger:
             "updated_ms": row["updated_ms"],
         }
 
+    def set_receipt_outcome(self, receipt_id: str, outcome: str) -> bool:
+        """Correct the recorded outcome when delivery never happened (422 path)."""
+        with self._store._lock, self._store._conn:
+            cur = self._store._conn.execute(
+                "UPDATE mobile_receipts SET outcome = ? WHERE receipt_id = ?",
+                (outcome, receipt_id),
+            )
+        return cur.rowcount > 0
+
     def mark_intent(
         self,
         receipt_id: str,
