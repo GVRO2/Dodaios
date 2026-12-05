@@ -382,7 +382,7 @@
     "pets": "我的宠物",
     "self_build": "为你构建",
     "self_improvement": "自我改进",
-    "folio": "Folio",
+    "folio": "创意与实现",
     "factory": "工厂",
     "notifications": "通知",
     "phone": "手机"
@@ -8433,6 +8433,26 @@
       "unreachable_hint": "请检查地址，或确认服务器正在运行。",
       "searched": "已在你的浏览器中打开“{query}”的搜索。",
       "search_again": "再次打开",
+      "new_tab": "新标签页",
+      "close_tab": "关闭标签页",
+      "stop": "停止加载",
+      "find": "在页面中查找",
+      "find_placeholder": "在页面中查找…",
+      "find_prev": "上一个匹配项",
+      "find_next": "下一个匹配项",
+      "devtools": "开发者工具",
+      "zoom_reset": "重置缩放",
+      "untitled_tab": "新标签页",
+      "upgrade": {
+        "available_title": "原生 Chromium 浏览器可用",
+        "available_hint": "支持原生显示器分辨率、文本选择、多标签页且无画面延迟。",
+        "enable": "启用",
+        "installing": "正在安装原生 Chromium 浏览器…",
+        "ready_title": "原生 Chromium 浏览器已就绪",
+        "ready_hint": "重启 Dodaios 即可切换到原生 Chromium 窗口。",
+        "restart_now": "立即重启并切换",
+        "dismiss": "关闭"
+      },
       "native": {
         "opening": "正在打开 {browser}…",
         "opening_hint": "你自己的浏览器会在这里打开，并使用你选择的配置文件登录。",
@@ -11048,7 +11068,11 @@
       "banner_switch": "上下文交接：{from} → {to}",
       "banner_fresh": "全新会话交接 → {to}",
       "banner_hint": "你的下一条消息将携带当前线程的上下文。",
-      "continue_now": "继续"
+      "continue_now": "继续",
+      "chip_label": "交接",
+      "chip_title": "将此线程的上下文交接给其他代理或模型",
+      "search_placeholder": "搜索代理或模型…",
+      "no_connected": "请先连接一个编码代理"
     }
   },
   "plan_review": {

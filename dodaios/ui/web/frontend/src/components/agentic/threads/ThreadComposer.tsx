@@ -1,8 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowLeftRight, ArrowUp, AtSign, Hammer, ListChecks, Loader2, MessageCircleQuestion, ShieldAlert, Square } from "lucide-react";
+import { ArrowUp, AtSign, Hammer, ListChecks, Loader2, MessageCircleQuestion, ShieldAlert, Square } from "lucide-react";
 import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip";
 import { ChatMarkdown } from "@/components/agentchat/ChatMarkdown";
-import { DEFAULT_HANDOVER_CONTINUE_PROMPT, pendingHandover, type PendingHandover } from "@/components/agentchat/contextHandover";
 import { ComposerTypeahead } from "@/components/agentchat/ComposerTypeahead";
 import { DictationButton } from "@/components/agentchat/DictationButton";
 import { PlanDraftMarks, PlanReviewButton } from "@/components/agentchat/planReview/PlanReviewButton";
@@ -315,37 +314,6 @@ function PlanPanel({ timeline, provider, draft }: { timeline: Timeline; provider
   </div>;
 }
 
-/**
- * Quiet strip at the top of the composer when the thread switched agent/model
- * or armed a fresh handover: the next message carries the conversation context,
- * or one click on Continue lets the new agent pick up right away.
- */
-function HandoverPanel({
-  handover,
-  busy,
-  onContinue,
-}: {
-  handover: PendingHandover;
-  busy: boolean;
-  onContinue: () => void;
-}) {
-  const t = useT();
-  const title = handover.kind === "provider_switch" && handover.fromLabel !== handover.toLabel
-    ? fill(t("ide_threads.handover.banner_switch"), { from: handover.fromLabel, to: handover.toLabel })
-    : fill(t("ide_threads.handover.banner_fresh"), { to: handover.toLabel });
-  return <div data-testid="thread-handover-ready" className="flex flex-wrap items-center gap-2 border-b border-border bg-secondary/40 px-4 py-2 text-xs">
-    <ArrowLeftRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-accent" />
-    <div className="min-w-0 flex-1">
-      <span className="font-medium text-foreground-strong">{title}</span>
-      <span className="ml-1.5 text-muted-foreground">{t("ide_threads.handover.banner_hint")}</span>
-    </div>
-    <button type="button" data-testid="thread-handover-continue" disabled={busy} onClick={onContinue}
-      className="shrink-0 rounded-md bg-accent/15 px-2.5 py-1 text-xs font-medium text-accent transition-colors hover:bg-accent/25 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      {t("ide_threads.handover.continue_now")}
-    </button>
-  </div>;
-}
-
 function QuestionPanel({ timeline }: { timeline: Timeline }) {
   const t = useT();
   const chat = useThreadChat();
@@ -417,6 +385,7 @@ export function ThreadComposer({
   autoFocusNonce,
   strip,
   tray,
+  handover,
   subagentModel = "",
   onScreen = true,
 }: {
@@ -430,6 +399,8 @@ export function ThreadComposer({
   strip?: ReactNode;
   /** The tray that sits on the card's top edge — the thread's sub-agents. */
   tray?: ReactNode;
+  /** Context Handover control placed beside the dictation mic and send button. */
+  handover?: ReactNode;
   /** The model of the sub-agent open on screen, shown in place of the main agent's pick. */
   subagentModel?: string;
   /** False while the IDE section is hidden: its keys belong to whatever is on screen. */
@@ -859,19 +830,6 @@ export function ThreadComposer({
 
   const canSend = (value.trim().length > 0 || files.attachments.length > 0 || dictation.awaitingText) && files.analyzing === 0 && !starting;
   const error = problem || lastError || "";
-  const handover = useMemo(
-    () => (activeSession && !working && !starting ? pendingHandover(activeSession, timeline, providers, liveModels) : null),
-    [activeSession, working, starting, timeline, providers, liveModels],
-  );
-  const continueHandover = () => {
-    if (working || busy || starting) return;
-    if (!provider || !provider.connected) {
-      setProblem(t("ide_threads.choose_connected_agent"));
-      return;
-    }
-    setProblem("");
-    void dispatch(DEFAULT_HANDOVER_CONTINUE_PROMPT, []);
-  };
 
   return <div className="selection-text-only mx-auto w-full max-w-3xl">
     {error && <p role="alert" className="mb-2 px-4 text-xs text-destructive">{error}</p>}
@@ -894,7 +852,6 @@ export function ThreadComposer({
       {/* Keyed by thread: a half-typed answer or an old error never carries over to another thread's card. */}
       <QuestionPanel key={`q:${threadKey}`} timeline={timeline} />
       {!running && <PlanPanel key={`p:${threadKey}`} timeline={timeline} provider={provider} draft={draft} />}
-      {handover && <HandoverPanel handover={handover} busy={busy || starting} onContinue={continueHandover} />}
       {(files.attachments.length > 0 || files.analyzing > 0) && <div className="px-3 pt-3 sm:px-4">
         <ChatAttachmentStrip attachments={files.attachments} analyzing={files.analyzing}
           onRemove={files.remove} previews={files.previews} look="thumbnail" />
@@ -947,6 +904,7 @@ export function ThreadComposer({
           onPlan={(on) => void chat.getState().setPlan(on)} />
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
+          {!dictation.dictating && !dictation.finishing && handover}
           <DictationButton dictating={dictation.dictating} transcribing={dictation.finishing} sendQueued={dictation.sendQueued}
             onToggle={() => { dictationOwner = threadKey; dictation.toggle(); }} disabled={dictation.micHeld}
             startLabel={t("chats_view.dictation_start")} stopLabel={t("chats_view.dictation_stop")} shape="round" />

@@ -17,6 +17,29 @@ export const ChatPathOpener = createContext<((path: string, line?: number) => vo
  */
 export const ChatLinkCwd = createContext("");
 
+/** Session whose folder authorizes local media previews. */
+export const ChatMediaSessionId = createContext("");
+
+/** The route that streams a media file a chat link names, bound to its session (`agent_chat_routes/files.py`). */
+export const LOCAL_MEDIA_PATH = "/api/agent-chat/local-media";
+
+/**
+ * The session a local-media address claims to belong to, or null when the
+ * address is not that route at all (a web page, an archived output, `data:`).
+ * The session is what authorizes the file — the route serves only inside that
+ * session's folder — so an address written into a message is honored only when
+ * it names the session the transcript is showing.
+ */
+export function localMediaSessionOf(raw: string): string | null {
+  try {
+    const url = new URL(raw, "http://chat.local");
+    if (url.pathname !== LOCAL_MEDIA_PATH) return null;
+    return url.searchParams.get("session_id") ?? "";
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The coloured file-type glyph a thread draws in front of a file an answer
  * names. The thread hands it in, so the glyph sheet loads with the IDE and not

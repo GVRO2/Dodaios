@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -31,6 +33,7 @@ from dodaios.ui.web.agent_chat_routes.models import (
 )
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
 
 # ------------------------------------------------------------------ attachments
@@ -172,45 +175,147 @@ async def attachment_file(cwd: str, reference: str) -> Any:
     )
 
 
+async def _session_media_target(request: Request, path: str, session_id: str) -> Path:
+    """Limit a preview to the folder recorded for its originating session."""
+    from dodaios.platform.open_path import ChatOpenRejected, chat_media_candidate
+    from dodaios.ui.web.surface_security import foreign_site_initiated, is_loopback_request
+
+    if (
+        not is_loopback_request(request.scope)
+        or foreign_site_initiated(request.scope)
+        or not session_id
+    ):
+        raise HTTPException(status_code=404, detail="local media unavailable")
+    try:
+        svc = await _r._async_service(request)
+        session = await asyncio.to_thread(svc.store.get_session, session_id)
+        if session is None or not session.cwd:
+            raise ChatOpenRejected("no-session-folder")
+        root = chat_media_candidate("scope.png", session.cwd).parent
+        target = chat_media_candidate(path, session.cwd)
+        if not target.is_relative_to(root):
+            raise ChatOpenRejected("outside-session-folder")
+        return target
+    except ChatOpenRejected as exc:
+        raise HTTPException(status_code=404, detail="local media unavailable") from exc
+
+
 @router.get(
     "/local-media",
     summary="Stream a picture, video or sound a chat link names on this computer",
     openapi_extra={"x-jarvis-readonly": True},
 )
-async def local_media_file(request: Request, path: str, cwd: str = "") -> Any:
+async def local_media_file(request: Request, path: str, session_id: str = "") -> Any:
     """Serve the bytes of a media file a chat message links to.
 
-    ``path`` is the link target as the chat wrote it — an absolute path, a
-    ``~/`` one, a ``file:`` URI or a relative name resolved inside ``cwd``
-    (the chat's folder) — resolved by the same rules as ``/open-path``. Only
+    ``path`` is the link target as the chat wrote it. Relative paths resolve
+    inside the persisted session folder; absolute paths must stay within it. Only
     a picture, video or sound is served, never SVG (it can carry script), and
     only to the app's own window: a request another site started, or one that
     did not come from this machine, gets a 404.
     """
-    from fastapi.responses import FileResponse
+    from fastapi.responses import StreamingResponse
 
-    from dodaios.agent_chat.media import MEDIA_TYPES
-    from dodaios.platform.open_path import ChatOpenRejected, prepare_chat_open
-    from dodaios.ui.web.surface_security import foreign_site_initiated, is_loopback_request
-
-    if not is_loopback_request(request.scope) or foreign_site_initiated(request.scope):
-        raise HTTPException(status_code=404, detail="local media unavailable")
-    try:
-        target = await asyncio.to_thread(prepare_chat_open, path, cwd or None)
-    except ChatOpenRejected as exc:
-        raise HTTPException(status_code=404, detail="local media unavailable") from exc
-    mime = MEDIA_TYPES.get(target.suffix.lower(), "") if target.is_file() else ""
+    from dodaios.agent_chat.media import MEDIA_TYPES, media_header_matches
+    from dodaios.platform.local_media_file import open_local_media_file
+    target = await _session_media_target(request, path, session_id)
+    mime = MEDIA_TYPES.get(target.suffix.lower(), "")
     if not mime or mime == "image/svg+xml":
         raise HTTPException(status_code=404, detail="local media unavailable")
-    return FileResponse(
-        target,
+
+    def _open_checked():
+        source = open_local_media_file(target)
+        try:
+            head = source.read(256)
+            if not media_header_matches(mime, head):
+                source.close()
+                return None
+            size = os.fstat(source.fileno()).st_size
+            source.seek(0)
+            return source, size
+        except BaseException:  # broad-except: close the media handle on every failure
+            source.close()
+            raise
+
+    opening = asyncio.create_task(asyncio.to_thread(_open_checked))
+    try:
+        opened = await asyncio.shield(opening)
+    except asyncio.CancelledError:
+        def _close_abandoned(task: asyncio.Task[Any]) -> None:
+            if task.cancelled():
+                return
+            try:
+                abandoned = task.result()
+            except Exception as exc:  # broad-except: consume an abandoned worker result
+                # The worker closes its own handle on failure; the client is gone.
+                log.debug("abandoned local media open failed: %s", type(exc).__name__)
+            else:
+                if abandoned is not None:
+                    abandoned[0].close()
+
+        opening.add_done_callback(_close_abandoned)
+        raise
+    except OSError as exc:
+        raise HTTPException(status_code=404, detail="local media unavailable") from exc
+    if opened is None:
+        raise HTTPException(status_code=404, detail="local media unavailable")
+    source, size = opened
+    start, end = 0, size - 1
+    status = 200
+    requested = request.headers.get("range")
+    if requested:
+        match = re.fullmatch(r"bytes=(\d*)-(\d*)", requested)
+        if (
+            not match
+            or not any(match.groups())
+            or any(len(part) > 20 for part in match.groups())
+        ):
+            source.close()
+            raise HTTPException(status_code=416, detail="invalid media range")
+        first, last = match.groups()
+        if first:
+            start = int(first)
+            end = min(int(last), end) if last else end
+        else:
+            start = max(0, size - int(last))
+        if start >= size or end < start:
+            source.close()
+            raise HTTPException(status_code=416, detail="invalid media range")
+        status = 206
+    length = end - start + 1
+    source.seek(start)
+
+    def _chunks():
+        remaining = length
+        while remaining:
+            chunk = source.read(min(64 * 1024, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+            yield chunk
+
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "private, no-store",
+        "Content-Disposition": "inline",
+        "Content-Length": str(length),
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+        "X-Content-Type-Options": "nosniff",
+    }
+    if status == 206:
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    class _ClosingMediaResponse(StreamingResponse):
+        async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+            try:
+                await super().__call__(scope, receive, send)
+            finally:
+                source.close()
+
+    return _ClosingMediaResponse(
+        _chunks(),
+        status_code=status,
         media_type=mime,
-        content_disposition_type="inline",
-        headers={
-            "Cache-Control": "private, no-store",
-            "Content-Security-Policy": "default-src 'none'; sandbox",
-            "X-Content-Type-Options": "nosniff",
-        },
+        headers=headers,
     )
 
 

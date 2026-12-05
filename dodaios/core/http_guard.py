@@ -130,7 +130,9 @@ async def _check_public_request(request: httpx.Request, schemes: frozenset[str])
         raise BlockedDestination(f"refusing {host}: it resolves to a non-public address")
 
 
-def public_only_async(*, schemes: tuple[str, ...] = ("https",)) -> dict[str, Any]:
+def public_only_async(
+    *, schemes: tuple[str, ...] = ("https",), allow_loopback_http: bool = False
+) -> dict[str, Any]:
     """``httpx.AsyncClient`` kwargs that refuse non-public destinations.
 
     Every request — the first and each redirect hop — must use one of
@@ -141,6 +143,15 @@ def public_only_async(*, schemes: tuple[str, ...] = ("https",)) -> dict[str, Any
     allowed = frozenset(s.lower() for s in schemes)
 
     async def _hook(request: httpx.Request) -> None:
+        if allow_loopback_http and request.url.scheme == "http":
+            host = request.url.host.lower()
+            if host == "localhost":
+                return
+            try:
+                if ipaddress.ip_address(host).is_loopback:
+                    return
+            except ValueError:  # A hostname is checked by the public DNS guard below.
+                pass
         await _check_public_request(request, allowed)
 
     return {"event_hooks": {"request": [_hook]}}

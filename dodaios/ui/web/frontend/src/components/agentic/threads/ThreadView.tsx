@@ -18,6 +18,7 @@ import { openSubagentOf, useThreadSubagentsStore, type SubagentRow } from "@/sto
 import { ThreadBranchBar, type ThreadCheckout } from "./ThreadBranchBar";
 import { ThreadCloudBar } from "./ThreadCloudBar";
 import { ThreadComposer } from "./ThreadComposer";
+import { ThreadHandoverChip } from "./ThreadHandoverChip";
 import { ThreadHeader } from "./ThreadHeader";
 import { ThreadMenuItem, ThreadPopover } from "./ThreadPopover";
 import { ThreadOverview } from "./ThreadOverview";
@@ -484,6 +485,7 @@ export function ThreadView({ onScreen, column }: {
             )}
             <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce} strip={strip} onScreen={onScreen}
               subagentModel={agent?.model ?? ""}
+              handover={session ? <ThreadHandoverChip session={session} projectId={project.id} title={session.title || project.name} folder={folder} timeline={timeline} locked={running} /> : undefined}
               tray={<SubagentDock entries={agents} openId={agent ? agent.id : null} onOpen={setOpenAgent} />} />
           </div>
         </div>

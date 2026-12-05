@@ -147,3 +147,23 @@ def test_an_absolute_link_ignores_the_chat_folder(tmp_path: Path) -> None:
     clip.write_bytes(b"video")
     (folder / "clip.mp4").write_bytes(b"other")
     assert prepare_chat_open(str(clip), cwd=str(folder)) == clip.resolve()
+
+
+def test_a_resolved_relative_path_must_remain_in_its_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "project"
+    folder.mkdir()
+    outside = tmp_path / "private.png"
+    outside.write_bytes(b"png")
+    candidate = folder / "photo.png"
+    original = Path.resolve
+
+    def escaped_target(path: Path, *args, **kwargs):
+        if path == candidate:
+            return outside
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", escaped_target)
+    with pytest.raises(ChatOpenRejected):
+        prepare_chat_open("photo.png", cwd=str(folder))
