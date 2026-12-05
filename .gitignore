@@ -508,3 +508,6 @@ eval-results/
 /unreal/
 /assets/art/verse/
 /dodaios/ui/web/frontend/public/verse/
+
+# Per-worktree SDD preferences.
+.claude/*.local.md
