@@ -525,7 +525,9 @@ def test_decision_submit_and_reconcile_routes(harness, monkeypatch) -> None:
 
     monkeypatch.setattr(coordinator, "submit", fake_submit)
     monkeypatch.setattr(
-        coordinator, "receipt_for_operation", lambda svc, dev, op: receipt if op == "op-1" else None
+        coordinator, "receipt_for_operation",
+        lambda svc, dev, op: receipt
+        if op == "11111111-1111-4111-8111-111111111111" else None,
     )
     monkeypatch.setattr(
         coordinator, "receipt_by_id", lambda svc, dev, rid: receipt if rid == "r1" else None
@@ -533,8 +535,8 @@ def test_decision_submit_and_reconcile_routes(harness, monkeypatch) -> None:
 
     answers = harness.phone.post(
         "/api/mobile/app/decisions/q_q1/answers",
-        json={"operation_id": "op-1", "revision": "rev",
-              "answers": [{"option_index": 0}]},
+        json={"operation_id": "11111111-1111-4111-8111-111111111111", "revision": "rev",
+              "answers": [{"index": 0, "option_indices": [0]}]},
         headers=_auth(token),
     )
     assert answers.status_code == 200 and answers.json()["receipt_id"] == "r1"
@@ -542,17 +544,18 @@ def test_decision_submit_and_reconcile_routes(harness, monkeypatch) -> None:
 
     approval = harness.phone.post(
         "/api/mobile/app/decisions/a_a1/approval",
-        json={"operation_id": "op-2", "revision": "rev", "decision": "allow_once"},
+        json={"operation_id": "22222222-2222-4222-8222-222222222222",
+              "revision": "rev", "decision": "allow_once"},
         headers=_auth(token),
     )
     assert approval.status_code == 200
     assert seen["payload"] == {"decision": "allow_once"}
 
     assert harness.phone.get(
-        "/api/mobile/app/operations/op-1", headers=_auth(token)
+        "/api/mobile/app/operations/11111111-1111-4111-8111-111111111111", headers=_auth(token)
     ).json()["receipt_id"] == "r1"
     assert harness.phone.get(
-        "/api/mobile/app/operations/op-x", headers=_auth(token)
+        "/api/mobile/app/operations/33333333-3333-4333-8333-333333333333", headers=_auth(token)
     ).status_code == 404
     assert harness.phone.get(
         "/api/mobile/app/receipts/r1", headers=_auth(token)
@@ -565,10 +568,12 @@ def test_decision_submit_and_reconcile_routes(harness, monkeypatch) -> None:
     legacy = _legacy_token(harness)
     for method, path, kwargs in (
         ("post", "/api/mobile/app/decisions/q_q1/answers",
-         {"json": {"revision": "r", "answers": [{}]}}),
+         {"json": {"operation_id": "11111111-1111-4111-8111-111111111111",
+                   "revision": "r", "answers": []}}),
         ("post", "/api/mobile/app/decisions/a_a1/approval",
-         {"json": {"revision": "r", "decision": "allow_once"}}),
-        ("get", "/api/mobile/app/operations/op-1", {}),
+         {"json": {"operation_id": "22222222-2222-4222-8222-222222222222",
+                   "revision": "r", "decision": "allow_once"}}),
+        ("get", "/api/mobile/app/operations/11111111-1111-4111-8111-111111111111", {}),
         ("get", "/api/mobile/app/receipts/r1", {}),
     ):
         response = getattr(harness.phone, method)(path, headers=_auth(legacy), **kwargs)
@@ -586,7 +591,8 @@ def test_decision_submit_maps_coordinator_errors(harness, monkeypatch) -> None:
     monkeypatch.setattr(coordinator, "submit", stale)
     response = harness.phone.post(
         "/api/mobile/app/decisions/q_q1/answers",
-        json={"revision": "old", "answers": [{"option_index": 0}]},
+        json={"operation_id": "11111111-1111-4111-8111-111111111111", "revision": "old",
+              "answers": [{"index": 0, "option_indices": [0]}]},
         headers=_auth(token),
     )
     assert response.status_code == 409

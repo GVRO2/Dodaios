@@ -30,10 +30,18 @@ from dodaios.mobile import decisions as decisions_mod
 class SubmitError(Exception):
     """A refused submission; ``status`` is the HTTP code the route returns."""
 
-    def __init__(self, status: int, message: str, *, code: str = "") -> None:
+    def __init__(
+        self,
+        status: int,
+        message: str,
+        *,
+        code: str = "",
+        field_errors: list[dict[str, Any]] | None = None,
+    ) -> None:
         super().__init__(message)
         self.status = status
         self.code = code or str(status)
+        self.field_errors = field_errors or []
 
 
 def _ledger(service: Any) -> DecisionLedger:
@@ -76,8 +84,151 @@ def _source_of(decision_id: str) -> tuple[str, str]:
     return kind, source
 
 
+_ANSWER_KEYS = frozenset({"index", "option_indices", "text"})
+_FIELD_CODES = {
+    "invalid_answer": "Each answer needs an index and one of option_indices or text.",
+    "duplicate_index": "This question appears twice.",
+    "unknown_index": "No such question on this card.",
+    "accepted_readonly": "This answer is already accepted and cannot change.",
+    "conflicting_answer": "Send either option_indices or text, not both.",
+    "empty_answer": "Send option_indices or text.",
+    "invalid_options": "option_indices must be 1-100 distinct option numbers.",
+    "unknown_option": "No such option on this question.",
+    "cardinality": "This question takes one option.",
+    "invalid_text": "text must be 1-20000 characters.",
+    "text_not_allowed": "This question takes one of its options only.",
+    "missing_answer": "This question still needs an answer.",
+}
+
+
+def _field_error(index: int, code: str) -> dict[str, Any]:
+    return {"index": index, "code": code, "message": _FIELD_CODES[code]}
+
+
+def _question_card(
+    service: Any, item: dict[str, Any]
+) -> tuple[Any, list[Any]] | None:
+    """Live ``(specs, current answers)`` for the projected question, either
+    an in-flight card or a deferred end-of-turn ask."""
+    from dodaios.agent_chat import turn_prompts
+
+    sid = item["session_id"]
+    _kind, qid = _source_of(item["id"])
+    if _is_live_question(service, sid, qid):
+        card = service._questions.get(qid)
+        if card is not None:
+            return tuple(card.specs), list(card.answers)
+        return None
+    try:
+        events = service.store.list_events(
+            sid, tail=getattr(service, "_TURN_PROMPT_TAIL", 2000)
+        )
+    except Exception:  # noqa: BLE001 — an unreadable log has no open cards
+        return None
+    card = turn_prompts.open_ask(events, qid)
+    if card is None:
+        return None
+    return card.specs, list(card.answers)
+
+
+def _validate_question_card(
+    service: Any, item: dict[str, Any], answers: Any
+) -> list[dict[str, Any] | None]:
+    """Strict whole-card validation; returns the positional list the shared
+    service APIs consume (``None`` where an answer is already accepted).
+
+    Every bad field is reported; nothing is reserved or mutated on failure.
+    """
+    from dodaios.agent_chat.questions import MULTI, TEXT
+
+    if not isinstance(answers, list):
+        raise SubmitError(422, "answers must be a list.", code="invalid_answers")
+    card = _question_card(service, item)
+    if card is None:
+        raise SubmitError(410, "This decision is no longer pending.", code="expired")
+    specs, currents = card
+    errors: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    translated: list[dict[str, Any] | None] = [None] * len(specs)
+
+    for pos, raw in enumerate(answers):
+        index = raw.get("index") if isinstance(raw, dict) else None
+        base = index if isinstance(index, int) and not isinstance(index, bool) else pos
+        if (
+            not isinstance(raw, dict)
+            or not _ANSWER_KEYS.issuperset(raw)
+            or not isinstance(index, int)
+            or isinstance(index, bool)
+            or index < 0
+        ):
+            errors.append(_field_error(base, "invalid_answer"))
+            continue
+        if index in seen:
+            errors.append(_field_error(index, "duplicate_index"))
+            continue
+        seen.add(index)
+        if index >= len(specs):
+            errors.append(_field_error(index, "unknown_index"))
+            continue
+        if index < len(currents) and currents[index] is not None:
+            errors.append(_field_error(index, "accepted_readonly"))
+            continue
+        spec = specs[index]
+        has_options = "option_indices" in raw and raw["option_indices"] is not None
+        has_text = "text" in raw and raw["text"] is not None
+        if has_options == has_text:
+            errors.append(
+                _field_error(index, "empty_answer" if not has_options else "conflicting_answer")
+            )
+            continue
+        if has_options:
+            picks = raw["option_indices"]
+            if (
+                not isinstance(picks, list)
+                or not 1 <= len(picks) <= 100
+                or len({p for p in picks if isinstance(p, int) and not isinstance(p, bool)})
+                != len(picks)
+                or any(not isinstance(p, int) or isinstance(p, bool) or p < 0 for p in picks)
+            ):
+                errors.append(_field_error(index, "invalid_options"))
+                continue
+            if spec.kind == TEXT or not spec.options or any(
+                p >= len(spec.options) for p in picks
+            ):
+                errors.append(_field_error(index, "unknown_option"))
+                continue
+            if spec.kind != MULTI and len(picks) != 1:
+                errors.append(_field_error(index, "cardinality"))
+                continue
+            translated[index] = {"option_indices": list(picks)}
+        else:
+            text = raw["text"]
+            if not isinstance(text, str) or not text.strip() or len(text) > 20000:
+                errors.append(_field_error(index, "invalid_text"))
+                continue
+            if not spec.allow_custom:
+                errors.append(_field_error(index, "text_not_allowed"))
+                continue
+            translated[index] = {"text": text.strip()}
+
+    for i, current in enumerate(currents[: len(specs)]):
+        if current is None and i not in seen:
+            errors.append(_field_error(i, "missing_answer"))
+    if errors:
+        raise SubmitError(
+            422,
+            "Some answers are not valid for this card.",
+            code="invalid_answers",
+            field_errors=errors,
+        )
+    return translated
+
+
 async def _dispatch(
-    service: Any, item: dict[str, Any], body: dict[str, Any]
+    service: Any,
+    item: dict[str, Any],
+    payload: dict[str, Any],
+    prepared: list[dict[str, Any] | None] | None = None,
 ) -> bool:
     """Deliver the accepted decision through the shared service path.
 
@@ -88,16 +239,15 @@ async def _dispatch(
     kind, source = _source_of(item["id"])
     try:
         if kind == "question":
-            answers = body.get("answers")
-            if not isinstance(answers, list):
-                raise SubmitError(422, "answers must be a list.")
+            if prepared is None:
+                raise SubmitError(422, "answers must be a list.", code="invalid_answers")
             if _is_live_question(service, sid, source):
-                return bool(service.submit_questions(sid, source, answers))
+                return bool(service.submit_questions(sid, source, prepared))
             return bool(
-                await service.submit_turn_question(sid, source, answers)
+                await service.submit_turn_question(sid, source, prepared)
             )
         if kind == "approval":
-            once = body.get("decision")
+            once = payload.get("decision")
             if once not in ("allow_once", "deny_once"):
                 raise SubmitError(422, "decision must be allow_once or deny_once.")
             return service.resolve_approval(
@@ -165,6 +315,14 @@ async def submit(
     ):
         raise SubmitError(409, "This decision needs the desktop.")
 
+    # Whole-card validation happens before any reservation: an invalid card
+    # never consumes the operation id and never partially mutates (AC-05).
+    prepared = (
+        _validate_question_card(service, item, payload.get("answers"))
+        if kind == "question"
+        else None
+    )
+
     ledger = _ledger(service)
     # Self-heal intents orphaned by a restart before this commit (AC-09).
     ledger.recover()
@@ -201,7 +359,7 @@ async def submit(
 
     ledger.mark_intent(receipt["receipt_id"], INTENT_DISPATCHING)
     try:
-        delivered = await _dispatch(service, item, payload)
+        delivered = await _dispatch(service, item, payload, prepared)
     except SubmitError:
         # Validation failed before any effect: the reservation is void.
         ledger.mark_intent(receipt["receipt_id"], INTENT_EXPIRED)

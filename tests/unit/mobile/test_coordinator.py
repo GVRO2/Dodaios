@@ -29,9 +29,9 @@ def _device(**over: Any) -> Any:
     return SimpleNamespace(**base)
 
 
-def _spec() -> QuestionSpec:
+def _spec(question: str = "Pick one") -> QuestionSpec:
     return QuestionSpec(
-        question="Pick one", options=(QuestionOption("A"), QuestionOption("B"))
+        question=question, options=(QuestionOption("A"), QuestionOption("B"))
     )
 
 
@@ -106,7 +106,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def _answers_body() -> dict[str, Any]:
-    return {"answers": [{"option_index": 0}]}
+    return {"answers": [{"index": 0, "option_indices": [0]}]}
 
 
 def _submit(svc, device, decision_id, **kw):
@@ -156,7 +156,7 @@ def test_conflicting_payload_under_same_operation_conflicts(env) -> None:
             dev,
             "q_q1",
             revision=rev,
-            payload={"answers": [{"option_index": 1}]},
+            payload={"answers": [{"index": 0, "option_indices": [1]}]},
         )
     assert err.value.status == 409
 
@@ -230,17 +230,19 @@ def test_missing_waiter_is_uncertain_never_replayed(env) -> None:
     assert found["dispatch_state"] == "uncertain"
 
 
-def test_invalid_answers_expire_the_reservation_without_effect(env) -> None:
-    svc = _service(env.store, questions={"q1": _open_question("s1")}, question_raises=True)
+def test_invalid_card_is_rejected_before_any_reservation(env) -> None:
+    """TP-04: bad fields are named, the card stays open, nothing is reserved."""
+    svc = _service(env.store, questions={"q1": _open_question("s1")})
     dev = env.device
     rev = _current_revision(svc, dev, "q_q1")
     with pytest.raises(coordinator.SubmitError) as err:
         _submit(svc, dev, "q_q1", revision=rev, payload={"answers": []})
     assert err.value.status == 422
-    found = coordinator.receipt_for_operation(svc, dev, "op-1")
-    assert found is not None
-    assert found["outcome"] == "expired"
-    assert found["dispatch_state"] == "expired"
+    codes = {f["code"] for f in err.value.field_errors}
+    assert codes == {"missing_answer"}
+    # The operation id was never consumed: no receipt exists to reconcile.
+    assert coordinator.receipt_for_operation(svc, dev, "op-1") is None
+    assert svc.calls["questions"] == []
 
 
 def test_receipt_lookup_is_scoped_to_the_owning_device(env) -> None:
@@ -252,3 +254,209 @@ def test_receipt_lookup_is_scoped_to_the_owning_device(env) -> None:
     other = _device(id="dev2", credential_epoch=9, session_ids=["s1"])
     assert coordinator.receipt_by_id(svc, other, receipt["receipt_id"]) is None
     assert coordinator.receipt_for_operation(svc, other, "op-1") is None
+
+
+def _multi_spec() -> QuestionSpec:
+    from dodaios.agent_chat.questions import MULTI
+
+    return QuestionSpec(
+        question="Pick many",
+        options=(QuestionOption("A"), QuestionOption("B"), QuestionOption("C")),
+        kind=MULTI,
+    )
+
+
+def _text_spec(allow_custom: bool = True) -> QuestionSpec:
+    from dodaios.agent_chat.questions import TEXT
+
+    return QuestionSpec(question="Say it", options=(), kind=TEXT, allow_custom=allow_custom)
+
+
+def _card(sid: str, specs, answers=None, qid: str = "q1") -> Any:
+    return SimpleNamespace(
+        session_id=sid,
+        specs=tuple(specs),
+        answers=list(answers) if answers is not None else [None] * len(specs),
+        done=False,
+        turn_id="t1",
+    )
+
+
+def _codes(err: coordinator.SubmitError) -> set[str]:
+    return {f["code"] for f in err.value.field_errors} if False else {
+        f["code"] for f in err.field_errors
+    }
+
+
+def test_multi_and_text_answers_translate_for_the_shared_path(env) -> None:
+    svc = _service(
+        env.store,
+        questions={"q1": _card("s1", [_multi_spec(), _text_spec()])},
+    )
+    dev = env.device
+    rev = _current_revision(svc, dev, "q_q1")
+    receipt = _submit(
+        svc,
+        dev,
+        "q_q1",
+        revision=rev,
+        payload={
+            "answers": [
+                {"index": 0, "option_indices": [0, 2]},
+                {"index": 1, "text": "  my own words  "},
+            ]
+        },
+    )
+    assert receipt["dispatch_state"] == "acknowledged"
+    sent = svc.calls["questions"][0][2]
+    assert sent == [{"option_indices": [0, 2]}, {"text": "my own words"}]
+
+
+def test_tp04_invalid_fields_are_all_named_with_zero_mutation(env) -> None:
+    svc = _service(
+        env.store,
+        questions={"q1": _card("s1", [_spec(), _spec("Second"), _multi_spec()])},
+    )
+    dev = env.device
+    rev = _current_revision(svc, dev, "q_q1")
+    bad = [
+        {"index": 0, "option_indices": [0], "text": "both"},   # conflicting
+        {"index": 0, "option_indices": [0]},                    # duplicate
+        {"index": 1, "option_indices": [9]},                    # unknown option
+        {"index": 2, "option_indices": [0, 1, 2, 3]},            # out of range + dup idx below
+        {"index": 7, "option_indices": [0]},                    # unknown index
+        {"index": 1, "option_index": 0},                        # extra key, no valid payload
+        "not-an-object",
+    ]
+    with pytest.raises(coordinator.SubmitError) as err:
+        _submit(svc, dev, "q_q1", revision=rev, payload={"answers": bad})
+    assert err.value.status == 422
+    codes = _codes(err.value)
+    assert {"conflicting_answer", "duplicate_index", "unknown_option",
+            "unknown_index", "invalid_answer"} <= codes
+    assert svc.calls["questions"] == []
+    assert coordinator.receipt_for_operation(svc, dev, "op-1") is None
+
+
+def test_tp04_accepted_fields_are_readonly_and_missing_required_named(env) -> None:
+    from dodaios.agent_chat.questions import PERSON, QuestionAnswer
+
+    accepted = QuestionAnswer("A", 0, PERSON)
+    svc = _service(
+        env.store,
+        questions={"q1": _card("s1", [_spec(), _spec("Second")], answers=[accepted, None])},
+    )
+    dev = env.device
+    rev = _current_revision(svc, dev, "q_q1")
+    # Overwriting the accepted field and skipping the open one: both named.
+    with pytest.raises(coordinator.SubmitError) as err:
+        _submit(
+            svc,
+            dev,
+            "q_q1",
+            revision=rev,
+            payload={"answers": [{"index": 0, "option_indices": [1]}]},
+        )
+    assert _codes(err.value) == {"accepted_readonly", "missing_answer"}
+    # Answering only the open field is the valid whole-card submit.
+    receipt = _submit(
+        svc,
+        dev,
+        "q_q1",
+        revision=rev,
+        operation_id="op-2",
+        payload={"answers": [{"index": 1, "option_indices": [0]}]},
+    )
+    assert receipt["dispatch_state"] == "acknowledged"
+    sent = svc.calls["questions"][0][2]
+    assert sent[0] is None and sent[1] == {"option_indices": [0]}
+
+
+def test_tp04_empty_submit_only_when_everything_accepted(env) -> None:
+    from dodaios.agent_chat.questions import PERSON, QuestionAnswer
+
+    answers = [QuestionAnswer("A", 0, PERSON)]
+    svc = _service(
+        env.store, questions={"q1": _card("s1", [_spec()], answers=answers)}
+    )
+    dev = env.device
+    rev = _current_revision(svc, dev, "q_q1")
+    receipt = _submit(svc, dev, "q_q1", revision=rev, payload={"answers": []})
+    assert receipt["dispatch_state"] == "acknowledged"
+    assert svc.calls["questions"][0][2] == [None]
+
+
+def test_tp04_text_where_prohibited_and_single_cardinality(env) -> None:
+    strict = QuestionSpec(
+        question="Only options", options=(QuestionOption("A"),), allow_custom=False
+    )
+    svc = _service(env.store, questions={"q1": _card("s1", [strict])})
+    dev = env.device
+    rev = _current_revision(svc, dev, "q_q1")
+    with pytest.raises(coordinator.SubmitError) as err:
+        _submit(
+            svc, dev, "q_q1", revision=rev,
+            payload={"answers": [{"index": 0, "text": "words"}]},
+        )
+    assert _codes(err.value) == {"text_not_allowed"}
+    with pytest.raises(coordinator.SubmitError) as err2:
+        _submit(
+            svc, dev, "q_q1", revision=rev, operation_id="op-9",
+            payload={"answers": [{"index": 0, "option_indices": [0, 0]}]},
+        )
+    # duplicates inside option_indices are invalid_options; len!=1 for single is cardinality
+    assert _codes(err2.value) == {"invalid_options"}
+
+
+def test_tp04_deferred_ask_submits_through_turn_question_path(env) -> None:
+    """A deferred end-of-turn card validates and dispatches like a live one."""
+    env.store.append_event(
+        "s1",
+        {
+            "kind": "question_required",
+            "payload": {
+                "question_id": "d1",
+                "turn_id": "t9",
+                "deferred": True,
+                "questions": [
+                    {"question": "Ship it?",
+                     "options": [{"label": "Yes"}, {"label": "No"}]}
+                ],
+            },
+        },
+    )
+    svc = _service(env.store)
+    dev = env.device
+    rev = _current_revision(svc, dev, "q_d1")
+    receipt = _submit(
+        svc,
+        dev,
+        "q_d1",
+        revision=rev,
+        payload={"answers": [{"index": 0, "option_indices": [1]}]},
+    )
+    assert receipt["dispatch_state"] == "acknowledged"
+    assert svc.calls["questions"] == [("s1", "d1", [{"option_indices": [1]}])]
+    # And an incomplete card is refused before dispatch, same as live.
+    env.store.append_event(
+        "s1",
+        {
+            "kind": "question_required",
+            "payload": {
+                "question_id": "d2",
+                "turn_id": "t10",
+                "deferred": True,
+                "questions": [
+                    {"question": "One?", "options": [{"label": "A"}, {"label": "A2"}]},
+                    {"question": "Two?", "options": [{"label": "B"}, {"label": "B2"}]},
+                ],
+            },
+        },
+    )
+    rev2 = _current_revision(svc, dev, "q_d2")
+    with pytest.raises(coordinator.SubmitError) as err:
+        _submit(
+            svc, dev, "q_d2", revision=rev2, operation_id="op-7",
+            payload={"answers": [{"index": 0, "option_indices": [0]}]},
+        )
+    assert _codes(err.value) == {"missing_answer"}

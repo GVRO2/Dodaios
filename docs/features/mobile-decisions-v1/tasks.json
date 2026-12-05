@@ -133,7 +133,7 @@
         "tests/unit/ui/web/test_mobile_routes.py"
       ],
       "file": "docs/features/mobile-decisions-v1/tasks/t6.md",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T7",

@@ -59,7 +59,7 @@ def _question_row(spec: QuestionSpec, index: int, answer: QuestionAnswer | None)
         "allow_text": spec.allow_custom,
         "required": True,
         "answered": answer is not None,
-        "accepted_answer": None,
+        "accepted_answer": answer.to_payload() if answer is not None else None,
     }
 
 

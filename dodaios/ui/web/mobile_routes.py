@@ -462,16 +462,33 @@ async def phone_decision(
     return _json(found)
 
 
+_OPERATION_ID = r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+
+
 class QuestionAnswersBody(BaseModel):
-    operation_id: str = Field(default="", max_length=64)
+    operation_id: str = Field(pattern=_OPERATION_ID)
     revision: str = Field(min_length=1, max_length=128)
-    answers: list[dict[str, Any]] = Field(min_length=1, max_length=50)
+    answers: list[dict[str, Any]] = Field(max_length=20)
 
 
 class ApprovalOnceBody(BaseModel):
-    operation_id: str = Field(default="", max_length=64)
+    operation_id: str = Field(pattern=_OPERATION_ID)
     revision: str = Field(min_length=1, max_length=128)
     decision: str = Field(pattern=r"^(allow_once|deny_once)$")
+
+
+def _submit_error(exc: Any) -> JSONResponse:
+    """Contract Error shape for a refused submission."""
+    import uuid as _uuid
+
+    body: dict[str, Any] = {
+        "code": exc.code,
+        "message": str(exc),
+        "correlation_id": _uuid.uuid4().hex[:16],
+    }
+    if exc.field_errors:
+        body["field_errors"] = exc.field_errors
+    return _json(body, exc.status)
 
 
 @router.post(
@@ -499,7 +516,7 @@ async def phone_question_submit(
             payload={"answers": body.answers},
         )
     except coordinator.SubmitError as exc:
-        raise HTTPException(exc.status, str(exc)) from exc
+        return _submit_error(exc)
     return _json(receipt)
 
 
@@ -528,7 +545,7 @@ async def phone_approval_submit(
             payload={"decision": body.decision},
         )
     except coordinator.SubmitError as exc:
-        raise HTTPException(exc.status, str(exc)) from exc
+        return _submit_error(exc)
     return _json(receipt)
 
 
