@@ -22,9 +22,12 @@ Three pieces, in the order they are useful:
 ## Pairing and access
 
 There is no open access. Every phone call to `/api/mobile/app/*` carries a
-device token (`Authorization: Bearer mdt_...`), and only that prefix accepts it
-(`SurfaceSecurity._mobile_token_accepted`). The token never opens the desktop
-routes, the Control API or a WebSocket.
+device credential: an HttpOnly `SameSite=Strict` cookie (`jarvis_mobile`,
+scoped to that prefix) that JavaScript never sees. A legacy
+`Authorization: Bearer mdt_...` header is still accepted and is upgraded to
+the cookie on the first `/api/mobile/app/me` call; only that prefix accepts
+either form (`SurfaceSecurity._mobile_token_accepted`). The credential never
+opens the desktop routes, the Control API or a WebSocket.
 
 Flow:
 
@@ -34,8 +37,8 @@ Flow:
 2. The code is shown as a QR that carries `http://<lan-ip>:<port>/m/#pair=CODE`.
    The code travels in the URL fragment, so it never reaches a server log.
 3. The phone opens the link (or types the code), and `POST /api/mobile/pair/redeem`
-   answers once with the device token. Only the token's SHA-256 digest is
-   stored (`<data dir>/mobile/devices.json`); the phone keeps the token in its
+   answers once and sets the device cookie. Only the token's SHA-256 digest is
+   stored (`<data dir>/mobile/devices.json`); the phone keeps no token in
    browser storage.
 4. **Settings → Phone → Paired phones** lists every device (name, paired,
    last seen, notifications on/off). **Remove** revokes it: the next call from
