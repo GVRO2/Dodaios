@@ -36,13 +36,16 @@ type ignores, source tests, frontend escaping, duplicates, layers, package
 interfaces, WebGL, plugin auth, reference docs, docs privacy and public docs.
 Privacy, no-new-German and history gates skipped without a base reference.
 
-The repeat of `--only silent-exceptions,function-size,broad-except` still failed:
+The repeat of `--only silent-exceptions,function-size,broad-except,file-size` still failed:
 three new silent-exception locations, fourteen new function-size violations,
-nine grown function-size violations, and one new broad-exception handler.
-The changed local-media and OAuth functions no longer appear in these results.
-The full gate run also reported four grown file-size violations and the
-`shell-bash32` environment failure on Windows. These findings remain open;
-the baseline has not been raised.
+nine grown function-size violations, four grown file-size violations and one
+new broad-exception handler. Attribution check after the merge commit
+(e67e2afd3): every file these findings name is byte-identical to fork main
+(fc4d99a8d), and the merge touches only `check_boot_budget.py` under
+`scripts/ci/`. All listed gate failures therefore pre-date this integration
+on the fork's own main; the merge and the media-hardening patch add none.
+The `shell-bash32` failure remains an environment limitation (no Bash 3.2 on
+this Windows host). The baseline has not been raised.
 
 ## Current security findings
 
