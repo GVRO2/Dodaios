@@ -399,6 +399,73 @@ def test_voice_note_route_is_denied_for_phone_credentials(harness, monkeypatch) 
     assert not called
 
 
+def test_decisions_list_requires_a_v1_grant(harness) -> None:
+    token, _device = _pair(harness)  # enrolled with no sessions -> empty page
+    page = harness.phone.get("/api/mobile/app/decisions", headers=_auth(token))
+    assert page.status_code == 200
+    body = page.json()
+    assert body["items"] == [] and body["next_cursor"] is None and body["as_of"]
+    # A legacy credential has no decision authority at all.
+    import json as _json
+
+    legacy = "mdt_" + "legacy" * 6
+    data = _json.loads(harness.store.path.read_text(encoding="utf-8"))
+    data["devices"].append(
+        {"id": "old1", "name": "Old", "digest": devices_mod._digest(legacy),
+         "created_at": 1.0, "last_seen_at": 0.0, "user_agent": "", "push": None}
+    )
+    harness.store.path.write_text(_json.dumps(data), encoding="utf-8")
+    devices_mod.set_devices(devices_mod.MobileDevices(harness.store.path))
+    assert (
+        harness.phone.get("/api/mobile/app/decisions", headers=_auth(legacy)).status_code
+        == 403
+    )
+    assert (
+        harness.phone.get("/api/mobile/app/decisions/anything", headers=_auth(legacy)).status_code
+        == 403
+    )
+
+
+def test_decisions_project_live_questions_for_enrolled_sessions(harness) -> None:
+    from dodaios.agent_chat.questions import QuestionOption, QuestionSpec
+
+    spec = QuestionSpec(question="Ship?", options=(QuestionOption("Yes"),))
+    open_q = SimpleNamespace(
+        session_id=LEAD, specs=(spec,), answers=[None], done=False
+    )
+    harness.svc._questions = {"q1": open_q}
+    harness.svc._TURN_PROMPT_TAIL = 2000
+    code = harness.desktop.post(
+        "/api/mobile/pair/code", json={"session_ids": [LEAD]}
+    ).json()
+    harness.phone.post(
+        "/api/mobile/pair/redeem", json={"code": code["code"], "name": "Phone"}
+    )
+    token = harness.phone.cookies.get(MOBILE_COOKIE_NAME, path=MOBILE_COOKIE_PATH)
+
+    page = harness.phone.get("/api/mobile/app/decisions", headers=_auth(token))
+    assert page.status_code == 200
+    items = page.json()["items"]
+    assert len(items) == 1
+    item = items[0]
+    assert item["id"] == "q_q1" and item["kind"] == "question" and item["state"] == "pending"
+    assert item["session_id"] == LEAD and item["session_title"] == "Lead"
+    assert item["questions"][0]["prompt"] == "Ship?"
+
+    detail = harness.phone.get(f"/api/mobile/app/decisions/{item['id']}", headers=_auth(token))
+    assert detail.status_code == 200 and detail.json()["revision"] == item["revision"]
+    # Unknown and resolved ids are one indistinguishable 404.
+    assert (
+        harness.phone.get("/api/mobile/app/decisions/q_nope", headers=_auth(token)).status_code
+        == 404
+    )
+    open_q.done = True
+    gone = harness.phone.get(
+        f"/api/mobile/app/decisions/{item['id']}", headers=_auth(token)
+    )
+    assert gone.status_code == 404
+
+
 def test_mobile_page_is_served_from_the_build(harness) -> None:
     assert harness.phone.get("/m/").status_code == 404
     mobile_routes.MOBILE_INDEX.parent.mkdir(parents=True)

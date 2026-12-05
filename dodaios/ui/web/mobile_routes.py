@@ -414,6 +414,54 @@ def phone_unpair(
     return response
 
 
+# ------------------------------------------------------------- decisions
+
+
+def _require_decision_grant(device: PairedDevice) -> None:
+    """Only a live V1 grant reads decisions; legacy and unknown versions get 403."""
+    if not device.has_decision_grant():
+        raise HTTPException(403, "This phone has no decision grant.")
+
+
+@router.get("/api/mobile/app/decisions", operation_id="mobile_decisions_list")
+async def phone_decisions(
+    request: Request,
+    device: PairedDevice = Depends(require_device),  # noqa: B008
+    cursor: str = Query("", max_length=256),
+    limit: int = Query(50, ge=1, le=100),
+) -> JSONResponse:
+    """Pending decisions on the phone's enrolled sessions, as projected now."""
+    _require_decision_grant(device)
+    from dodaios.mobile import decisions as decisions_mod
+
+    svc = await _async_service(request)
+    page = await asyncio.to_thread(
+        lambda: decisions_mod.page_decisions(
+            svc, device.session_ids, cursor=cursor, limit=limit
+        )
+    )
+    return _json(page)
+
+
+@router.get("/api/mobile/app/decisions/{decision_id}", operation_id="mobile_decision_get")
+async def phone_decision(
+    request: Request,
+    decision_id: str,
+    device: PairedDevice = Depends(require_device),  # noqa: B008
+) -> JSONResponse:
+    """Current detail of one pending decision; unknown and unenrolled are one 404."""
+    _require_decision_grant(device)
+    from dodaios.mobile import decisions as decisions_mod
+
+    svc = await _async_service(request)
+    found = await asyncio.to_thread(
+        decisions_mod.find_decision, svc, device.session_ids, decision_id
+    )
+    if found is None:
+        raise HTTPException(404, "No such pending decision.")
+    return _json(found)
+
+
 @router.get("/api/mobile/app/lead", operation_id="mobile_lead")
 async def phone_lead(
     request: Request,

@@ -1,0 +1,233 @@
+"""TP-03: the decisions projection shows only what is pending right now."""
+
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+from typing import Any
+
+from dodaios.agent_chat.questions import QuestionOption, QuestionSpec
+from dodaios.mobile import decisions as mod
+
+
+def _spec(question: str = "Pick one") -> QuestionSpec:
+    return QuestionSpec(question=question, options=(QuestionOption("A"), QuestionOption("B")))
+
+
+class _Store:
+    def __init__(self, sessions: dict[str, Any], events: dict[str, list[dict]] | None = None):
+        self._sessions = sessions
+        self._events = events or {}
+
+    def get_session(self, session_id: str):
+        return self._sessions.get(session_id)
+
+    def list_events(self, session_id: str, *, after_seq: int = 0, tail: int | None = None):
+        rows = self._events.get(session_id, [])
+        return rows[-tail:] if tail else rows
+
+
+def _session(sid: str, title: str = "Chat") -> Any:
+    return SimpleNamespace(session_id=sid, title=title, cwd="", surface="agent")
+
+
+def _open_question(sid: str, specs, answers=None) -> Any:
+    return SimpleNamespace(
+        session_id=sid,
+        specs=tuple(specs),
+        answers=list(answers) if answers is not None else [None] * len(specs),
+        done=False,
+    )
+
+
+def _service(sessions, events=None, questions=None, approvals=None) -> Any:
+    svc = SimpleNamespace()
+    svc.store = _Store(sessions, events)
+    svc._questions = questions or {}
+    svc._TURN_PROMPT_TAIL = 2000
+    futs = approvals or {}
+    svc._approvals = {aid: f for aid, (f, _s) in futs.items()}
+    svc._approval_session = {aid: s for aid, (_f, s) in futs.items()}
+    svc._approval_call = {
+        aid: ("run_command", {"command": "ls"}) for aid in futs
+    }
+
+    def _card(session_id, name, args, summary):
+        return {
+            "brief": "Run ls",
+            "where": "work",
+            "preview": {"fields": [{"key": "command", "label": "Command", "value": "ls"}]},
+        }
+
+    svc._approval_card = _card
+    svc.deferred_approvals = SimpleNamespace(pending=lambda sid: [], get=lambda aid: None)
+    return svc
+
+
+def _pending_future() -> asyncio.Future:
+    return asyncio.get_event_loop().create_future()
+
+
+def test_live_question_on_an_enrolled_non_lead_session() -> None:
+    svc = _service(
+        {"s1": _session("s1", "Lead"), "s2": _session("s2", "Side")},
+        questions={"q1": _open_question("s2", [_spec("Side question?")])},
+    )
+    items = mod.project_decisions(svc, ["s2"])
+    assert len(items) == 1
+    item = items[0]
+    assert item["id"] == "q_q1" and item["kind"] == "question" and item["state"] == "pending"
+    assert item["session_id"] == "s2" and item["session_title"] == "Side"
+    assert item["capabilities"] == {"answer": True, "allow_once": False, "deny_once": False}
+    assert item["questions"][0]["prompt"] == "Side question?"
+    assert item["questions"][0]["options"][0]["label"] == "A"
+    # The same card is invisible to a phone not enrolled in s2.
+    assert mod.project_decisions(svc, ["s1"]) == []
+    assert mod.project_decisions(svc, []) == []
+
+
+def test_done_questions_and_resolved_events_are_never_resurrected() -> None:
+    done_q = _open_question("s1", [_spec()])
+    done_q.done = True
+    events = {
+        "s1": [
+            {"kind": "question_required", "payload": {"question_id": "old1", "deferred": True,
+                                                      "questions": [{"question": "Old?",
+                                                                     "options": []}]}},
+            {"kind": "question_resolved", "payload": {"question_id": "old1"}},
+            {"kind": "turn_started", "payload": {}},
+        ]
+    }
+    svc = _service({"s1": _session("s1")}, events=events, questions={"q2": done_q})
+    assert mod.project_decisions(svc, ["s1"]) == []
+
+
+def test_open_deferred_ask_is_projected_with_its_partial_answers() -> None:
+    events = {
+        "s1": [
+            {"kind": "question_required",
+             "payload": {"question_id": "d1", "turn_id": "t9", "deferred": True,
+                         "questions": [{"question": "Ship it?",
+                                        "options": [{"label": "Yes"}, {"label": "No"}]}]}},
+            {"kind": "question_progress",
+             "payload": {"question_id": "d1",
+                         "answers": [{"answer": "Yes", "option_index": 0, "source": "person"},
+                                     None]}},
+        ]
+    }
+    svc = _service({"s1": _session("s1")}, events=events)
+    items = mod.project_decisions(svc, ["s1"])
+    assert [i["id"] for i in items] == ["q_d1"]
+    assert len(items[0]["questions"]) == 1
+    assert items[0]["questions"][0]["answered"] is True
+
+
+def test_turn_started_closes_every_deferred_ask() -> None:
+    events = {
+        "s1": [
+            {"kind": "question_required",
+             "payload": {"question_id": "d1", "deferred": True,
+                         "questions": [{"question": "Q?", "options": []}]}},
+            {"kind": "turn_started", "payload": {}},
+        ]
+    }
+    svc = _service({"s1": _session("s1")}, events=events)
+    assert mod.project_decisions(svc, ["s1"]) == []
+
+
+def test_pending_approval_with_safe_preview_is_actionable() -> None:
+    fut = _pending_future()
+    svc = _service(
+        {"s1": _session("s1")},
+        approvals={"ap1": (fut, "s1")},
+    )
+    items = mod.project_decisions(svc, ["s1"])
+    assert len(items) == 1
+    item = items[0]
+    assert item["id"] == "a_ap1" and item["kind"] == "approval" and item["state"] == "pending"
+    assert item["capabilities"]["allow_once"] and item["capabilities"]["deny_once"]
+    assert item["action"]["name"] == "run_command"
+    assert item["action"]["preview_complete"] is True
+
+
+def test_approval_without_a_safe_preview_is_desktop_required() -> None:
+    fut = _pending_future()
+    svc = _service({"s1": _session("s1")}, approvals={"ap1": (fut, "s1")})
+    svc._approval_card = lambda *a, **k: {}
+    items = mod.project_decisions(svc, ["s1"])
+    assert items[0]["state"] == "desktop_required"
+    assert items[0]["capabilities"] == {"answer": False, "allow_once": False, "deny_once": False}
+    assert items[0]["reason_code"] == "unsupported_adapter"
+
+
+def test_done_approval_future_is_absent() -> None:
+    fut = _pending_future()
+    fut.set_result("allow")
+    svc = _service({"s1": _session("s1")}, approvals={"ap1": (fut, "s1")})
+    assert mod.project_decisions(svc, ["s1"]) == []
+
+
+def test_deferred_approval_is_projected() -> None:
+    from dodaios.agent_chat.approval_defer import Deferred
+
+    item = Deferred("s1", "t1", "ap9", "c1", "run_command", {"command": "ls"}, "Run ls")
+    svc = _service({"s1": _session("s1")})
+    svc.deferred_approvals = SimpleNamespace(
+        pending=lambda sid: ["ap9"] if sid == "s1" else [], get=lambda aid: item
+    )
+    # The deferred path uses describe_call, not _approval_card.
+    import dodaios.agent_chat.approval_card as card_mod
+
+    orig = card_mod.describe_call
+    card_mod.describe_call = lambda *a, **k: {
+        "brief": "Run ls",
+        "preview": {"fields": [{"key": "command", "value": "ls"}]},
+    }
+    try:
+        items = mod.project_decisions(svc, ["s1"])
+    finally:
+        card_mod.describe_call = orig
+    assert [i["id"] for i in items] == ["a_ap9"]
+    assert items[0]["state"] == "pending"
+
+
+def test_open_plan_card_is_desktop_required() -> None:
+    events = {
+        "s1": [
+            {"kind": "plan_ready", "payload": {"turn_id": "t1", "build_mode": "build"}},
+        ]
+    }
+    svc = _service({"s1": _session("s1")}, events=events)
+    items = mod.project_decisions(svc, ["s1"])
+    assert len(items) == 1
+    assert items[0]["id"] == "p_t1" and items[0]["state"] == "desktop_required"
+    assert items[0]["reason_code"] == "plan_review_desktop"
+
+
+def test_deleted_session_drops_its_decisions() -> None:
+    svc = _service({}, questions={"q1": _open_question("gone", [_spec()])})
+    assert mod.project_decisions(svc, ["gone"]) == []
+
+
+def test_pagination_and_find() -> None:
+    questions = {
+        f"q{i}": _open_question("s1", [_spec(f"Q{i}?")]) for i in range(3)
+    }
+    svc = _service({"s1": _session("s1")}, questions=questions)
+    page = mod.page_decisions(svc, ["s1"], limit=2)
+    assert len(page["items"]) == 2 and page["next_cursor"] == "2"
+    rest = mod.page_decisions(svc, ["s1"], cursor=page["next_cursor"], limit=2)
+    assert len(rest["items"]) == 1 and rest["next_cursor"] is None
+    first = page["items"][0]["id"]
+    assert mod.find_decision(svc, ["s1"], first)["id"] == first
+    assert mod.find_decision(svc, ["s1"], "q_nope") is None
+    assert mod.find_decision(svc, [], first) is None
+
+
+def test_revision_changes_with_the_decision() -> None:
+    svc = _service({"s1": _session("s1")}, questions={"q1": _open_question("s1", [_spec()])})
+    before = mod.find_decision(svc, ["s1"], "q_q1")["revision"]
+    svc._questions["q1"].answers[0] = SimpleNamespace(to_payload=lambda: {"answer": "A"})
+    # answered state feeds the revision parts
+    after = mod.find_decision(svc, ["s1"], "q_q1")["revision"]
+    assert before != after

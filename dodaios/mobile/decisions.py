@@ -1,0 +1,380 @@
+"""Authoritative projection of pending decisions for enrolled phones (T3).
+
+A phone sees only what the chat service says is pending RIGHT NOW: live
+question cards, open end-of-turn ask cards, live approval futures, approvals
+set aside on a deferred card, and open plan cards (always desktop-required).
+Historical ``*_required`` events are never resurrected: a card is pending only
+while its live waiter exists or its event pair is still open.
+
+Everything here is read-only. Submission, receipts and the shared decision
+lock belong to T5; this module only shapes what T5 will revalidate.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import time
+from datetime import UTC, datetime
+from typing import Any
+
+from dodaios.agent_chat import turn_prompts
+from dodaios.agent_chat.questions import MULTI, QuestionAnswer, QuestionSpec
+
+log = logging.getLogger(__name__)
+
+#: Contract bounds (openapi DecisionPage): page size 50, max 100.
+DEFAULT_LIMIT = 50
+MAX_LIMIT = 100
+#: safe_parameters is a display string, not a transcript.
+_MAX_SAFE_PARAMETERS = 8000
+
+_CAPS_NONE = {"answer": False, "allow_once": False, "deny_once": False}
+_CAPS_ANSWER = {"answer": True, "allow_once": False, "deny_once": False}
+_CAPS_ONCE = {"answer": False, "allow_once": True, "deny_once": True}
+
+
+def _iso(ts: float | None) -> str | None:
+    if not ts:
+        return None
+    return datetime.fromtimestamp(ts, tz=UTC).isoformat()
+
+
+def _revision(*parts: Any) -> str:
+    """Opaque semantic revision: any change to the shown decision changes it."""
+    body = json.dumps(parts, ensure_ascii=False, sort_keys=True, default=str)
+    return "r" + hashlib.sha256(body.encode("utf-8")).hexdigest()[:32]
+
+
+def _question_row(spec: QuestionSpec, index: int, answer: QuestionAnswer | None) -> dict:
+    return {
+        "index": index,
+        "prompt": spec.question,
+        "options": [
+            {"index": i, "label": option.label}
+            for i, option in enumerate(spec.options)
+        ],
+        "multi": spec.kind == MULTI,
+        "allow_text": spec.allow_custom,
+        "required": True,
+        "answered": answer is not None,
+        "accepted_answer": None,
+    }
+
+
+def _safe_parameters(card: dict[str, Any]) -> str:
+    """The exact-action preview as display text; secrets already masked upstream."""
+    preview = card.get("preview")
+    if isinstance(preview, dict) and preview.get("fields"):
+        try:
+            return json.dumps(preview["fields"], ensure_ascii=False, default=str)[
+                :_MAX_SAFE_PARAMETERS
+            ]
+        except (TypeError, ValueError):
+            pass
+    detail = card.get("detail")
+    return str(detail or "")[:_MAX_SAFE_PARAMETERS]
+
+
+def _action(name: str, card: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "name": name,
+        "target": str(card.get("where") or card.get("where_full") or "")[:2000],
+        "consequences": str(card.get("brief") or card.get("why") or "")[:2000],
+        "safe_parameters": _safe_parameters(card),
+        "preview_complete": bool(card.get("preview")),
+    }
+
+
+def _decision(
+    decision_id: str,
+    session_id: str,
+    session_title: str,
+    kind: str,
+    state: str,
+    revision_parts: list[Any],
+    capabilities: dict[str, bool],
+    reason_code: str | None,
+    *,
+    questions: list[dict] | None = None,
+    action: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "id": decision_id,
+        "session_id": session_id,
+        "session_title": session_title,
+        "revision": _revision(kind, session_id, decision_id, *revision_parts),
+        "kind": kind,
+        "state": state,
+        "expires_at": None,
+        "capabilities": dict(capabilities),
+        "reason_code": reason_code,
+    }
+    if questions is not None:
+        out["questions"] = questions
+    if action is not None:
+        out["action"] = action
+    return out
+
+
+def _title_of(service: Any, session_id: str) -> str:
+    try:
+        session = service.store.get_session(session_id)
+    except Exception:  # noqa: BLE001 — a missing session just has no title
+        return ""
+    return str(getattr(session, "title", "") or "") if session is not None else ""
+
+
+def _session_exists(service: Any, session_id: str) -> bool:
+    try:
+        return service.store.get_session(session_id) is not None
+    except Exception:  # noqa: BLE001 — unreadable store denies the session
+        return False
+
+
+def _question_decision(
+    service: Any,
+    session_id: str,
+    question_id: str,
+    specs: tuple[QuestionSpec, ...],
+    answers: tuple[QuestionAnswer | None, ...] | list[QuestionAnswer | None],
+) -> dict[str, Any]:
+    rows = [
+        _question_row(spec, i, answers[i] if i < len(answers) else None)
+        for i, spec in enumerate(specs)
+    ]
+    return _decision(
+        f"q_{question_id}",
+        session_id,
+        _title_of(service, session_id),
+        "question",
+        "pending",
+        [spec.to_payload() for spec in specs]
+        + [[a.to_payload() if a else None for a in answers]],
+        _CAPS_ANSWER,
+        None,
+        questions=rows,
+    )
+
+
+def _approval_decision(
+    service: Any,
+    session_id: str,
+    approval_id: str,
+    name: str,
+    args: dict[str, Any],
+    summary: str,
+    *,
+    decision_key: str | None = None,
+) -> dict[str, Any]:
+    """Project one approval card; unsafe or undescribable previews go desktop."""
+    card: dict[str, Any] = {}
+    try:
+        if decision_key is None:
+            card = service._approval_card(session_id, name, args, summary) or {}
+        else:
+            from dodaios.agent_chat.approval_card import describe_call
+
+            session = service.store.get_session(session_id)
+            cwd = str(getattr(session, "cwd", "") or "") if session is not None else ""
+            card = describe_call(name, args, summary, cwd=cwd) or {}
+    except Exception:  # noqa: BLE001 — an undescribable card is desktop-required
+        card = {}
+    action = _action(name, card)
+    safe = bool(card) and action["preview_complete"]
+    state = "pending" if safe else "desktop_required"
+    reason = None if safe else ("unsafe_preview" if card else "unsupported_adapter")
+    return _decision(
+        f"a_{approval_id}",
+        session_id,
+        _title_of(service, session_id),
+        "approval",
+        state,
+        [name, args, summary, card],
+        _CAPS_ONCE if safe else _CAPS_NONE,
+        reason,
+        action=action,
+    )
+
+
+def _open_deferred_asks(service: Any, session_id: str) -> list[turn_prompts.OpenAsk]:
+    """Every still-open end-of-turn ask card, not only the newest.
+
+    ``turn_started`` closes all of them; ``question_resolved`` closes one.
+    """
+    try:
+        events = service.store.list_events(session_id, tail=service._TURN_PROMPT_TAIL)
+    except Exception:  # noqa: BLE001 — an unreadable log has no open cards
+        return []
+    open_ids: list[str] = []
+    for event in events:
+        kind = event.get("kind")
+        payload = event.get("payload") or {}
+        if kind == "question_required" and payload.get("deferred"):
+            qid = str(payload.get("question_id") or "")
+            if qid:
+                open_ids.append(qid)
+        elif kind == "turn_started":
+            open_ids.clear()
+        elif kind == "question_resolved":
+            qid = str(payload.get("question_id") or "")
+            open_ids = [i for i in open_ids if i != qid]
+    asks = []
+    for qid in open_ids:
+        card = turn_prompts.open_ask(events, qid)
+        if card is not None:
+            asks.append(card)
+    return asks
+
+
+def _open_plan(service: Any, session_id: str) -> turn_prompts.OpenPlan | None:
+    try:
+        events = service.store.list_events(session_id, tail=service._TURN_PROMPT_TAIL)
+    except Exception:  # noqa: BLE001
+        return None
+    latest = ""
+    for event in events:
+        kind = event.get("kind")
+        payload = event.get("payload") or {}
+        if kind == "plan_ready":
+            latest = str(payload.get("turn_id") or "")
+        elif kind == "turn_started":
+            latest = ""
+        elif kind == "plan_resolved" and payload.get("turn_id") == latest:
+            latest = ""
+    if not latest:
+        return None
+    return turn_prompts.open_plan(events, latest)
+
+
+def project_decisions(service: Any, session_ids: list[str]) -> list[dict[str, Any]]:
+    """Every pending decision on the enrolled sessions, deterministically ordered."""
+    enrolled = {sid for sid in session_ids if sid}
+    if not enrolled:
+        return []
+    items: list[dict[str, Any]] = []
+
+    questions: dict[str, Any] = getattr(service, "_questions", {}) or {}
+    for qid, open_q in questions.items():
+        if getattr(open_q, "done", True) or open_q.session_id not in enrolled:
+            continue
+        if not _session_exists(service, open_q.session_id):
+            continue
+        items.append(
+            _question_decision(
+                service, open_q.session_id, qid, open_q.specs, open_q.answers
+            )
+        )
+
+    approvals: dict[str, Any] = getattr(service, "_approvals", {}) or {}
+    approval_session: dict[str, str] = getattr(service, "_approval_session", {}) or {}
+    approval_call: dict[str, Any] = getattr(service, "_approval_call", {}) or {}
+    for aid, fut in approvals.items():
+        sid = approval_session.get(aid, "")
+        if sid not in enrolled or fut.done():
+            continue
+        if not _session_exists(service, sid):
+            continue
+        call = approval_call.get(aid)
+        if not isinstance(call, (tuple, list)) or len(call) < 2:
+            continue
+        name, args = call[0], call[1]
+        items.append(
+            _approval_decision(service, sid, aid, str(name), args or {}, "")
+        )
+
+    deferred = getattr(service, "deferred_approvals", None)
+    pending_ids = getattr(deferred, "pending", None)
+    deferred_get = getattr(deferred, "get", None)
+    if callable(pending_ids) and callable(deferred_get):
+        for sid in enrolled:
+            if not _session_exists(service, sid):
+                continue
+            for aid in pending_ids(sid):
+                try:
+                    item = deferred_get(aid)
+                except Exception:  # noqa: BLE001 — a stale id is skipped
+                    log.debug("mobile decisions: deferred approval %s unreadable", aid)
+                    continue
+                items.append(
+                    _approval_decision(
+                        service,
+                        sid,
+                        aid,
+                        item.name,
+                        item.args,
+                        item.summary,
+                        decision_key="deferred",
+                    )
+                )
+
+    for sid in enrolled:
+        if not _session_exists(service, sid):
+            continue
+        for card in _open_deferred_asks(service, sid):
+            items.append(
+                _question_decision(service, sid, card.question_id, card.specs, card.answers)
+            )
+        plan = _open_plan(service, sid)
+        if plan is not None:
+            items.append(
+                _decision(
+                    f"p_{plan.turn_id}",
+                    sid,
+                    _title_of(service, sid),
+                    "approval",
+                    "desktop_required",
+                    ["plan", plan.turn_id, plan.build_mode],
+                    _CAPS_NONE,
+                    "plan_review_desktop",
+                    action={
+                        "name": "plan_review",
+                        "target": "",
+                        "consequences": "",
+                        "safe_parameters": "",
+                        "preview_complete": False,
+                    },
+                )
+            )
+
+    items.sort(key=lambda d: d["id"])
+    return items
+
+
+def page_decisions(
+    service: Any, session_ids: list[str], *, cursor: str = "", limit: int = DEFAULT_LIMIT
+) -> dict[str, Any]:
+    """One page of :func:`project_decisions` plus the contract envelope."""
+    limit = max(1, min(int(limit), MAX_LIMIT))
+    try:
+        offset = max(0, int(cursor or "0"))
+    except ValueError:
+        offset = 0
+    items = project_decisions(service, session_ids)
+    window = items[offset : offset + limit]
+    next_offset = offset + limit
+    return {
+        "items": window,
+        "next_cursor": str(next_offset) if next_offset < len(items) else None,
+        "as_of": _iso(time.time()),
+    }
+
+
+def find_decision(service: Any, session_ids: list[str], decision_id: str) -> dict | None:
+    """The current projection of ``decision_id``, or ``None`` (uniform 404)."""
+    if not decision_id or len(decision_id) > 128:
+        return None
+    for item in project_decisions(service, session_ids):
+        if item["id"] == decision_id:
+            return item
+    return None
+
+
+__all__ = [
+    "DEFAULT_LIMIT",
+    "MAX_LIMIT",
+    "find_decision",
+    "page_decisions",
+    "project_decisions",
+]

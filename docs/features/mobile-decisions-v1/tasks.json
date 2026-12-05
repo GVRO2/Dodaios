@@ -64,7 +64,7 @@
         "dodaios/agent_chat/turn_prompts.py"
       ],
       "file": "docs/features/mobile-decisions-v1/tasks/t3.md",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T4",
