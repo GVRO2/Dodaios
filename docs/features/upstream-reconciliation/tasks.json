@@ -4,8 +4,8 @@
   "reference_upstream": "9af13183c643538a2e348c9f924f7a27ae488299",
   "tasks": [
     {"id": "E00", "title": "Environment, Git, PR and feature audit", "status": "discovery", "acs": ["RC-01", "RC-07"]},
-    {"id": "E01", "title": "Security and local media hardening", "status": "in_progress", "acs": ["RC-03", "RC-04", "RC-05"]},
-    {"id": "E02", "title": "Controlled upstream integration", "status": "ready", "acs": ["RC-02"]},
+    {"id": "E01", "title": "Security and local media hardening", "status": "in_progress", "acs": ["RC-03", "RC-04", "RC-05", "RC-10", "RC-11"]},
+    {"id": "E02", "title": "Controlled upstream integration", "status": "in_progress", "acs": ["RC-02"]},
     {"id": "E03", "title": "Multi-agent session continuity", "status": "discovery", "acs": ["RC-06"]},
     {"id": "E04", "title": "ACP and cloud runner consolidation", "status": "not_started", "acs": ["RC-06", "RC-08"]},
     {"id": "E05", "title": "Model fallback, quotas and costs", "status": "not_started", "acs": ["RC-08"]},
@@ -18,6 +18,6 @@
     {"id": "E12", "title": "UX and architecture quality", "status": "not_started", "acs": ["RC-08"]},
     {"id": "E13", "title": "Performance and observability", "status": "not_started", "acs": ["RC-08"]},
     {"id": "E14", "title": "Ongoing upstream maintenance", "status": "not_started", "acs": ["RC-09"]},
-    {"id": "E15", "title": "Integral validation and acceptance", "status": "not_started", "acs": ["RC-01", "RC-02", "RC-03", "RC-04", "RC-05", "RC-06", "RC-07", "RC-08", "RC-09"]}
+    {"id": "E15", "title": "Integral validation and acceptance", "status": "not_started", "acs": ["RC-01", "RC-02", "RC-03", "RC-04", "RC-05", "RC-06", "RC-07", "RC-08", "RC-09", "RC-10", "RC-11"]}
   ]
 }

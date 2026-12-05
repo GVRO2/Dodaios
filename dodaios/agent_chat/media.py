@@ -24,7 +24,7 @@ import re
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 from urllib.parse import quote, unquote, urlsplit
 
 from dodaios.missions.standalone_run import write_marker
@@ -68,6 +68,16 @@ def media_header_matches(mime: str, head: bytes) -> bool:
     This is a bounded format check, not a decoder. Unknown formats fail closed;
     in particular an HTML or SVG file renamed to a media suffix is never served.
     """
+    if mime.startswith("image/"):
+        return _image_header_matches(mime, head)
+    if mime.startswith("video/"):
+        return _video_header_matches(mime, head)
+    if mime.startswith("audio/"):
+        return _audio_header_matches(mime, head)
+    return False
+
+
+def _image_header_matches(mime: str, head: bytes) -> bool:
     if mime == "image/png":
         return head.startswith(b"\x89PNG\r\n\x1a\n")
     if mime == "image/jpeg":
@@ -90,12 +100,14 @@ def media_header_matches(mime: str, head: bytes) -> bool:
         }
         brand = _media_iso_brand(head)
         return brand in brands[mime]
-    if mime in {"video/mp4", "video/quicktime", "audio/mp4"}:
+    return False
+
+
+def _video_header_matches(mime: str, head: bytes) -> bool:
+    if mime in {"video/mp4", "video/quicktime"}:
         brand = _media_iso_brand(head)
         if brand is None:
             return mime == "video/quicktime" and head[4:8] in {b"moov", b"mdat"}
-        if mime == "audio/mp4":
-            return brand in {b"M4A ", b"M4B ", b"M4P "}
         if mime == "video/quicktime":
             return brand == b"qt  "
         return brand not in {
@@ -104,7 +116,7 @@ def media_header_matches(mime: str, head: bytes) -> bool:
         }
     if mime in {"video/webm", "video/x-matroska"}:
         return head.startswith(b"\x1aE\xdf\xa3")
-    if mime in {"video/ogg", "audio/ogg"}:
+    if mime == "video/ogg":
         return head.startswith(b"OggS")
     if mime == "video/x-msvideo":
         return head.startswith(b"RIFF") and head[8:12] == b"AVI "
@@ -112,6 +124,14 @@ def media_header_matches(mime: str, head: bytes) -> bool:
         return head.startswith((b"\x00\x00\x01\xb3", b"\x00\x00\x01\xba"))
     if mime == "video/x-ms-wmv":
         return head.startswith(bytes.fromhex("3026b2758e66cf11a6d900aa0062ce6c"))
+    return False
+
+
+def _audio_header_matches(mime: str, head: bytes) -> bool:
+    if mime == "audio/mp4":
+        return _media_iso_brand(head) in {b"M4A ", b"M4B ", b"M4P "}
+    if mime == "audio/ogg":
+        return head.startswith(b"OggS")
     if mime == "audio/mpeg":
         return head.startswith(b"ID3") or (
             len(head) > 1 and head[0] == 0xff and head[1] & 0xe0 == 0xe0
@@ -392,6 +412,37 @@ class MediaNormalizer:
     def _inside(self, file: Path) -> bool:
         return any(file.is_relative_to(root) for root in self.roots)
 
+    def _local_candidate(self, ref: str) -> Path:
+        file = Path(ref).expanduser()
+        file = file if file.is_absolute() else self.cwd / file
+        if not file.is_absolute() or ".." in file.parts or not self._inside(file):
+            raise ValueError("Media file is outside this chat workspace")
+        return file
+
+    def _open_local_ref(self, ref: str) -> tuple[Path, BinaryIO]:
+        from dodaios.platform.local_media_file import open_local_media_file
+
+        file = self._local_candidate(ref)
+        try:
+            return file, open_local_media_file(file)
+        except OSError:
+            if "%" not in ref:
+                raise
+            decoded = self._local_candidate(unquote(ref))
+            return decoded, open_local_media_file(decoded)
+
+    def _local_file_exists(self, ref: str) -> bool:
+        try:
+            if not self._local_candidate(ref).is_relative_to(self.cwd):
+                return False
+            if "%" in ref and not self._local_candidate(unquote(ref)).is_relative_to(self.cwd):
+                return False
+            file, source = self._open_local_ref(ref)
+            source.close()
+            return file.is_relative_to(self.cwd)
+        except (OSError, ValueError):  # Missing or unsafe prose candidates are not receipts.
+            return False
+
     def reference(self, raw: str, hint: str = "", *, page: bool = False) -> str:
         """``raw`` as an address the chat can load, or ``raw`` itself.
 
@@ -443,19 +494,11 @@ class MediaNormalizer:
                     raise ValueError("Network file locations are not chat artifacts")
                 if mime == PAGE_TYPE:
                     ref = ref.split("#", 1)[0].split("?", 1)[0]
-                file = Path(ref).expanduser()
-                file = (file if file.is_absolute() else self.cwd / file).resolve()
-                if not self._inside(file):
-                    raise ValueError("Media file is outside this chat workspace")
-                if "%" in ref and not file.exists():
-                    decoded = Path(unquote(ref)).expanduser()
-                    file = (decoded if decoded.is_absolute() else self.cwd / decoded).resolve()
-                    if not self._inside(file):
-                        raise ValueError("Media file is outside this chat workspace")
-                before = file.stat()
-                if mime == PAGE_TYPE and before.st_size > MAX_PAGE_BYTES:
-                    raise ValueError("Page is too large to show in the chat")
-                with file.open("rb") as source:
+                file, source = self._open_local_ref(ref)
+                with source:
+                    before = os.fstat(source.fileno())
+                    if mime == PAGE_TYPE and before.st_size > MAX_PAGE_BYTES:
+                        raise ValueError("Page is too large to show in the chat")
                     url = self._archive(source, file.suffix.lower(), before)
             self._resolved[raw] = self._remember(url, mime)
             return url
@@ -488,9 +531,8 @@ class MediaNormalizer:
             without_links = _LINK.sub("", part)
             for match in _QUOTED.finditer(without_links):
                 ref = match[1]
-                candidate = (self.cwd / ref).resolve()
                 if ref.startswith(("http://", "https://", "file:///")) or (
-                    candidate.is_relative_to(self.cwd) and candidate.is_file()
+                    self._local_file_exists(ref)
                 ):
                     self.reference(ref)
             for match in _RAW.finditer(without_links):
@@ -503,12 +545,10 @@ class MediaNormalizer:
                     path_ref = unquote(urlsplit(path_ref).path)
                     if re.match(r"^/[A-Za-z]:/", path_ref):
                         path_ref = path_ref[1:]
-                candidate = (self.cwd / path_ref).resolve()
-                if candidate.is_relative_to(self.cwd) and candidate.is_file():
+                if self._local_file_exists(path_ref):
                     self.reference(ref)
             for match in _BARE.finditer(without_links):
-                candidate = (self.cwd / match[0]).resolve()
-                if candidate.is_relative_to(self.cwd) and candidate.is_file():
+                if self._local_file_exists(match[0]):
                     self.reference(match[0])
             parts[i] = part
         return "".join(parts)

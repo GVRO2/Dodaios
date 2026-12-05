@@ -382,7 +382,7 @@
     "pets": "My Pets",
     "self_build": "Built for you",
     "self_improvement": "Self-improvement",
-    "folio": "Folio",
+    "folio": "Ideas & Implementation",
     "factory": "Factory",
     "notifications": "Notifications",
     "phone": "Phone"
@@ -8433,6 +8433,26 @@
       "unreachable_hint": "Check the address, or whether the server is running.",
       "searched": "The search for “{query}” opened in your browser.",
       "search_again": "Open again",
+      "new_tab": "New tab",
+      "close_tab": "Close tab",
+      "stop": "Stop loading",
+      "find": "Find in page",
+      "find_placeholder": "Find on page…",
+      "find_prev": "Previous match",
+      "find_next": "Next match",
+      "devtools": "Developer tools",
+      "zoom_reset": "Reset zoom",
+      "untitled_tab": "New tab",
+      "upgrade": {
+        "available_title": "Native Chromium browser available",
+        "available_hint": "Full monitor resolution, text selection, tabs, and zero stream lag.",
+        "enable": "Enable",
+        "installing": "Installing native Chromium browser…",
+        "ready_title": "Native Chromium browser ready",
+        "ready_hint": "Restart Dodaios to switch to the native Chromium window.",
+        "restart_now": "Restart & switch",
+        "dismiss": "Dismiss"
+      },
       "native": {
         "opening": "Opening {browser}…",
         "opening_hint": "Your own browser opens here, signed in with the profile you picked.",
@@ -11048,7 +11068,11 @@
       "banner_switch": "Context handover: {from} → {to}",
       "banner_fresh": "Fresh context handover → {to}",
       "banner_hint": "Your next message carries this thread's context.",
-      "continue_now": "Continue"
+      "continue_now": "Continue",
+      "chip_label": "Hand over",
+      "chip_title": "Hand this thread's context over to another agent or model",
+      "search_placeholder": "Search agent or model…",
+      "no_connected": "Connect a coding agent first"
     }
   },
   "plan_review": {

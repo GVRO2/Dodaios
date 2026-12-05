@@ -8,6 +8,9 @@ second one.
 
 from __future__ import annotations
 
+import asyncio
+import socket
+
 import httpx
 import pytest
 
@@ -149,3 +152,25 @@ async def test_public_only_default_is_https_only() -> None:
     ) as client:
         with pytest.raises(BlockedDestination):
             await client.get("http://8.8.8.8/skill.md")
+
+
+@pytest.mark.asyncio
+async def test_oauth_guard_allows_only_explicit_loopback_http_and_public_https(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def private_dns(_host: str, port: int, **_kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.4", port))]
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", private_dns)
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _request: httpx.Response(200)),
+        **public_only_async(allow_loopback_http=True),
+    ) as client:
+        assert (await client.get("http://127.0.0.1:9999/")).status_code == 200
+        assert (await client.get("https://8.8.8.8/")).status_code == 200
+        with pytest.raises(BlockedDestination):
+            await client.get("http://10.0.0.4/")
+        with pytest.raises(BlockedDestination):
+            await client.get("https://10.0.0.4/")
+        with pytest.raises(BlockedDestination):
+            await client.get("https://internal.example/")

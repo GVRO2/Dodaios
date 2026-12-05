@@ -1,7 +1,9 @@
 """Confidential DCR clients retain secure authentication across their grant lifecycle."""
 
+import asyncio
 import base64
 import json
+import socket
 from urllib.parse import parse_qs
 
 import httpx
@@ -29,6 +31,12 @@ class Callback:
 async def test_discovery_exchange_refresh_and_revoke_use_registered_auth(monkeypatch, method):
     requests = []
     registration_count = 0
+
+    async def public_test_dns(host, port, **_kwargs):
+        assert host == "auth.test"
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", port))]
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", public_test_dns)
 
     def serve(request):
         nonlocal registration_count

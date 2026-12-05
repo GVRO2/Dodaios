@@ -19,6 +19,8 @@ feature_size: XL
 | RC-07 | Track each relevant upstream and fork PR accurately. | PR matrix distinguishes merged code, branch-only code and independent equivalents. |
 | RC-08 | Mark account, desktop and platform acceptance separately. | Test report gives local, CI, visual and paid-account gates distinct states. |
 | RC-09 | Leave a reproducible maintenance trail. | Tracker lists SHA, commands, changed files, findings and next action. |
+| RC-10 | Keep raw media previews inside their originating session folder. | Forged `cwd`, absent session and absolute outside-path tests yield 404; valid relative media still plays. |
+| RC-11 | Archive only the file held by a safe local handle. | A directory swap before open cannot publish an outside file; scoped prose scans stay inside the workspace. |
 
 These criteria precede the integration. A failed or unrun gate remains open;
 criteria are not weakened to match the implementation.
@@ -29,8 +31,8 @@ The local media endpoint is a low-volume synchronous read served through an
 async HTTP route. The `path` and `cwd` parameters are untrusted; its only
 authorized caller is a local app surface admitted by the existing web guard.
 A refused path or unreadable file yields a generic 404 without revealing a
-private path. Reads are idempotent; a concurrent file replacement is a distinct
-race to review. The path check runs outside the event loop. No new boot work,
+private path. Reads are idempotent; a no-follow file open binds the format check
+and response to one handle. The path open runs outside the event loop. No new boot work,
 configuration field, provider transport, or credential store is introduced.
 
 ## Traceability
@@ -38,11 +40,13 @@ configuration field, provider transport, or credential store is introduced.
 | Requirement | Implementation | Tests | State |
 |---|---|---|---|
 | RC-01 | Isolated Git worktree | `git status`, `git worktree list` | In progress |
-| RC-02 | Controlled merge (pending) | Impact suite (pending) | Ready |
-| RC-03 | Security patch evaluation (pending) | Security suite (pending) | Discovery |
-| RC-04 | `platform/open_path.py`, `agent_chat_routes/files.py` | `test_local_media_route.py` | Testing |
-| RC-05 | `agent_chat/media.py`, `platform/open_path.py` | `test_local_media_route.py`, `test_chat_link_path.py` | Testing |
+| RC-02 | Controlled merge in isolated worktree | Impact suite: 124 passed, 3 skipped; full validation pending | In progress |
+| RC-03 | Official security changes, `core/http_guard.py`, `marketplace/auth/oauth_dcr.py` | Security and OAuth suite: 49 passed, 1 skipped | Testing |
+| RC-04 | `platform/open_path.py`, `platform/local_media_file.py`, `agent_chat_routes/files.py` | Focused media/path suite: 58 passed, 3 skipped | Testing |
+| RC-05 | `agent_chat/media.py`, `platform/open_path.py` | Focused media/path suite: 58 passed, 3 skipped | Testing |
 | RC-06 | Existing session and handover modules | Session regressions (pending) | Discovery |
 | RC-07 | `audit.md` | GitHub and ancestor checks | In progress |
-| RC-08 | `test-report.md` (pending) | Local and external gates | Not started |
+| RC-08 | `test-report.md` | Local and external gates | In progress |
 | RC-09 | `tasks.json`, this folder | Git status and commit records | In progress |
+| RC-10 | `agent_chat_routes/files.py`, frontend media session context | Route and renderer tests | Testing |
+| RC-11 | `agent_chat/media.py`, `platform/local_media_file.py` | `test_media.py` directory-swap and scope tests | Testing |

@@ -1,6 +1,6 @@
 import { defaultUrlTransform } from "react-markdown";
 
-import { splitLocation } from "./chatPaths";
+import { localMediaSessionOf, splitLocation } from "./chatPaths";
 
 const LOCAL_PREFIX = "#jarvis-local=";
 const THREAD_PREFIX = "#jarvis-thread=";
@@ -178,6 +178,9 @@ export function chatLinkAction(href: string, label = ""): ChatLinkAction {
   const linked = localPathFromChatHref(href);
   const local = (linked && splitLocation(linked).path) || openableLinkTarget(href);
   if (local) return { type: "local", path: local };
+  // The local-media route answers only the session-bound preview the chat
+  // builds itself; a link the text wrote never navigates to it.
+  if (localMediaSessionOf(href) !== null) return { type: "stay" };
   if (/^https?:\/\//i.test(href)) return { type: "external", url: href };
   if (href.startsWith("//")) return { type: "external", url: `https:${href}` };
   if (href.startsWith("mailto:") || href.startsWith("/api/")) return { type: "allow" };

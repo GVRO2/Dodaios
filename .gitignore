@@ -473,6 +473,7 @@ scripts/ci/privacy_gate/references/secret-allowlist.tsv
 /.tmp/
 /.rub14-worktree/
 /.pytest-tmp-rub14-*/
+/.pytest-tmp/
 /_tmp_agy_schema.py
 /run_in_executor
 /to_thread

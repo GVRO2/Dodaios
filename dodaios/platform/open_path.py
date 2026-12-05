@@ -12,7 +12,6 @@ import logging
 import os
 import re
 import shutil
-import stat
 import subprocess
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -727,7 +726,7 @@ def _refuse_program(target: Path) -> None:
         raise ChatOpenRejected("refused-program")
 
 
-def _existing_absolute(native: str, *, strict_local: bool = False) -> Path | None:
+def _existing_absolute(native: str) -> Path | None:
     """Resolve an absolute local path, or None when it is not on this computer."""
     if native.startswith("~"):
         native = str(Path(native).expanduser())
@@ -736,8 +735,6 @@ def _existing_absolute(native: str, *, strict_local: bool = False) -> Path | Non
         return None
     path = Path(native)
     if not path.is_absolute() or _is_share_path(path) or _on_network_drive(path):
-        return None
-    if strict_local and _has_link_or_reparse(path):
         return None
     try:
         target = path.resolve()
@@ -750,8 +747,8 @@ def _existing_absolute(native: str, *, strict_local: bool = False) -> Path | Non
     return None
 
 
-def _existing_under(base: str, raw: str, *, strict_local: bool = False) -> Path | None:
-    """``raw`` resolved inside ``base``, or None when it is not there.
+def _relative_candidate_under(base: str, raw: str) -> tuple[Path, Path] | None:
+    """Build a lexical candidate inside ``base`` without resolving the target.
 
     Only a relative link takes this path: an absolute one, a ``~/`` one and a
     ``file:`` URI already mean something else. The same refusals as
@@ -777,8 +774,15 @@ def _existing_under(base: str, raw: str, *, strict_local: bool = False) -> Path 
     if _is_share_path(root) or _on_network_drive(root):
         return None
     candidate = root / text
-    if strict_local and (_has_link_or_reparse(root) or _has_link_or_reparse(candidate)):
+    return root, candidate
+
+
+def _existing_under(base: str, raw: str) -> Path | None:
+    """Resolve a relative chat link inside its selected folder."""
+    pair = _relative_candidate_under(base, raw)
+    if pair is None:
         return None
+    root, candidate = pair
     try:
         resolved_root = root.resolve()
         target = candidate.resolve()
@@ -789,7 +793,7 @@ def _existing_under(base: str, raw: str, *, strict_local: bool = False) -> Path 
         or _on_network_drive(resolved_root)
         or _is_share_path(target)
         or _on_network_drive(target)
-        or not _inside(resolved_root, target)
+        or not (target == resolved_root or resolved_root in target.parents)
     ):
         return None
     if target.exists() and (target.is_file() or target.is_dir()):
@@ -797,7 +801,7 @@ def _existing_under(base: str, raw: str, *, strict_local: bool = False) -> Path 
     return None
 
 
-def prepare_chat_open(raw: str, cwd: str | None = None, *, strict_local: bool = False) -> Path:
+def prepare_chat_open(raw: str, cwd: str | None = None) -> Path:
     """Existing local file or folder a chat link may open.
 
     A full path opens that exact file, whatever its type: video, picture,
@@ -811,15 +815,9 @@ def prepare_chat_open(raw: str, cwd: str | None = None, *, strict_local: bool = 
     working directory.
     """
     native = chat_link_path(raw)
-    if strict_local and native is None and _relative_file_name(raw) is None:
-        raise ChatOpenRejected("not-a-local-path")
-    if cwd and strict_local and _has_link_or_reparse(Path(cwd).expanduser()):
-        raise ChatOpenRejected("network-file")
-    target = _existing_absolute(native, strict_local=strict_local) if native is not None else None
+    target = _existing_absolute(native) if native is not None else None
     if target is None and cwd:
-        target = _existing_under(cwd, raw, strict_local=strict_local)
-    if target is None and strict_local:
-        raise ChatOpenRejected("not-found")
+        target = _existing_under(cwd, raw)
     if target is None:
         named = Path(native).name if native else raw
         target = _find_named_file(named)
@@ -828,6 +826,33 @@ def prepare_chat_open(raw: str, cwd: str | None = None, *, strict_local: bool = 
             raise ChatOpenRejected("not-a-local-path")
         raise ChatOpenRejected("not-found")
     _refuse_program(target)
+    return target
+
+
+def chat_media_candidate(raw: str, cwd: str | None = None) -> Path:
+    """Build a local media path lexically; the caller must use a no-follow open.
+
+    No filesystem probe or resolution of an untrusted path is done here. A
+    relative media path is anchored to the selected folder, never to a home
+    directory fallback.
+    """
+    native = chat_link_path(raw)
+    if native is not None:
+        target = Path(native).expanduser()
+    else:
+        relative = _relative_file_name(raw)
+        if relative is None or cwd is None or any(":" in part for part in relative.parts):
+            raise ChatOpenRejected("not-a-local-path")
+        root = Path(cwd).expanduser()
+        if not root.is_absolute() or ".." in root.parts:
+            raise ChatOpenRejected("not-a-local-path")
+        if _is_share_path(root) or _on_network_drive(root):
+            raise ChatOpenRejected("network-file")
+        target = root / relative
+    if not target.is_absolute() or ".." in target.parts:
+        raise ChatOpenRejected("not-a-local-path")
+    if _is_share_path(target) or _on_network_drive(target):
+        raise ChatOpenRejected("network-file")
     return target
 
 
@@ -868,26 +893,6 @@ def _on_network_drive(path: Path) -> bool:
     import ctypes
 
     return ctypes.windll.kernel32.GetDriveTypeW(drive + "\\") == _DRIVE_REMOTE
-
-
-def _has_link_or_reparse(path: Path) -> bool:
-    """Reject network paths and links before resolving an untrusted media path."""
-    if _is_share_path(path) or _on_network_drive(path):
-        return True
-    absolute = path.absolute()
-    for part in reversed((absolute, *absolute.parents)):
-        try:
-            info = part.lstat()
-        except FileNotFoundError:
-            continue
-        except OSError:
-            return True
-        if stat.S_ISLNK(info.st_mode) or (
-            getattr(info, "st_file_attributes", 0)
-            & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
-        ):
-            return True
-    return False
 
 
 def prepare_html_open(path: Path) -> Path:

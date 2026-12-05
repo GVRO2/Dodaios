@@ -166,4 +166,4 @@ def test_a_resolved_relative_path_must_remain_in_its_folder(
 
     monkeypatch.setattr(Path, "resolve", escaped_target)
     with pytest.raises(ChatOpenRejected):
-        prepare_chat_open("photo.png", cwd=str(folder), strict_local=True)
+        prepare_chat_open("photo.png", cwd=str(folder))

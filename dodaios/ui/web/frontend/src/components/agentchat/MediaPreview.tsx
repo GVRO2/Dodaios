@@ -5,6 +5,9 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useT } from "@/i18n";
 import { openExternalUrl } from "@/lib/openExternal";
 import { cn } from "@/lib/utils";
+import { ChatMediaSessionId, LOCAL_MEDIA_PATH, localMediaSessionOf } from "./chatPaths";
+
+export { LOCAL_MEDIA_PATH };
 
 /** `page` is a self-contained HTML file an answer shows: drawn in the visual frame, never loaded as a page of the app. */
 export type MediaKind = "image" | "video" | "audio" | "page";
@@ -14,9 +17,6 @@ const PagePreview = lazy(() => import("@/components/outputs/PagePreview").then(m
 
 /** Where the chat keeps the files an answer showed (`dodaios/agent_chat/media.py`). */
 const CHAT_MEDIA_PREFIX = "/api/outputs/chat-media-";
-
-/** The route that streams a media file a chat link names on this computer (`agent_chat_routes/files.py`). */
-export const LOCAL_MEDIA_PATH = "/api/agent-chat/local-media";
 
 /**
  * How a transcript draws its pictures: the picture itself, or only its name
@@ -78,10 +78,9 @@ export function localMediaKind(path: string): "image" | "video" | "audio" | null
   return kind === "image" || kind === "video" || kind === "audio" ? kind : null;
 }
 
-/** The local-media URL for a chat link's file target, resolved inside `cwd` (the chat's folder) when given. */
-export function localMediaUrl(path: string, cwd = ""): string {
-  const query = new URLSearchParams({ path });
-  if (cwd) query.set("cwd", cwd);
+/** The local-media URL for a file inside the persisted chat session folder. */
+export function localMediaUrl(path: string, sessionId: string): string {
+  const query = new URLSearchParams({ path, session_id: sessionId });
   return `${LOCAL_MEDIA_PATH}?${query.toString()}`;
 }
 
@@ -134,10 +133,15 @@ export function MediaViewerContent({ src, label, kind = "image" }: { src: string
 export function MediaPreview({ src, label, kind, bare = false, thumb = false }: { src: string; label: string; kind: MediaKind; bare?: boolean; thumb?: boolean }) {
   const t = useT();
   const display = useContext(PictureDisplayContext);
+  const sessionId = useContext(ChatMediaSessionId);
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [revision, setRevision] = useState(0);
-  const safe = safeMediaUrl(src);
+  const address = safeMediaUrl(src);
+  const claimed = address === null ? null : localMediaSessionOf(address);
+  // A local-media address the text wrote is drawn only for the session on
+  // screen: any other session id would read another conversation's folder.
+  const safe = address !== null && (claimed === null || (sessionId !== "" && claimed === sessionId)) ? address : null;
   const failed = !safe || failedSource === src;
   const unavailable = t("chat_media.unavailable");
   const playerRef = useRef<HTMLMediaElement | null>(null);
@@ -183,7 +187,7 @@ export function MediaPreview({ src, label, kind, bare = false, thumb = false }: 
     </button></Dialog.Trigger> : kind === "video" ? <video ref={node => { playerRef.current = node; }} key={`${revision}:${safe}`} src={safe!} aria-label={label} controls playsInline preload="metadata"
       onError={() => { setFailedSource(src); setExpanded(false); }} className="max-h-[520px] w-full rounded-lg bg-muted" />
       : <audio ref={node => { playerRef.current = node; }} key={`${revision}:${safe}`} src={safe!} aria-label={label} controls preload="metadata" onError={() => { setFailedSource(src); setExpanded(false); }} className="w-full" />}
-    {bare ? null : safe ? <MediaDownloadLink href={safe} label={label} /> : <span className="text-xs text-muted-foreground">{label}</span>}
+    {bare && !failed ? null : safe ? <MediaDownloadLink href={safe} label={label} /> : <span className="text-xs text-muted-foreground">{label}</span>}
     {kind === "image" && safe ? <MediaViewerContent src={safe} label={label} /> : null}
   </span></Dialog.Root>;
 }
