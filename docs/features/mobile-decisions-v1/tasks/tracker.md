@@ -1,13 +1,13 @@
 # Task tracker
 
-T1–T3 implemented on `codex/mobile-decisions-v1`; T4–T12 not started.
+T1–T4 implemented on `codex/mobile-decisions-v1`; T5–T12 not started.
 
 | Task | Status | Step | Evidence |
 |---|---|---|---|
 | [T1](t1.md) | done | Security baseline ported | [upstream.md](../upstream.md) "T1 disposition"; 21 + 122 + 7 tests, ruff and `npm run build` clean |
 | [T2](t2.md) | done | Versioned restricted grants | `PairedDevice` grant fields + `issue_code(session_ids)`/`redeem`/`authenticate` expiry in `devices.py`; `pair/code` enrollment + legacy-route denial in `mobile_routes.py`; 31 mobile/route tests + 1431 ui/web+ui_web tests, ruff clean |
 | [T3](t3.md) | done | Authoritative pending projection | `dodaios/mobile/decisions.py` + `GET /api/mobile/app/decisions[/{id}]`; 12 projection tests + 2 route tests; TP-03 cases covered (enrolled non-lead, old tails, unsupported adapter, absent waiters) |
-| [T4](t4.md) | todo | Not started | None |
+| [T4](t4.md) | done | Decision receipts + dispatch intents | `mobile_decisions`/`mobile_receipts`/`mobile_dispatch_intents` tables + `agent_chat/decision_ledger.py`; 8 ledger tests (idempotent reserve, races, recover, purge) + store regression subset green |
 | [T5](t5.md) | todo | Not started | None |
 | [T6](t6.md) | todo | Not started | None |
 | [T7](t7.md) | todo | Not started | None |

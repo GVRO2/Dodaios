@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from types import SimpleNamespace
 from typing import Any
 
@@ -64,8 +63,18 @@ def _service(sessions, events=None, questions=None, approvals=None) -> Any:
     return svc
 
 
-def _pending_future() -> asyncio.Future:
-    return asyncio.get_event_loop().create_future()
+class _Future:
+    """The only Future API the projection reads."""
+
+    def __init__(self, done: bool = False) -> None:
+        self._done = done
+
+    def done(self) -> bool:
+        return self._done
+
+
+def _pending_future() -> _Future:
+    return _Future()
 
 
 def test_live_question_on_an_enrolled_non_lead_session() -> None:
@@ -161,9 +170,7 @@ def test_approval_without_a_safe_preview_is_desktop_required() -> None:
 
 
 def test_done_approval_future_is_absent() -> None:
-    fut = _pending_future()
-    fut.set_result("allow")
-    svc = _service({"s1": _session("s1")}, approvals={"ap1": (fut, "s1")})
+    svc = _service({"s1": _session("s1")}, approvals={"ap1": (_Future(True), "s1")})
     assert mod.project_decisions(svc, ["s1"]) == []
 
 

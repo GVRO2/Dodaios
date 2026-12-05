@@ -213,6 +213,46 @@ CREATE TABLE IF NOT EXISTS agent_chat_thread_prs (
     updated_ms  INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (session_id, repo, number)
 );
+
+-- Mobile decisions V1 (docs/features/mobile-decisions-v1/data-model.md):
+-- the authoritative record behind GET /api/mobile/app/decisions. A decision
+-- row is registered by source identity + generation; a receipt is the
+-- once-only reservation a phone's operation_id buys; the intent tracks what
+-- happened to the dispatch after acceptance.
+CREATE TABLE IF NOT EXISTS mobile_decisions (
+    decision_id    TEXT PRIMARY KEY,
+    session_id     TEXT NOT NULL,
+    source_kind    TEXT NOT NULL,
+    source_id      TEXT NOT NULL,
+    generation     INTEGER NOT NULL DEFAULT 0,
+    revision       TEXT NOT NULL,
+    state          TEXT NOT NULL,
+    expires_ms     INTEGER,
+    capabilities   TEXT NOT NULL DEFAULT '{}',
+    created_ms     INTEGER NOT NULL,
+    updated_ms     INTEGER NOT NULL,
+    UNIQUE (session_id, source_kind, source_id, generation)
+);
+CREATE TABLE IF NOT EXISTS mobile_receipts (
+    receipt_id       TEXT PRIMARY KEY,
+    device_id        TEXT NOT NULL,
+    credential_epoch INTEGER NOT NULL,
+    operation_id     TEXT NOT NULL,
+    decision_id      TEXT NOT NULL,
+    revision         TEXT NOT NULL,
+    payload_digest   TEXT NOT NULL,
+    outcome          TEXT NOT NULL,
+    dispatch_state   TEXT NOT NULL,
+    accepted_ms      INTEGER NOT NULL,
+    UNIQUE (device_id, credential_epoch, operation_id)
+);
+CREATE TABLE IF NOT EXISTS mobile_dispatch_intents (
+    receipt_id        TEXT PRIMARY KEY,
+    adapter_identity  TEXT NOT NULL DEFAULT '',
+    state             TEXT NOT NULL,
+    created_ms        INTEGER NOT NULL,
+    updated_ms        INTEGER NOT NULL
+);
 """
 
 _VOICE_DEDUP_KEEP_MS: Final[int] = 30 * 24 * 3600 * 1000

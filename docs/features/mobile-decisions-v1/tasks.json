@@ -85,7 +85,7 @@
         "tests/unit/agent_chat/test_decision_ledger.py"
       ],
       "file": "docs/features/mobile-decisions-v1/tasks/t4.md",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T5",
