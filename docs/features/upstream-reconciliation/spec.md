@@ -40,7 +40,7 @@ configuration field, provider transport, or credential store is introduced.
 | Requirement | Implementation | Tests | State |
 |---|---|---|---|
 | RC-01 | Isolated Git worktree | `git status`, `git worktree list` | In progress |
-| RC-02 | Controlled merge in isolated worktree | Impact suite: 124 passed, 3 skipped; full validation pending | In progress |
+| RC-02 | Controlled merge in isolated worktree | Merge `e67e2afd3` committed; draft PR GVRO2/Dodaios#4 open; CI pending | In progress |
 | RC-03 | Official security changes, `core/http_guard.py`, `marketplace/auth/oauth_dcr.py` | Security and OAuth suite: 49 passed, 1 skipped | Testing |
 | RC-04 | `platform/open_path.py`, `platform/local_media_file.py`, `agent_chat_routes/files.py` | Focused media/path suite: 58 passed, 3 skipped | Testing |
 | RC-05 | `agent_chat/media.py`, `platform/open_path.py` | Focused media/path suite: 58 passed, 3 skipped | Testing |
@@ -48,5 +48,5 @@ configuration field, provider transport, or credential store is introduced.
 | RC-07 | `audit.md` | GitHub and ancestor checks | In progress |
 | RC-08 | `test-report.md` | Local and external gates | In progress |
 | RC-09 | `tasks.json`, this folder | Git status and commit records | In progress |
-| RC-10 | `agent_chat_routes/files.py`, frontend media session context | Route and renderer tests | Testing |
+| RC-10 | `agent_chat_routes/files.py`, frontend media session context | Route suite 87 passed; ChatMarkdown 74 passed incl. forged-session regressions | Testing |
 | RC-11 | `agent_chat/media.py`, `platform/local_media_file.py` | `test_media.py` directory-swap and scope tests | Testing |
