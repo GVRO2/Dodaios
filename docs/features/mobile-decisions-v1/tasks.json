@@ -180,7 +180,7 @@
         "tests/unit/mobile/test_notify.py"
       ],
       "file": "docs/features/mobile-decisions-v1/tasks/t8.md",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T9",
