@@ -40,7 +40,7 @@
         "tests/unit/mobile/test_devices.py"
       ],
       "file": "docs/features/mobile-decisions-v1/tasks/t2.md",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T3",

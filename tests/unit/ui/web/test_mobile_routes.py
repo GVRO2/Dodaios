@@ -160,9 +160,10 @@ def test_phone_routes_refuse_without_a_token(harness) -> None:
     assert harness.phone.post("/api/mobile/pair/code").status_code == 401
 
 
-def test_pairing_flow_reads_types_and_approves(harness) -> None:
+def test_pairing_flow_me_and_self_service(harness) -> None:
     token, device = _pair(harness, "Ruby's phone")
     assert device["name"] == "Ruby's phone" and device["push"] is False
+    assert device["policy"] == "mobile_decisions_v1"
     # The code is spent.
     assert harness.phone.post(
         "/api/mobile/pair/redeem", json={"code": "WRONGCODE1", "name": "x"}
@@ -171,35 +172,88 @@ def test_pairing_flow_reads_types_and_approves(harness) -> None:
     me = harness.phone.get("/api/mobile/app/me", headers=_auth(token))
     assert me.status_code == 200 and me.json()["push_key"]
 
-    lead = harness.phone.get("/api/mobile/app/lead", headers=_auth(token))
-    assert lead.status_code == 200
-    body = lead.json()
-    assert body["session_id"] == LEAD and body["pending_approvals"] == ["ap1"]
-    assert [r["kind"] for r in body["rows"]] == ["user", "assistant", "approval"]
 
-    sent = harness.phone.post(
-        "/api/mobile/app/lead/messages", json={"text": " Buy milk "}, headers=_auth(token)
+def test_general_phone_routes_are_denied_for_every_credential(harness) -> None:
+    """TP-02: restricted V1 phones get decisions only — no prompt, audio, timeline."""
+    token, _device = _pair(harness)
+    for method, path, kwargs in (
+        ("get", "/api/mobile/app/lead", {}),
+        ("post", "/api/mobile/app/lead/messages", {"json": {"text": "hi"}}),
+        ("post", "/api/mobile/app/lead/approvals/ap1", {"json": {"decision": "allow"}}),
+        ("post", "/api/mobile/app/lead/voice-note", {"content": b"\x00" * 6400}),
+    ):
+        response = getattr(harness.phone, method)(path, headers=_auth(token), **kwargs)
+        assert response.status_code == 403, (method, path, response.status_code)
+    # Nothing reached the conversation.
+    assert harness.svc.sent == [] and harness.svc.approvals == []
+    # The same denial holds for the cookie credential, not only Bearer.
+    cookie_only = TestClient(
+        harness.phone.app,
+        base_url="http://192.168.1.20:47821",
+        client=("192.168.1.55", 5000),
+        headers={"origin": "http://192.168.1.20:47821"},
     )
-    assert sent.status_code == 200 and sent.json()["turn_id"] == "turn-1"
-    assert harness.svc.sent == ["Buy milk"]
+    cookie_only.cookies.set(MOBILE_COOKIE_NAME, token, path=MOBILE_COOKIE_PATH)
+    assert cookie_only.post(
+        "/api/mobile/app/lead/messages", json={"text": "via cookie"}
+    ).status_code == 403
 
-    approved = harness.phone.post(
-        "/api/mobile/app/lead/approvals/ap1", json={"decision": "allow"}, headers=_auth(token)
+
+def test_legacy_phone_keeps_only_self_service(harness) -> None:
+    """TP-01/TP-02: a pre-V1 record authenticates for me/unpair but nothing else."""
+    token = "mdt_" + "legacy" * 6
+    harness.store.path.parent.mkdir(parents=True, exist_ok=True)
+    harness.store.path.write_text(
+        '{"devices":[{"id":"old1","name":"Old phone","digest":"'
+        + devices_mod._digest(token)
+        + '","created_at":1.0,"last_seen_at":0.0,"user_agent":"","push":null}]}',
+        encoding="utf-8",
     )
-    assert approved.status_code == 200
-    assert harness.svc.approvals == [(LEAD, "ap1", "allow")]
-    assert harness.phone.post(
-        "/api/mobile/app/lead/approvals/stale", json={"decision": "deny"}, headers=_auth(token)
-    ).status_code == 410
-    assert harness.phone.post(
-        "/api/mobile/app/lead/approvals/nope", json={"decision": "deny"}, headers=_auth(token)
-    ).status_code == 404
-    assert harness.phone.post(
-        "/api/mobile/app/lead/approvals/ap1", json={"decision": "allow_always"},
-        headers=_auth(token),
+    devices_mod.set_devices(harness.store.__class__(harness.store.path))
+    assert harness.phone.get("/api/mobile/app/me", headers=_auth(token)).status_code == 200
+    assert harness.phone.get("/api/mobile/app/lead", headers=_auth(token)).status_code == 403
+    assert (
+        harness.phone.post("/api/mobile/app/lead/messages", json={"text": "x"},
+                           headers=_auth(token)).status_code
+        == 403
+    )
+    assert harness.phone.post("/api/mobile/app/unpair", headers=_auth(token)).status_code == 200
+    assert harness.phone.get("/api/mobile/app/me", headers=_auth(token)).status_code == 401
+
+
+def test_desktop_binds_sessions_and_redeem_cannot_widen(harness) -> None:
+    issued = harness.desktop.post(
+        "/api/mobile/pair/code", json={"session_ids": [LEAD]}
+    ).json()
+    assert issued["session_ids"] == [LEAD]
+    # A redeemer cannot widen the bound snapshot through the redeem body.
+    redeemed = harness.phone.post(
+        "/api/mobile/pair/redeem",
+        json={"code": issued["code"], "name": "Phone", "session_ids": ["other"]},
+    )
+    assert redeemed.status_code == 200
+    device = redeemed.json()["device"]
+    assert device["session_count"] == 1
+    # Unknown sessions are refused at issuance, fail-closed.
+    assert harness.desktop.post(
+        "/api/mobile/pair/code", json={"session_ids": ["no-such-session"]}
     ).status_code == 422
-    # The notice listener for pushes is attached once the service is used.
-    assert len(harness.svc.listeners) == 1
+
+
+def test_expired_grant_loses_access(harness) -> None:
+    token, device = _pair(harness)
+    path = harness.store.path
+    # Rewrite expires_at into the past directly.
+    import json as _json
+
+    data = _json.loads(path.read_text(encoding="utf-8"))
+    data["devices"][0]["expires_at"] = 1.0
+    path.write_text(_json.dumps(data), encoding="utf-8")
+    devices_mod.set_devices(devices_mod.MobileDevices(path))
+    assert harness.phone.get("/api/mobile/app/me", headers=_auth(token)).status_code == 401
+    # The desktop still lists the device so the owner can revoke or re-pair.
+    listed = harness.desktop.get("/api/mobile/devices").json()["devices"]
+    assert listed[0]["id"] == device["id"] and listed[0]["policy"] == "mobile_decisions_v1"
 
 
 def test_device_token_opens_nothing_but_the_phone_routes(harness) -> None:
@@ -239,7 +293,11 @@ def test_mobile_cookie_enforces_csrf_origin_and_upgrades_legacy_bearer(harness) 
     # Cookie-authenticated reads & mutations work without any Authorization header.
     assert harness.phone.get("/api/mobile/app/me").status_code == 200
     assert (
-        harness.phone.post("/api/mobile/app/lead/messages", json={"text": "Via cookie"}).status_code
+        harness.phone.put(
+            "/api/mobile/app/push/subscription",
+            json={"endpoint": "https://push.example/x",
+                  "keys": {"p256dh": "k" * 32, "auth": "a" * 16}},
+        ).status_code
         == 200
     )
     # Cookie-authenticated unsafe request without a trusted Origin is refused (CSRF defense).
@@ -249,7 +307,14 @@ def test_mobile_cookie_enforces_csrf_origin_and_upgrades_legacy_bearer(harness) 
         client=("192.168.1.55", 5000),
     )
     no_origin.cookies.set(MOBILE_COOKIE_NAME, token, path=MOBILE_COOKIE_PATH)
-    assert no_origin.post("/api/mobile/app/lead/messages", json={"text": "csrf"}).status_code == 403
+    assert (
+        no_origin.put(
+            "/api/mobile/app/push/subscription",
+            json={"endpoint": "https://push.example/x",
+                  "keys": {"p256dh": "k" * 32, "auth": "a" * 16}},
+        ).status_code
+        == 403
+    )
     # Legacy Bearer token still works and receives Set-Cookie upgrade on /api/mobile/app/me.
     legacy = TestClient(
         harness.phone.app,
@@ -316,33 +381,22 @@ def test_plain_http_from_a_public_address_is_refused(harness) -> None:
     assert public.post("/api/mobile/pair/redeem", json={"code": code}).status_code == 403
 
 
-def test_voice_note_without_a_recognizer_says_so(harness, monkeypatch) -> None:
+def test_voice_note_route_is_denied_for_phone_credentials(harness, monkeypatch) -> None:
+    """V1 removes audio intake entirely: the route answers 403 before any STT."""
     token, _device = _pair(harness)
-    monkeypatch.setattr(mobile_routes, "_voice_note_stt", lambda: None)
+    called = False
+
+    def _stt():
+        nonlocal called
+        called = True
+        return None
+
+    monkeypatch.setattr(mobile_routes, "_voice_note_stt", _stt)
     response = harness.phone.post(
         "/api/mobile/app/lead/voice-note", content=b"\x00" * 6400, headers=_auth(token)
     )
-    assert response.status_code == 503
-    short = harness.phone.post(
-        "/api/mobile/app/lead/voice-note", content=b"\x00" * 10, headers=_auth(token)
-    )
-    assert short.status_code == 422
-
-
-def test_voice_note_transcribes_and_sends(harness, monkeypatch) -> None:
-    token, _device = _pair(harness)
-
-    class _Stt:
-        async def transcribe_pcm(self, pcm, language=None):
-            return SimpleNamespace(text="  Remind me tomorrow ")
-
-    monkeypatch.setattr(mobile_routes, "_voice_note_stt", lambda: _Stt())
-    response = harness.phone.post(
-        "/api/mobile/app/lead/voice-note", content=b"\x00" * 6400, headers=_auth(token)
-    )
-    assert response.status_code == 200
-    assert response.json()["text"] == "Remind me tomorrow"
-    assert harness.svc.sent == ["Remind me tomorrow"]
+    assert response.status_code == 403
+    assert not called
 
 
 def test_mobile_page_is_served_from_the_build(harness) -> None:

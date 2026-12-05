@@ -208,10 +208,33 @@ def mobile_status(request: Request) -> JSONResponse:
     )
 
 
+class PairCodeBody(BaseModel):
+    """Desktop enrollment input: which existing conversations the phone may see."""
+
+    session_ids: list[str] | None = None
+
+
 @router.post("/api/mobile/pair/code", operation_id="mobile_pair_code")
-def create_pairing_code(request: Request) -> JSONResponse:
-    """A five-minute, single-use code and the links a phone on this network can open."""
-    issued = get_devices().issue_code()
+def create_pairing_code(request: Request, body: PairCodeBody | None = None) -> JSONResponse:
+    """A five-minute, single-use code bound to the selected sessions.
+
+    Every requested session must exist right now; an unknown id fails before
+    the code is minted (fail-closed enrollment, AC-01/AC-02).
+    """
+    session_ids = body.session_ids if body is not None else None
+    if session_ids is not None:
+        svc = _service(request)
+        known = {
+            getattr(session, "session_id", None)
+            for session in svc.store.list_sessions(500)
+        }
+        unknown = [sid for sid in session_ids if sid not in known]
+        if unknown:
+            raise HTTPException(422, "Unknown conversation for this phone.")
+    try:
+        issued = get_devices().issue_code(session_ids=session_ids)
+    except PairingError as exc:
+        raise _failure(exc) from exc
     listening = _listening(request)
     scheme = "https" if listening["https"] else "http"
     urls = [
@@ -323,6 +346,16 @@ def redeem_pairing_code(request: Request, body: RedeemBody) -> JSONResponse:
 # ------------------------------------------------------------- phone side
 
 
+def _general_routes_denied() -> None:
+    """V1 makes the phone a decision surface only (SAD §4, AC-02).
+
+    General prompts, the timeline read, standing approvals and audio intake
+    are closed to EVERY phone credential — restricted grant or legacy record —
+    so a bypassed interface still cannot start work.
+    """
+    raise HTTPException(403, "The phone companion answers decisions only.")
+
+
 def _service(request: Request) -> Any:
     from .agent_chat_routes import _service as chat_service
 
@@ -388,6 +421,7 @@ async def phone_lead(
     tail: int = Query(160, ge=1, le=500),
 ) -> JSONResponse:
     """The lead conversation folded for a phone screen (newest ``tail`` events)."""
+    _general_routes_denied()
     from dodaios.agent_chat.lead import lead_session
     from dodaios.mobile.timeline import fold_events
 
@@ -414,6 +448,7 @@ async def phone_send(
     device: PairedDevice = Depends(require_device),  # noqa: B008
 ) -> JSONResponse:
     """Type into the lead conversation from the phone (same queue as the desktop)."""
+    _general_routes_denied()
     from dodaios.agent_chat.lead import lead_session
     from dodaios.agent_chat.send_queue import QueueFull, send_or_queue
 
@@ -447,6 +482,7 @@ async def phone_approve(
     device: PairedDevice = Depends(require_device),  # noqa: B008
 ) -> JSONResponse:
     """Allow or deny one waiting card from the phone. Never a standing rule."""
+    _general_routes_denied()
     from dodaios.agent_chat.lead import lead_session
 
     svc = await _async_service(request)
@@ -470,6 +506,7 @@ async def phone_voice_note(
     language: str = Query("", max_length=8),
 ) -> JSONResponse:
     """A recorded note (16 kHz int16 mono PCM body) transcribed and sent as text."""
+    _general_routes_denied()
     if sample_rate != 16_000:
         raise HTTPException(422, "Voice notes need 16 kHz audio.")
     pcm = await request.body()
