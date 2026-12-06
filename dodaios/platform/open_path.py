@@ -734,19 +734,21 @@ def _existing_absolute(native: str) -> Path | None:
     if drive and os.name != "nt":
         return None
     path = Path(native)
-    if not path.is_absolute():
+    if not path.is_absolute() or _is_share_path(path) or _on_network_drive(path):
         return None
     try:
         target = path.resolve()
     except OSError:  # An unresolvable target is not an openable local path.
+        return None
+    if (_is_share_path(target) or _on_network_drive(target)):
         return None
     if target.exists() and (target.is_file() or target.is_dir()):
         return target
     return None
 
 
-def _existing_under(base: str, raw: str) -> Path | None:
-    """``raw`` resolved inside ``base``, or None when it is not there.
+def _relative_candidate_under(base: str, raw: str) -> tuple[Path, Path] | None:
+    """Build a lexical candidate inside ``base`` without resolving the target.
 
     Only a relative link takes this path: an absolute one, a ``~/`` one and a
     ``file:`` URI already mean something else. The same refusals as
@@ -768,9 +770,31 @@ def _existing_under(base: str, raw: str) -> Path | None:
         return None
     if ".." in text.replace("\\", "/").split("/"):
         return None
+    root = Path(base).expanduser()
+    if _is_share_path(root) or _on_network_drive(root):
+        return None
+    candidate = root / text
+    return root, candidate
+
+
+def _existing_under(base: str, raw: str) -> Path | None:
+    """Resolve a relative chat link inside its selected folder."""
+    pair = _relative_candidate_under(base, raw)
+    if pair is None:
+        return None
+    root, candidate = pair
     try:
-        target = (Path(base).expanduser() / text).resolve()
+        resolved_root = root.resolve()
+        target = candidate.resolve()
     except OSError:  # An unresolvable target is not an openable local path.
+        return None
+    if (
+        _is_share_path(resolved_root)
+        or _on_network_drive(resolved_root)
+        or _is_share_path(target)
+        or _on_network_drive(target)
+        or not (target == resolved_root or resolved_root in target.parents)
+    ):
         return None
     if target.exists() and (target.is_file() or target.is_dir()):
         return target
@@ -805,6 +829,33 @@ def prepare_chat_open(raw: str, cwd: str | None = None) -> Path:
     return target
 
 
+def chat_media_candidate(raw: str, cwd: str | None = None) -> Path:
+    """Build a local media path lexically; the caller must use a no-follow open.
+
+    No filesystem probe or resolution of an untrusted path is done here. A
+    relative media path is anchored to the selected folder, never to a home
+    directory fallback.
+    """
+    native = chat_link_path(raw)
+    if native is not None:
+        target = Path(native).expanduser()
+    else:
+        relative = _relative_file_name(raw)
+        if relative is None or cwd is None or any(":" in part for part in relative.parts):
+            raise ChatOpenRejected("not-a-local-path")
+        root = Path(cwd).expanduser()
+        if not root.is_absolute() or ".." in root.parts:
+            raise ChatOpenRejected("not-a-local-path")
+        if _is_share_path(root) or _on_network_drive(root):
+            raise ChatOpenRejected("network-file")
+        target = root / relative
+    if not target.is_absolute() or ".." in target.parts:
+        raise ChatOpenRejected("not-a-local-path")
+    if _is_share_path(target) or _on_network_drive(target):
+        raise ChatOpenRejected("network-file")
+    return target
+
+
 # --- One local HTML file into a web browser ---------------------------------
 #
 # Separate from ``open_url`` on purpose: that one stays limited to web addresses,
@@ -827,8 +878,8 @@ class HtmlOpenRejected(ValueError):
 
 def _is_share_path(path: Path) -> bool:
     raw = str(path).replace("\\", "/")
-    if raw.upper().startswith("//?/") and not raw.upper().startswith("//?/UNC/"):
-        return False  # The long-path form of a local drive.
+    if raw.startswith("//?/"):
+        return re.match(r"^//\?/[A-Za-z]:/", raw) is None
     return raw.startswith("//")
 
 

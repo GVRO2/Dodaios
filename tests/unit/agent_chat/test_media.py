@@ -246,6 +246,38 @@ def test_changing_media_is_not_published_as_a_complete_artifact(tmp_path):
     assert not list(archive.rglob(".standalone-run.json"))
 
 
+def test_replaced_media_directory_cannot_archive_outside_file(tmp_path, monkeypatch):
+    from dodaios.platform import local_media_file
+
+    workspace = tmp_path / "work"
+    mutable = workspace / "mutable"
+    mutable.mkdir(parents=True)
+    (mutable / "photo.png").write_bytes(PNG)
+    outside = tmp_path / "private"
+    outside.mkdir()
+    (outside / "photo.png").write_bytes(PNG)
+    probe = workspace / "probe"
+    try:
+        probe.symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("directory symlinks are unavailable on this host")
+    probe.unlink()
+
+    original = local_media_file.open_local_media_file
+
+    def replace_before_open(path):
+        mutable.rename(workspace / "old")
+        mutable.symlink_to(outside, target_is_directory=True)
+        return original(path)
+
+    monkeypatch.setattr(local_media_file, "open_local_media_file", replace_before_open)
+    archive = tmp_path / "archive"
+    normalizer = media.MediaNormalizer(workspace, archive, "session")
+    assert normalizer.reference("mutable/photo.png") == "mutable/photo.png"
+    assert normalizer.errors
+    assert not list(archive.rglob(".standalone-run.json"))
+
+
 def test_metadata_filenames_do_not_pick_up_unrelated_workspace_images(tmp_path):
     cwd = tmp_path / "work"
     cwd.mkdir()

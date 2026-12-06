@@ -382,7 +382,7 @@
     "pets": "Mis mascotas",
     "self_build": "Hecho para ti",
     "self_improvement": "Automejora",
-    "folio": "Folio",
+    "folio": "Ideas y desarrollo",
     "factory": "Fábrica",
     "notifications": "Notificaciones",
     "phone": "Teléfono"
@@ -8433,6 +8433,26 @@
       "unreachable_hint": "Comprueba la dirección o si el servidor está en marcha.",
       "searched": "La búsqueda de «{query}» se abrió en tu navegador.",
       "search_again": "Abrir de nuevo",
+      "new_tab": "Nueva pestaña",
+      "close_tab": "Cerrar pestaña",
+      "stop": "Detener carga",
+      "find": "Buscar en la página",
+      "find_placeholder": "Buscar en la página…",
+      "find_prev": "Coincidencia anterior",
+      "find_next": "Siguiente coincidencia",
+      "devtools": "Herramientas de desarrollo",
+      "zoom_reset": "Restablecer zoom",
+      "untitled_tab": "Nueva pestaña",
+      "upgrade": {
+        "available_title": "Navegador Chromium nativo disponible",
+        "available_hint": "Resolución completa del monitor, selección de texto, pestañas y sin retraso.",
+        "enable": "Activar",
+        "installing": "Instalando navegador Chromium nativo…",
+        "ready_title": "Navegador Chromium nativo listo",
+        "ready_hint": "Reinicia Dodaios para cambiar a la ventana nativa de Chromium.",
+        "restart_now": "Reiniciar y cambiar",
+        "dismiss": "Descartar"
+      },
       "native": {
         "opening": "Abriendo {browser}…",
         "opening_hint": "Aquí se abre tu propio navegador, con la sesión del perfil que elegiste.",
@@ -11048,7 +11068,11 @@
       "banner_switch": "Transferencia de contexto: {from} → {to}",
       "banner_fresh": "Nueva sesión con contexto → {to}",
       "banner_hint": "Tu próximo mensaje llevará el contexto de este hilo.",
-      "continue_now": "Continuar"
+      "continue_now": "Continuar",
+      "chip_label": "Transferir",
+      "chip_title": "Transferir el contexto de este hilo a otro agente o modelo",
+      "search_placeholder": "Buscar agente o modelo…",
+      "no_connected": "Conecta primero un agente de código"
     }
   },
   "plan_review": {

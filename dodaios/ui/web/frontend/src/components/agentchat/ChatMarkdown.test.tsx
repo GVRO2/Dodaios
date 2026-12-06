@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ChatLinkCwd } from "./chatPaths";
+import { ChatLinkCwd, ChatMediaSessionId } from "./chatPaths";
 import { ChatMarkdown, mediaKind, normalizeMediaMarkup, safeMediaUrl } from "./ChatMarkdown";
-import { isRemoteMedia, PictureDisplayContext } from "./MediaPreview";
+import { isRemoteMedia, MediaPreview, PictureDisplayContext } from "./MediaPreview";
 
 // The diagram library needs a real layout engine; what it is asked to draw is checked here.
 const renderMermaid = vi.hoisted(() => vi.fn());
@@ -164,6 +164,12 @@ describe("shared chat media", () => {
     expect(screen.getByRole("link", {name:/Open file/}).getAttribute("href")).toBe("/api/media/clip.mp4");
   });
 
+  it("keeps a download fallback when a bare audio player rejects its codec", () => {
+    render(<MediaPreview src="/api/media/clip.m4a" label="Clip" kind="audio" bare />);
+    fireEvent.error(screen.getByLabelText("Clip"));
+    expect(screen.getByRole("link", { name: /Open file/ }).getAttribute("href")).toBe("/api/media/clip.m4a");
+  });
+
   it("retries a changed source without retaining the previous error", () => {
     const {rerender} = render(<ChatMarkdown text="![Photo](/api/media/old.png)" />);
     fireEvent.error(screen.getByRole("img"));
@@ -304,15 +310,15 @@ describe("shared chat media", () => {
   });
 
   it("draws a picture, video or sound the answer links on this computer", () => {
-    const { container } = render(<ChatMarkdown text={[
+    const { container } = render(<ChatMediaSessionId.Provider value="test-session"><ChatMarkdown text={[
       "[Clip](clip.mp4)",
       "![Shot](shot.png)",
       "[Tune](song.mp3)",
       "[Vector](logo.svg)",
-    ].join("\n\n")} />);
-    expect(container.querySelector("video")?.getAttribute("src")).toBe("/api/agent-chat/local-media?path=clip.mp4");
-    expect(screen.getByRole("img").getAttribute("src")).toBe("/api/agent-chat/local-media?path=shot.png");
-    expect(container.querySelector("audio")?.getAttribute("src")).toBe("/api/agent-chat/local-media?path=song.mp3");
+    ].join("\n\n")} /></ChatMediaSessionId.Provider>);
+    expect(container.querySelector("video")?.getAttribute("src")).toBe("/api/agent-chat/local-media?path=clip.mp4&session_id=test-session");
+    expect(screen.getByRole("img").getAttribute("src")).toBe("/api/agent-chat/local-media?path=shot.png&session_id=test-session");
+    expect(container.querySelector("audio")?.getAttribute("src")).toBe("/api/agent-chat/local-media?path=song.mp3&session_id=test-session");
     // SVG can carry script: it stays a link that opens on the computer, not a drawn file.
     const svg = screen.getByRole("link", { name: "Vector" });
     expect(svg.getAttribute("href")).toBe("#jarvis-local=" + encodeURIComponent("logo.svg"));
@@ -320,13 +326,40 @@ describe("shared chat media", () => {
 
   it("resolves a relative media link inside the chat's folder", () => {
     const { container } = render(
-      <ChatLinkCwd.Provider value="C:/work/project">
+      <ChatLinkCwd.Provider value="C:/work/project"><ChatMediaSessionId.Provider value="test-session">
         <ChatMarkdown text="[Clip](out/clip.mp4)" />
-      </ChatLinkCwd.Provider>,
+      </ChatMediaSessionId.Provider></ChatLinkCwd.Provider>,
     );
     expect(container.querySelector("video")?.getAttribute("src")).toBe(
-      "/api/agent-chat/local-media?path=out%2Fclip.mp4&cwd=C%3A%2Fwork%2Fproject",
+      "/api/agent-chat/local-media?path=out%2Fclip.mp4&session_id=test-session",
     );
+  });
+
+  it("refuses a local-media address the text wrote for another session", () => {
+    const forged = "/api/agent-chat/local-media?path=secret.png&session_id=other-session";
+    const { container } = render(<ChatMediaSessionId.Provider value="test-session"><ChatMarkdown text={[
+      `![Shot](${forged})`,
+      `[Clip](${forged})`,
+    ].join("\n\n")} /></ChatMediaSessionId.Provider>);
+    // Nothing draws or plays the forged address, not even as a download link.
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("video")).toBeNull();
+    expect(container.querySelector("audio")).toBeNull();
+    const link = screen.getByRole("link", { name: "Clip" });
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    link.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it("refuses a local-media address where no session is on screen", () => {
+    const { container } = render(<ChatMarkdown text="![Shot](/api/agent-chat/local-media?path=shot.png&session_id=test-session)" />);
+    expect(container.querySelector("img")).toBeNull();
+  });
+
+  it("honors a local-media address only for the session on screen", () => {
+    const own = "/api/agent-chat/local-media?path=shot.png&session_id=test-session";
+    const { container } = render(<ChatMediaSessionId.Provider value="test-session"><ChatMarkdown text={`![Shot](${own})`} /></ChatMediaSessionId.Provider>);
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(own);
   });
 
   it("sends the chat's folder when a relative link opens on this computer", () => {

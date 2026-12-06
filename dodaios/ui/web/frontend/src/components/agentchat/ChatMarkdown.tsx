@@ -15,7 +15,7 @@ import { CodingAgentLink } from "@/components/agentic/threads/CodingAgentLink";
 import { parseToolResult, ToolResultCard } from "./ToolResultCard";
 import { CodeBlock } from "@/components/docs/CodeBlock";
 import { localMediaKind, localMediaUrl, MediaPreview, mediaKind, PictureDisplayContext, safeMediaUrl } from "./MediaPreview";
-import { ChatLinkCwd, ChatPathOpener, fileRefInCode, isHtmlPath, splitLocation } from "./chatPaths";
+import { ChatLinkCwd, ChatMediaSessionId, ChatPathOpener, fileRefInCode, isHtmlPath, splitLocation } from "./chatPaths";
 import { FileRefChip } from "./FileRefChip";
 import { fileRefKey, fileRefsInMarkdown, fileRefSuffixes } from "./fileRefs";
 
@@ -157,9 +157,11 @@ function namesItsTarget(words: string, target: string): boolean {
  * files: a linked file is the person asking to see it, not an answer's own
  * picture (#1528 lists those).
  */
-function LocalMediaPreview({ path, cwd, label, kind }: { path: string; cwd: string; label: string; kind: "image" | "video" | "audio" }) {
+function LocalMediaPreview({ path, label, kind }: { path: string; label: string; kind: "image" | "video" | "audio" }) {
+  const sessionId = useContext(ChatMediaSessionId);
+  if (!sessionId) return <span>{label}</span>;
   return <PictureDisplayContext.Provider value="shown">
-    <MediaPreview src={localMediaUrl(path, cwd)} label={label} kind={kind} />
+    <MediaPreview src={localMediaUrl(path, sessionId)} label={label} kind={kind} />
   </PictureDisplayContext.Provider>;
 }
 
@@ -180,7 +182,7 @@ const MARKDOWN_COMPONENTS: Components = {
     if (local) {
       const file = splitLocation(local).path;
       const kind = localMediaKind(file);
-      if (kind) return <LocalMediaPreview path={file} cwd={cwd} label={alt || file} kind={kind} />;
+      if (kind) return <LocalMediaPreview path={file} label={alt || file} kind={kind} />;
       return <a href={src} title={local} onClick={event => openLocal(event, src, alt || local, openBeside, cwd)}>{alt || local}</a>;
     }
     return <MediaPreview src={src} label={alt || t("chat_media.image_fallback")} kind={mediaKind(src) ?? "image"} />;
@@ -206,7 +208,7 @@ const MARKDOWN_COMPONENTS: Components = {
     if (local) {
       const file = splitLocation(local).path;
       const media = localMediaKind(file);
-      if (media) return <LocalMediaPreview path={file} cwd={cwd} label={label} kind={media} />;
+      if (media) return <LocalMediaPreview path={file} label={label} kind={media} />;
     }
     // A web page: its site's logo and a short name; the full address is on the hover card.
     const web = local ? null : webLinkInfo(href, Children.toArray(children).every(child => typeof child === "string") ? label : null);

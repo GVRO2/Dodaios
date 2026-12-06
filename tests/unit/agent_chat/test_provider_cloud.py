@@ -22,6 +22,12 @@ from dodaios.society.remote import placement_for_session
 from dodaios.ui.web.agent_chat_routes.helpers import _validate_computer
 
 
+@pytest.fixture(autouse=True)
+def _no_real_cloud_auth(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cloud fakes must never discover a developer's real seat credentials."""
+    monkeypatch.setattr(cloud_runner, "load_claude_cloud_auth", lambda _env=None: None)
+
+
 class _FakeHandle:
     def __init__(self, turn_id: str = "t1", session: Any | None = None) -> None:
         self.turn_id = turn_id
@@ -183,14 +189,16 @@ async def test_drive_async_cloud_turn_returns_sid_as_vendor_session(
 async def test_claude_cloud_turn_create_vs_followup_and_ansi_stripping(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    seen: list[tuple[list[str], str | None]] = []
+    pty_calls: list[list[str]] = []
+    pipe_calls: list[tuple[list[str], str | None]] = []
+
+    async def _fake_pty(argv: list[str], **_kw: Any):
+        pty_calls.append(list(argv))
+        out = "Created session \x1b]0;Claude\x07\x1b[32mhttps://claude.ai/code/session_01XYZ\x1b[0m\n"
+        return 0, out, "", False
 
     async def _fake_subproc(argv: list[str], *, stdin_text: str | None = None, **_kw: Any):
-        seen.append((list(argv), stdin_text))
-        if len(seen) == 1:
-            # New session prints plain text (possibly with ANSI codes), not JSON.
-            out = "Created session \x1b[32mhttps://claude.ai/code/session_01XYZ\x1b[0m\n"
-            return 0, out, "", False
+        pipe_calls.append((list(argv), stdin_text))
         payload = {
             "ok": True,
             "session_id": "session_01XYZ",
@@ -200,9 +208,10 @@ async def test_claude_cloud_turn_create_vs_followup_and_ansi_stripping(
 
     monkeypatch.setattr("dodaios.agent_chat.runner_cli.claude_argv_prefix", lambda: ["claude"])
     monkeypatch.setattr("dodaios.agent_chat.runner_cli._account_env", lambda _p: {})
+    monkeypatch.setattr(cloud_runner, "run_pty_for_url", _fake_pty)
     monkeypatch.setattr(cloud_runner, "_run_subproc", _fake_subproc)
 
-    # First turn creates a new cloud session WITHOUT -p / --output-format json.
+    # First turn creates a new cloud session inside a PTY WITHOUT -p / --output-format json.
     h1 = _FakeHandle("t1")
     status, err, sid = await cloud_runner.run_async_cloud_turn(
         h1,
@@ -216,16 +225,17 @@ async def test_claude_cloud_turn_create_vs_followup_and_ansi_stripping(
         cloud_repo="Dodaios/Dodaios",
     )
     assert (status, err, sid) == ("done", None, "session_01XYZ")
-    assert "-p" not in seen[0][0]
-    assert "--output-format" not in seen[0][0]
-    assert "--effort" in seen[0][0]
-    assert seen[0][0][seen[0][0].index("--effort") + 1] == "xhigh"
-    assert "--settings" in seen[0][0]
-    assert seen[0][0][-2:] == ["--cloud", "Build feature X"]
-    assert seen[0][1] is None
+    assert len(pty_calls) == 1
+    assert len(pipe_calls) == 0
+    assert "-p" not in pty_calls[0]
+    assert "--output-format" not in pty_calls[0]
+    assert "--effort" in pty_calls[0]
+    assert pty_calls[0][pty_calls[0].index("--effort") + 1] == "xhigh"
+    assert "--settings" in pty_calls[0]
+    assert pty_calls[0][-2:] == ["--cloud", "Build feature X"]
     assert h1.conversations == ["session_01XYZ"]
 
-    # Follow-up turn uses -p --output-format json --cloud <sid> with stdin prompt.
+    # Follow-up turn uses headless -p --output-format json --cloud <sid> with stdin prompt.
     h2 = _FakeHandle("t2")
     status2, err2, sid2 = await cloud_runner.run_async_cloud_turn(
         h2,
@@ -238,8 +248,11 @@ async def test_claude_cloud_turn_create_vs_followup_and_ansi_stripping(
         cloud_env="",
     )
     assert (status2, err2, sid2) == ("done", None, "session_01XYZ")
-    assert seen[1][0] == ["claude", "-p", "--output-format", "json", "--cloud", "session_01XYZ"]
-    assert seen[1][1] == "Also add tests"
+    assert len(pipe_calls) == 1
+    assert pipe_calls[0][0] == [
+        "claude", "-p", "--output-format", "json", "--cloud", "session_01XYZ"
+    ]
+    assert pipe_calls[0][1] == "Also add tests"
 
     # Rejects non-ccpool_ environment IDs cleanly.
     h3 = _FakeHandle("t3")
@@ -291,7 +304,7 @@ async def test_codex_cloud_auto_resolves_env_and_handles_exit_code_1_status(
     monkeypatch.setattr(
         cloud_runner,
         "resolve_codex_environment",
-        lambda repo, _cwd: cloud_mod.CodexEnvResolution(
+        lambda repo, _cwd, **_kw: cloud_mod.CodexEnvResolution(
             env_id="env_auto_dodaios",
             label="Dodaios/Dodaios",
             environments=({"id": "env_auto_dodaios", "label": "Dodaios/Dodaios", "detail": ""},),
@@ -332,7 +345,7 @@ async def test_codex_cloud_reports_caas_split_cleanly(
     monkeypatch.setattr(
         cloud_runner,
         "resolve_codex_environment",
-        lambda _repo, _cwd: cloud_mod.CodexEnvResolution(caas_only=True),
+        lambda _repo, _cwd, **_kw: cloud_mod.CodexEnvResolution(caas_only=True),
     )
     h = _FakeHandle("t1")
     status, err, sid = await cloud_runner.run_async_cloud_turn(
@@ -473,3 +486,364 @@ def test_store_persists_cloud_repo_and_branch(tmp_path: Path) -> None:
         assert updated.cloud_branch == "dev"
     finally:
         store.close()
+
+
+def test_codex_auto_provisions_wham_environment_when_missing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    posted: list[tuple[str, dict[str, Any]]] = []
+
+    monkeypatch.setattr("dodaios.agent_chat.runner_cli._account_env", lambda _p: {})
+    monkeypatch.setattr(cloud_mod, "_codex_auth_tokens", lambda _env: ("tok_123", "acct_1"))
+    monkeypatch.setattr(cloud_mod, "_chatgpt_get_json", lambda *_a: [])
+    monkeypatch.setattr(cloud_mod, "_codex_cloud_environments", lambda _cwd: [])
+    monkeypatch.setattr(cloud_mod, "_github_numeric_repo_id", lambda repo: 987654321)
+
+    def _fake_post(url: str, tok: str, acct: str, payload: dict[str, Any]) -> dict[str, Any]:
+        assert tok == "tok_123"
+        assert acct == "acct_1"
+        posted.append((url, payload))
+        return {"id": "env_wham_created_1", "label": payload["label"]}
+
+    monkeypatch.setattr(cloud_mod, "_chatgpt_post_json", _fake_post)
+
+    # Read-only discovery (auto_provision=False) does NOT POST.
+    readonly = cloud_mod.resolve_codex_environment("Dodaios/Dodaios", tmp_path)
+    assert readonly.env_id == ""
+    assert posted == []
+
+    # Turn dispatch (auto_provision=True) provisions a WHAM env for Dodaios/Dodaios.
+    res = cloud_mod.resolve_codex_environment(
+        "Dodaios/Dodaios", tmp_path, auto_provision=True
+    )
+    assert res.env_id == "env_wham_created_1"
+    assert res.label == "Dodaios/Dodaios"
+    assert len(posted) == 1
+    assert posted[0][0].endswith("/backend-api/wham/environments")
+    assert posted[0][1] == {
+        "machine_id": "wham-public/wham-universal",
+        "label": "Dodaios/Dodaios",
+        "repos": ["github-987654321"],
+    }
+
+
+@pytest.mark.asyncio
+async def test_cloud_pty_handles_dsr_and_early_exits_attached_tui(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from dodaios.agent_chat.runner_cli import cloud_pty
+
+    class _FakePtyHandle:
+        def __init__(self) -> None:
+            self.writes: list[str] = []
+            self.terminated = False
+            self._alive = True
+            self._reads = [
+                "\x1b[6n",
+                "Starting...\r\nView: \x1b[32mhttps://claude.ai/code/session_pty_99\x1b[0m\r\n",
+            ]
+
+        @property
+        def pid(self) -> int:
+            return 4242
+
+        @property
+        def exitstatus(self) -> int | None:
+            return None if self._alive else 0
+
+        def write(self, data: str) -> None:
+            self.writes.append(data)
+
+        def setwinsize(self, rows: int, cols: int) -> None:
+            del rows, cols
+
+        def read(self, size: int) -> str:
+            del size
+            if self._reads:
+                return self._reads.pop(0)
+            if not self._alive:
+                raise EOFError
+            return ""
+
+        def isalive(self) -> bool:
+            return self._alive
+
+        def terminate(self, force: bool) -> None:
+            del force
+            self.terminated = True
+            self._alive = False
+
+    fake_handle = _FakePtyHandle()
+
+    class _FakeBackend:
+        def spawn(self, **kwargs: Any) -> _FakePtyHandle:
+            assert kwargs["cols"] == 1000
+            assert kwargs["rows"] == 50
+            return fake_handle
+
+    monkeypatch.setattr("dodaios.terminal.backend.make_pty_backend", lambda: _FakeBackend())
+
+    code, raw, err, cancelled = await cloud_pty.run_pty_for_url(
+        ["claude", "--cloud", "Hallo"],
+        cwd=tmp_path,
+        env={},
+        url_pattern=cloud_runner._CLAUDE_URL_RE,
+        timeout_s=5.0,
+        grace_s=0.05,
+    )
+    assert cancelled is False
+    assert err == ""
+    assert code == 0
+    assert "\x1b[1;1R" in fake_handle.writes
+    assert fake_handle.terminated is True
+    sid, url, parse_err = cloud_runner._parse_claude_cloud_output(raw, "")
+    assert (sid, url, parse_err) == (
+        "session_pty_99",
+        "https://claude.ai/code/session_pty_99",
+        None,
+    )
+
+
+@pytest.mark.asyncio
+async def test_claude_cloud_streams_setup_and_real_assistant_reply(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Claude Cloud streams setup steps and real assistant answers via /v1/code/sessions/*."""
+    from dodaios.agent_chat.runner_cli import claude_cloud_stream, cloud_runner
+
+    assert claude_cloud_stream.to_cse_id("session_01abc") == "cse_01abc"
+    assert claude_cloud_stream.to_cse_id("cse_01abc") == "cse_01abc"
+
+    handle = _FakeHandle("turn-claude-live")
+    auth = claude_cloud_stream.ClaudeCloudAuth(
+        access_token="test-oauth-bearer",  # noqa: S106
+        org_uuid="org_1",
+    )
+
+    def _ev_line(payload: dict[str, Any], seq: str = "") -> str:
+        env: dict[str, Any] = {"payload": payload}
+        if seq:
+            env["sequence_num"] = seq
+        return f"data: {json.dumps(env)}"
+
+    sse_lines = [
+        "event: session_update",
+        'data: {"connection_status":"connecting","worker_status":"WORKER_STATUS_UNSPECIFIED"}',
+        "",
+        "event: client_event",
+        "id: 1",
+        _ev_line({"type": "env_manager_log", "message": "Cloning repo Dodaios/Dodaios..."}, "1"),
+        "",
+        "event: client_event",
+        "id: 2",
+        _ev_line({"type": "system", "subtype": "init", "model": "claude-opus-4-6"}, "2"),
+        "",
+        "event: ephemeral_event",
+        _ev_line(
+            {
+                "type": "stream_event",
+                "event": {
+                    "type": "content_block_delta",
+                    "delta": {"type": "text_delta", "text": "I am in "},
+                },
+            }
+        ),
+        "",
+        "event: client_event",
+        "id: 3",
+        _ev_line(
+            {
+                "type": "assistant",
+                "message": {
+                    "id": "msg_1",
+                    "content": [
+                        {"type": "text", "text": "I am in Claude Cloud working on Dodaios/Dodaios."}
+                    ],
+                },
+            },
+            "3",
+        ),
+        "",
+        "event: client_event",
+        "id: 4",
+        _ev_line({"type": "result", "subtype": "success", "is_error": False}, "4"),
+        "",
+    ]
+
+    class _FakeResp:
+        status_code = 200
+
+        async def __aenter__(self) -> _FakeResp:
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+        async def aiter_lines(self):
+            for line in sse_lines:
+                yield line
+
+    class _FakeAsyncClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        async def __aenter__(self) -> _FakeAsyncClient:
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+        def stream(self, method: str, url: str, headers: dict[str, str]):
+            assert method == "GET"
+            assert "/v1/code/sessions/cse_01abc/events/stream?from_sequence_num=0" in url
+            assert headers["Authorization"] == "Bearer test-oauth-bearer"
+            assert headers["x-organization-uuid"] == "org_1"
+            return _FakeResp()
+
+    monkeypatch.setattr(claude_cloud_stream.httpx, "AsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr(cloud_runner._rc, "claude_argv_prefix", lambda: ["claude"])
+    monkeypatch.setattr(cloud_runner._rc, "_account_env", lambda _p: {})
+    monkeypatch.setattr(cloud_runner, "load_claude_cloud_auth", lambda _env=None: auth)
+
+    async def _fake_pty(*args: Any, **kwargs: Any):
+        return 0, "https://claude.ai/code/session_01abc\n", "", False
+
+    monkeypatch.setattr(cloud_runner, "run_pty_for_url", _fake_pty)
+
+    status, err, sid = await cloud_runner.run_async_cloud_turn(
+        handle,
+        runner="claude-cli",
+        prompt="Auf welchem PC bist du?",
+        cwd=tmp_path,
+        model="",
+        effort="",
+        resume=None,
+        cloud_env="",
+        cloud_repo="Dodaios/Dodaios",
+    )
+    assert (status, err, sid) == ("done", None, "session_01abc")
+    steps = [ev["payload"]["step"] for ev in handle.events if ev["kind"] == "setup_step"]
+    assert "connect" in steps
+    assert "fetch" in steps
+    assert "start" in steps
+    texts = [ev["payload"]["text"] for ev in handle.events if ev["kind"] == "assistant_text"]
+    assert any("Claude Cloud working on Dodaios/Dodaios" in t for t in texts)
+    assert not any("Started a **Claude Cloud** session" in t for t in texts)
+
+
+@pytest.mark.asyncio
+async def test_codex_cloud_wham_returns_real_assistant_answer_for_qa(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex Cloud uses WHAM directly and renders real assistant answers even with no diff."""
+    from dodaios.agent_chat.runner_cli import cloud_runner, codex_cloud_wham
+    from dodaios.agent_chat.runner_cli.cloud import CodexEnvResolution
+
+    expected_answer = "I am running in a Codex Cloud Linux VM on Dodaios/Dodaios."
+    parsed = codex_cloud_wham.parse_wham_task_details(
+        "task_qa_1",
+        {
+            "task": {
+                "id": "task_qa_1",
+                "title": "Where are you running?",
+                "task_status_display": {
+                    "state": "ready",
+                    "latest_turn_status_display": {"turn_status": "completed"},
+                },
+            },
+            "current_assistant_turn": {
+                "turn_status": "completed",
+                "output_items": [
+                    {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"content_type": "text", "text": expected_answer}],
+                    }
+                ],
+                "worklog": {
+                    "messages": [
+                        {
+                            "author": {"role": "tool"},
+                            "content": {"parts": ["Checking hostname and git remote"]},
+                        },
+                        {
+                            "author": {"role": "assistant"},
+                            "content": {
+                                "parts": [
+                                    "I am running in a Codex Cloud Linux VM on Dodaios/Dodaios."
+                                ]
+                            },
+                        },
+                    ]
+                },
+            },
+        },
+    )
+    assert parsed.state == "ready"
+    assert parsed.diff == ""
+    assert parsed.assistant_messages == (
+        "I am running in a Codex Cloud Linux VM on Dodaios/Dodaios.",
+    )
+    assert "Checking hostname and git remote" in parsed.worklog_steps
+
+    handle = _FakeHandle("turn-codex-qa")
+    monkeypatch.setattr(cloud_runner._rc, "_account_env", lambda _p: {})
+    monkeypatch.setattr(
+        cloud_runner,
+        "resolve_codex_environment",
+        lambda repo, cwd, auto_provision=False: CodexEnvResolution(
+            env_id="env_wham_1", label="Dodaios/Dodaios"
+        ),
+    )
+    monkeypatch.setattr(
+        cloud_runner,
+        "create_wham_task",
+        lambda env_id, prompt, branch, env=None: (
+            "task_qa_1",
+            "https://chatgpt.com/codex/tasks/task_qa_1",
+            None,
+        ),
+    )
+    polls = [
+        codex_cloud_wham.CodexTaskDetails(
+            task_id="task_qa_1",
+            state="pending",
+            turn_status="in_progress",
+            title="Where are you running?",
+            assistant_messages=(),
+            worklog_steps=("Cloning Dodaios/Dodaios",),
+            diff="",
+            error="",
+        ),
+        parsed,
+    ]
+    monkeypatch.setattr(
+        codex_cloud_wham,
+        "get_wham_task_details",
+        lambda tid, env=None: polls.pop(0) if len(polls) > 1 else polls[0],
+    )
+
+    async def _fast_sleep(_delay: float, _cancel: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(codex_cloud_wham, "_sleep_cancel", _fast_sleep)
+
+    status, err, sid = await cloud_runner.run_async_cloud_turn(
+        handle,
+        runner="codex-cli",
+        prompt="Auf welchem PC bist du?",
+        cwd=tmp_path,
+        model="",
+        effort="",
+        resume=None,
+        cloud_env="",
+        cloud_repo="Dodaios/Dodaios",
+        cloud_branch="main",
+    )
+    assert (status, err, sid) == ("done", None, "task_qa_1")
+    steps = [ev["payload"]["step"] for ev in handle.events if ev["kind"] == "setup_step"]
+    assert steps == ["connect", "fetch", "start"]
+    deltas = [ev["payload"]["text"] for ev in handle.events if ev["kind"] == "reasoning_delta"]
+    assert any("Cloning Dodaios/Dodaios" in d for d in deltas)
+    texts = [ev["payload"]["text"] for ev in handle.events if ev["kind"] == "assistant_text"]
+    assert texts == ["I am running in a Codex Cloud Linux VM on Dodaios/Dodaios."]
