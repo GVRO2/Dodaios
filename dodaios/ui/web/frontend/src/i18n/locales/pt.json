@@ -11893,7 +11893,18 @@
       "whatsapp_off": "Desligado",
       "whatsapp_restart_note": "Aplica-se após reiniciar a app.",
       "guide": "Abrir o guia",
-      "load_failed": "Não foi possível carregar as definições do telefone."
+      "load_failed": "Não foi possível carregar as definições do telefone.",
+      "sessions_title": "Conversas que este telefone pode ver",
+      "sessions_hint": "O telefone só vê as conversas que você escolher. Ele pode ler notificações, responder perguntas e aprovar uma vez — sem novas mensagens, microfone, ajustes ou permissões permanentes.",
+      "sessions_empty": "Ainda não há conversas.",
+      "grant_summary": "Apenas acesso de decisões: notificações, respostas a perguntas e aprovações únicas.",
+      "grant_expiry": "O acesso expira 7 dias após o pareamento e termina após 24 horas inativo. Pareie novamente aqui para renovar.",
+      "https_origin_note": "O QR usa o endereço HTTPS deste app, então o telefone o alcança pelo seu acesso privado.",
+      "login_lock_title": "Bloqueio de login do navegador",
+      "login_lock_hint": "Para acesso HTTPS privado, ative o bloqueio de login do navegador para que o app peça a Control Key antes de abrir.",
+      "device_legacy": "Pareamento antigo — pareie novamente para conceder acesso de decisões",
+      "device_policy_v1": "Acesso de decisões · {count} conversas",
+      "device_expires": "Acesso até {date}"
     },
     "app": {
       "title": "Assistente",
@@ -11967,7 +11978,8 @@
       "stale_revision": "Esta decisão mudou no computador. Mostrando a versão mais recente.",
       "decision_expired": "Esta decisão expirou.",
       "invalid_answers": "Algumas respostas não foram aceitas. Revise e tente de novo.",
-      "incomplete_answers": "Responda todas as perguntas antes de enviar."
+      "incomplete_answers": "Responda todas as perguntas antes de enviar.",
+      "unpair_remote_may_remain": "Sessão encerrada aqui, mas o computador não respondeu — o acesso remoto pode continuar ativo. Revogue este telefone no computador."
     }
   },
   "living_pages": {

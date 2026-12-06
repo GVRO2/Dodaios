@@ -707,12 +707,15 @@ export class PhoneApp {
 
   private async unpair(): Promise<void> {
     if (!window.confirm(t("unpair_confirm"))) return;
+    let revoked = true;
     try {
       await this.options.api.unpair();
     } catch {
-      /* the token is forgotten locally either way */
+      // Local sign-out still happens, but the phone must not claim the
+      // server revoked access it never confirmed (SCR-05).
+      revoked = false;
     }
-    this.state.note = t("unpaired_done");
+    this.state.note = revoked ? t("unpaired_done") : t("unpair_remote_may_remain");
     this.renderPairing();
   }
 

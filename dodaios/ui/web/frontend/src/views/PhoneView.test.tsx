@@ -61,6 +61,7 @@ describe("PhoneView", () => {
   it("mints a code and shows the QR with its LAN link", async () => {
     const calls = installFetch({
       "GET /api/mobile/status": () => status(),
+      "GET /api/mobile/sessions": () => [],
       "POST /api/mobile/pair/code": () => ({
         code: "ABCDE23456",
         expires_in: 300,
@@ -86,6 +87,7 @@ describe("PhoneView", () => {
     installFetch({
       "GET /api/mobile/status": () =>
         status({ listening: { bind_host: "127.0.0.1", loopback_only: true, port: 47821, https: false, lan_addresses: [] } }),
+      "GET /api/mobile/sessions": () => [],
     });
     mount();
     await screen.findByTestId("phone-not-reachable");
@@ -98,6 +100,7 @@ describe("PhoneView", () => {
     ];
     const calls = installFetch({
       "GET /api/mobile/status": () => status({ devices }),
+      "GET /api/mobile/sessions": () => [],
       "DELETE /api/mobile/devices/d1": () => {
         devices = [];
         return { removed: true };
@@ -111,10 +114,54 @@ describe("PhoneView", () => {
     expect(calls.some((c) => c.method === "DELETE" && c.url === "/api/mobile/devices/d1")).toBe(true);
   });
 
+  it("sends the picked sessions with the pairing code", async () => {
+    const calls = installFetch({
+      "GET /api/mobile/status": () => status(),
+      "GET /api/mobile/sessions": () => ({
+        sessions: [
+          { id: "s1", title: "Fix the bug", updated_ms: 1 },
+          { id: "s2", title: "Plan the release", updated_ms: 2 },
+        ],
+      }),
+      "POST /api/mobile/pair/code": (body) => ({
+        code: "ZZZZZ99999",
+        expires_in: 300,
+        urls: ["http://192.168.1.20:47821/m/#pair=ZZZZZ99999"],
+        session_ids: (body as { session_ids?: string[] }).session_ids ?? [],
+        listening: status().listening,
+      }),
+    });
+    mount();
+    const s1 = (await screen.findByTestId("phone-session-s1")) as HTMLInputElement;
+    fireEvent.click(s1);
+    const button = screen.getByTestId("phone-pair-button") as HTMLButtonElement;
+    await waitFor(() => expect(button.disabled).toBe(false));
+    fireEvent.click(button);
+    await screen.findByTestId("phone-pair-code");
+    const post = calls.find((c) => c.method === "POST" && c.url === "/api/mobile/pair/code");
+    expect(post?.body).toEqual({ session_ids: ["s1"] });
+  });
+
+  it("marks a legacy paired phone as needing re-pair", async () => {
+    installFetch({
+      "GET /api/mobile/status": () =>
+        status({
+          devices: [
+            { id: "d9", name: "Old phone", created_at: 1, last_seen_at: 2, push: false, policy: "legacy" },
+          ],
+        }),
+      "GET /api/mobile/sessions": () => [],
+    });
+    mount();
+    await screen.findByTestId("phone-device-d9");
+    expect(screen.getByText(/Legacy pairing/)).toBeTruthy();
+  });
+
   it("turns the WhatsApp channel on through its switch", async () => {
     let enabled = false;
     const calls = installFetch({
       "GET /api/mobile/status": () => status({ whatsapp: { ...status().whatsapp, enabled } }),
+      "GET /api/mobile/sessions": () => [],
       "PUT /api/mobile/whatsapp": (body) => {
         enabled = Boolean((body as { enabled: boolean }).enabled);
         return { ...status().whatsapp, enabled };

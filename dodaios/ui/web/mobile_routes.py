@@ -173,6 +173,21 @@ def _assistant_name(request: Request) -> str:
         return DEFAULT_ASSISTANT_NAME
 
 
+def _public_origin(request: Request) -> str:
+    """The origin the app is actually served on — the one a phone can reach.
+
+    Behind a private HTTPS ingress the request Host is the configured public
+    hostname, so this is the QR's origin; on a LAN bind it is the address the
+    desktop itself used, which the per-LAN URLs below improve on.
+    """
+    url = request.url
+    host = url.hostname or ""
+    port = url.port
+    default = 443 if url.scheme == "https" else 80
+    netloc = host if port in (None, default) else f"{host}:{port}"
+    return f"{url.scheme}://{netloc}"
+
+
 def _listening(request: Request) -> dict[str, Any]:
     host = _bind_host()
     loopback_only = host in _LOOPBACK
@@ -190,6 +205,7 @@ def mobile_status(request: Request) -> JSONResponse:
     """What the Phone settings page shows: paired phones, push readiness, reachability."""
     from dodaios.channels.whatsapp import load_whatsapp_config, whatsapp_status
     from dodaios.mobile.webpush import get_vapid
+    from dodaios.ui.web.surface_security import browser_login_required
 
     devices = get_devices()
     try:
@@ -203,6 +219,8 @@ def mobile_status(request: Request) -> JSONResponse:
             "open_codes": devices.open_codes(),
             "push_ready": bool(push_key),
             "listening": _listening(request),
+            "origin": _public_origin(request),
+            "browser_login_required": browser_login_required(),
             "whatsapp": whatsapp_status(load_whatsapp_config(), request.app.state),
         }
     )
@@ -236,12 +254,41 @@ def create_pairing_code(request: Request, body: PairCodeBody | None = None) -> J
     except PairingError as exc:
         raise _failure(exc) from exc
     listening = _listening(request)
-    scheme = "https" if listening["https"] else "http"
-    urls = [
-        f"{scheme}://{host}:{listening['port']}/m/#pair={issued['code']}"
-        for host in listening["lan_addresses"]
-    ]
+    if listening["https"]:
+        # The configured HTTPS origin (the ingress host the request arrived
+        # on) is the only address a phone can reliably reach; LAN addresses
+        # would mint links that bypass or miss the ingress.
+        urls = [f"{_public_origin(request)}/m/#pair={issued['code']}"]
+    else:
+        scheme = "http"
+        urls = [
+            f"{scheme}://{host}:{listening['port']}/m/#pair={issued['code']}"
+            for host in listening["lan_addresses"]
+        ]
     return _json({**issued, "urls": urls, "listening": listening})
+
+
+@router.get("/api/mobile/sessions", operation_id="mobile_sessions")
+def enrollable_sessions(request: Request) -> JSONResponse:
+    """Existing conversations the owner may enroll a phone into (SCR-01).
+
+    Same source ``pair/code`` validates against, so what the picker offers is
+    exactly what the code will accept — fail-closed by construction.
+    """
+    svc = _service(request)
+    sessions = svc.store.list_sessions(500)
+    return _json(
+        {
+            "sessions": [
+                {
+                    "id": session.session_id,
+                    "title": session.title or session.session_id,
+                    "updated_ms": session.updated_ms,
+                }
+                for session in sessions
+            ]
+        }
+    )
 
 
 @router.get("/api/mobile/devices", operation_id="mobile_devices")

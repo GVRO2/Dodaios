@@ -11893,7 +11893,18 @@
       "whatsapp_off": "Off",
       "whatsapp_restart_note": "Takes effect after the app restarts.",
       "guide": "Open the guide",
-      "load_failed": "The phone settings could not be loaded."
+      "load_failed": "The phone settings could not be loaded.",
+      "sessions_title": "Conversations this phone may see",
+      "sessions_hint": "The phone only sees the conversations you pick. It can read notifications, answer questions and approve once — no new messages, microphone, settings or standing permissions.",
+      "sessions_empty": "No conversations yet.",
+      "grant_summary": "Decision access only: notifications, question answers and one-time approvals.",
+      "grant_expiry": "Access expires 7 days after pairing and ends after 24 hours idle. Pair again here to renew.",
+      "https_origin_note": "The QR uses this app's HTTPS address, so the phone reaches it through your private ingress.",
+      "login_lock_title": "Browser login lock",
+      "login_lock_hint": "For private HTTPS access, turn on the browser login lock so the app asks for the Control Key before it opens.",
+      "device_legacy": "Legacy pairing — re-pair to grant decision access",
+      "device_policy_v1": "Decision access · {count} conversations",
+      "device_expires": "Access until {date}"
     },
     "app": {
       "title": "Assistant",
@@ -11967,7 +11978,8 @@
       "stale_revision": "This decision changed on the computer. Showing the latest version.",
       "decision_expired": "This decision expired.",
       "invalid_answers": "Some answers were not accepted. Review and try again.",
-      "incomplete_answers": "Answer every question before sending."
+      "incomplete_answers": "Answer every question before sending.",
+      "unpair_remote_may_remain": "Signed out here, but the computer could not be reached — remote access may still be active. Revoke this phone from the computer."
     }
   },
   "living_pages": {

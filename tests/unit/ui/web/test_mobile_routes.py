@@ -38,7 +38,9 @@ class _Store:
             {"seq": 3, "ts_ms": 3, "kind": "approval_required",
              "payload": {"approval_id": "ap1", "name": "run", "summary": "do it"}},
         ]
-        self.session = SimpleNamespace(session_id=LEAD, surface="jarvis", title="Lead")
+        self.session = SimpleNamespace(
+            session_id=LEAD, surface="jarvis", title="Lead", updated_ms=1
+        )
 
     def lead_session_id(self) -> str:
         return LEAD
@@ -596,3 +598,32 @@ def test_decision_submit_maps_coordinator_errors(harness, monkeypatch) -> None:
         headers=_auth(token),
     )
     assert response.status_code == 409
+
+
+def test_enrollable_sessions_lists_conversations_for_the_desktop_only(harness) -> None:
+    listed = harness.desktop.get("/api/mobile/sessions")
+    assert listed.status_code == 200, listed.text
+    sessions = listed.json()["sessions"]
+    assert sessions == [{"id": LEAD, "title": "Lead", "updated_ms": 1}]
+    # The picker source is the same one pair/code validates against.
+    assert harness.phone.get("/api/mobile/sessions").status_code == 401
+
+
+def test_status_reports_origin_and_browser_login_lock(harness) -> None:
+    status = harness.desktop.get("/api/mobile/status").json()
+    assert status["origin"] == "http://127.0.0.1:47821"
+    from dodaios.ui.web.surface_security import browser_login_required
+
+    assert status["browser_login_required"] is browser_login_required()
+
+
+def test_https_pairing_code_uses_the_configured_origin(harness) -> None:
+    """SCR-01/TP-01: over HTTPS the QR carries the served origin, not LAN IPs."""
+    secure = TestClient(
+        harness.desktop.app,
+        base_url="https://127.0.0.1:47821",
+        headers={"origin": "https://127.0.0.1:47821"},
+    )
+    secure.cookies.set(COOKIE_NAME, issue_token())
+    code = secure.post("/api/mobile/pair/code").json()
+    assert code["urls"] == [f"https://127.0.0.1:47821/m/#pair={code['code']}"]

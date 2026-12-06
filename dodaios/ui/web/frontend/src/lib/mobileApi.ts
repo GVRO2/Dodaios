@@ -9,6 +9,11 @@ export interface PairedPhone {
   created_at: number;
   last_seen_at: number;
   push: boolean;
+  /** "mobile_decisions_v1" grant, or "legacy" for pre-V1 credentials. */
+  policy?: string;
+  session_count?: number;
+  /** Grant expiry (unix seconds); null/absent for legacy records. */
+  expires_at?: number | null;
 }
 
 export interface Listening {
@@ -34,13 +39,24 @@ export interface MobileStatus {
   open_codes: number;
   push_ready: boolean;
   listening: Listening;
+  /** The origin the app is served on — the QR's HTTPS origin when proxied. */
+  origin?: string;
+  /** The app's browser login lock (`ui.require_browser_login`). */
+  browser_login_required?: boolean;
   whatsapp: WhatsAppState;
+}
+
+export interface EnrollableSession {
+  id: string;
+  title: string;
+  updated_ms: number;
 }
 
 export interface PairingCode {
   code: string;
   expires_in: number;
   urls: string[];
+  session_ids?: string[];
   listening: Listening;
 }
 
@@ -64,7 +80,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const mobileApi = {
   status: () => request<MobileStatus>("/api/mobile/status"),
-  pairCode: () => request<PairingCode>("/api/mobile/pair/code", { method: "POST" }),
+  pairCode: (sessionIds?: string[]) =>
+    request<PairingCode>("/api/mobile/pair/code", {
+      method: "POST",
+      body: JSON.stringify(sessionIds?.length ? { session_ids: sessionIds } : {}),
+    }),
+  sessions: () =>
+    request<{ sessions: EnrollableSession[] }>("/api/mobile/sessions").then((r) => r.sessions),
   devices: () => request<{ devices: PairedPhone[] }>("/api/mobile/devices").then((r) => r.devices),
   revoke: (id: string) =>
     request<{ removed: boolean }>(`/api/mobile/devices/${encodeURIComponent(id)}`, { method: "DELETE" }),
