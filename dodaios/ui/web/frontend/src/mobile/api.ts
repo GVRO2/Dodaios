@@ -51,10 +51,72 @@ export interface Timeline {
 }
 
 export interface Me {
-  device: { id: string; name: string; push: boolean };
+  device: { id: string; name: string; push: boolean; policy?: string };
   assistant_name: string;
   push_key: string;
   push_subscribed: boolean;
+}
+
+// ------------------------------------------------------------- decisions
+
+export interface DecisionOption {
+  index: number;
+  label: string;
+}
+
+export interface DecisionQuestion {
+  index: number;
+  prompt: string;
+  options: DecisionOption[];
+  multi: boolean;
+  allow_text: boolean;
+  required: boolean;
+  answered: boolean;
+  accepted_answer: { answer?: string; option_index?: number | null; option_indices?: number[] } | null;
+}
+
+export interface DecisionAction {
+  name: string;
+  target: string;
+  consequences: string;
+  safe_parameters: string;
+  preview_complete: boolean;
+}
+
+export interface Decision {
+  id: string;
+  session_id: string;
+  session_title: string;
+  revision: string;
+  kind: "question" | "approval";
+  state: "pending" | "desktop_required" | string;
+  expires_at: string | null;
+  capabilities: { answer: boolean; allow_once: boolean; deny_once: boolean };
+  reason_code: string | null;
+  questions?: DecisionQuestion[];
+  action?: DecisionAction;
+}
+
+export interface DecisionPage {
+  items: Decision[];
+  next_cursor: string | null;
+  as_of: string;
+}
+
+export interface Receipt {
+  receipt_id: string;
+  operation_id: string;
+  decision_id: string;
+  revision: string;
+  outcome: "accepted" | "resolved" | "expired" | "uncertain" | string;
+  dispatch_state: "ready" | "dispatching" | "acknowledged" | "uncertain" | "expired" | string;
+  accepted_at: string;
+}
+
+export interface FieldError {
+  index: number;
+  code: string;
+  message: string;
 }
 
 export interface Storage {
@@ -187,6 +249,49 @@ export class MobileApi {
 
   unsubscribePush(): Promise<{ subscribed: boolean }> {
     return this.send("/api/mobile/app/push/subscription", { method: "DELETE" });
+  }
+
+  // ---------------------------------------------------------- decisions (V1)
+
+  decisions(cursor = ""): Promise<DecisionPage> {
+    const q = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
+    return this.send<DecisionPage>(`/api/mobile/app/decisions?limit=50${q}`);
+  }
+
+  decision(id: string): Promise<Decision> {
+    return this.send<Decision>(`/api/mobile/app/decisions/${encodeURIComponent(id)}`);
+  }
+
+  submitAnswers(
+    id: string,
+    operationId: string,
+    revision: string,
+    answers: { index: number; option_indices?: number[]; text?: string }[],
+  ): Promise<Receipt> {
+    return this.send<Receipt>(`/api/mobile/app/decisions/${encodeURIComponent(id)}/answers`, {
+      method: "POST",
+      body: JSON.stringify({ operation_id: operationId, revision, answers }),
+    });
+  }
+
+  submitApproval(
+    id: string,
+    operationId: string,
+    revision: string,
+    decision: "allow_once" | "deny_once",
+  ): Promise<Receipt> {
+    return this.send<Receipt>(`/api/mobile/app/decisions/${encodeURIComponent(id)}/approval`, {
+      method: "POST",
+      body: JSON.stringify({ operation_id: operationId, revision, decision }),
+    });
+  }
+
+  operation(operationId: string): Promise<Receipt> {
+    return this.send<Receipt>(`/api/mobile/app/operations/${encodeURIComponent(operationId)}`);
+  }
+
+  receipt(receiptId: string): Promise<Receipt> {
+    return this.send<Receipt>(`/api/mobile/app/receipts/${encodeURIComponent(receiptId)}`);
   }
 
   async unpair(): Promise<void> {

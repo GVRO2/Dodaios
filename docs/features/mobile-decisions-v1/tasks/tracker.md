@@ -1,6 +1,6 @@
 # Task tracker
 
-T1–T8 implemented on `codex/mobile-decisions-v1`; T9–T12 not started.
+T1–T9 implemented on `codex/mobile-decisions-v1`; T10–T12 not started.
 
 | Task | Status | Step | Evidence |
 |---|---|---|---|
@@ -12,7 +12,7 @@ T1–T8 implemented on `codex/mobile-decisions-v1`; T9–T12 not started.
 | [T6](t6.md) | done | Strict whole-card validation | Contract Answer shape (index + option_indices|text), field_errors 422 before reservation, accepted fields read-only, uuid operation_id; 14 coordinator tests incl. TP-04 live/deferred/multi/text/invalid, 90-test subset green, ruff clean |
 | [T7](t7.md) | done | Once-only approval enforcement | credentials/plan tools/unsafe previews -> desktop_required in projection; bodies extra=forbid; allow_once/deny_once map to plain allow/deny only; TP-05 tests (credential, plan, revision binding, deny) + 93-test subset green |
 | [T8](t8.md) | done | Scoped private notifications | attention pushes require V1 grant + enrolled session, generic payload (no summaries), per-device+revision dedupe; 3 TP-08 tests, 88-test subset green, ruff clean |
-| [T9](t9.md) | todo | Not started | None |
+| [T9](t9.md) | done | Mobile decision UI | `src/mobile/app.ts` rewritten as SCR-02..05 decision surface (inbox, question review, exact-action approval, receipt states); composer/mic removed; `api.ts` gains decisions/answers/approval/operations/receipts methods; 33 new `mobile.app` strings across 5 locales; vitest 16 mobile + 68 parity green, `npm run build` clean |
 | [T10](t10.md) | todo | Not started | None |
 | [T11](t11.md) | todo | Not started | None |
 | [T12](t12.md) | todo | Not started | None |
