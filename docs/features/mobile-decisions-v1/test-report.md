@@ -8,7 +8,7 @@ leave the row explicitly failed/blocked).
 
 | Field | Value |
 |---|---|
-| Candidate SHA | `codex/mobile-decisions-v1` HEAD after PR #5 review/gate fixes — record exact `git rev-parse HEAD` when owner-run TP-11 executes |
+| Candidate SHA | `d1398f0c2` (code candidate; record exact `git rev-parse HEAD` when owner-run TP-11 executes) |
 | Branch / PR | `codex/mobile-decisions-v1` / PR #5 |
 | App under test | Dodaios Dev app (never the `main` install) |
 | Date / time | |
@@ -52,4 +52,4 @@ is run; recorded here:
 ## Disposition
 
 - [ ] TP-11 evidence complete — T12 can close.
-- [ ] Partially blocked — list failed/blocked rows above; T12 stays open.
+- [x] Partially blocked — rows 1–7 blocked (owner deferred external-network TP-11 acceptance; no remote-readiness declaration); T12 stays open.
