@@ -1,6 +1,6 @@
 # Task tracker
 
-T1–T10 implemented on `codex/mobile-decisions-v1`; T11–T12 not started.
+T1–T11 implemented on `codex/mobile-decisions-v1`; T12 not started (needs owner device).
 
 | Task | Status | Step | Evidence |
 |---|---|---|---|
@@ -14,5 +14,5 @@ T1–T10 implemented on `codex/mobile-decisions-v1`; T11–T12 not started.
 | [T8](t8.md) | done | Scoped private notifications | attention pushes require V1 grant + enrolled session, generic payload (no summaries), per-device+revision dedupe; 3 TP-08 tests, 88-test subset green, ruff clean |
 | [T9](t9.md) | done | Mobile decision UI | `src/mobile/app.ts` rewritten as SCR-02..05 decision surface (inbox, question review, exact-action approval, receipt states); composer/mic removed; `api.ts` gains decisions/answers/approval/operations/receipts methods; 33 new `mobile.app` strings across 5 locales; vitest 16 mobile + 68 parity green, `npm run build` clean |
 | [T10](t10.md) | done | HTTPS enrollment + recovery UX | `GET /api/mobile/sessions` picker + `session_ids` in pair/code; status reports `origin` + `browser_login_required`; HTTPS QR uses served origin; PhoneView shows scope/capabilities/expiry/login-lock/legacy re-pair; truthful unpair failure; 23 route tests + 6 PhoneView tests + parity green |
-| [T11](t11.md) | todo | Not started | None |
+| [T11](t11.md) | done | Composite E2E journey | `tests/integration/test_mobile_decisions_e2e.py` — real middleware/store/ledger, fake runtime+push: enrollment, scoped generic notification, whole-card answers, allow_once, idempotent/conflict/stale/raced submissions, revoke, restart->uncertain; 2 tests + 101-test subset green |
 | [T12](t12.md) | todo | Not started | None |
