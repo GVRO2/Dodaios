@@ -181,10 +181,12 @@ def _public_origin(request: Request) -> str:
     desktop itself used, which the per-LAN URLs below improve on.
     """
     url = request.url
-    host = url.hostname or ""
-    port = url.port
     default = 443 if url.scheme == "https" else 80
-    netloc = host if port in (None, default) else f"{host}:{port}"
+    # url.netloc keeps bracketed IPv6 hosts and any non-default port intact;
+    # only an explicit default port is worth dropping from the QR origin.
+    netloc = url.netloc
+    if url.port == default:
+        netloc = netloc.rsplit(":", 1)[0]
     return f"{url.scheme}://{netloc}"
 
 

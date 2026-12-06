@@ -17,10 +17,17 @@ export class Unpaired extends Error {
   }
 }
 
+export interface FieldError {
+  index: number;
+  code: string;
+  message: string;
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    public readonly fieldErrors: FieldError[] = [],
   ) {
     super(message);
     this.name = "ApiError";
@@ -184,13 +191,29 @@ export class MobileApi {
     }
     if (!response.ok) {
       let detail = `${response.status}`;
+      let fieldErrors: FieldError[] = [];
       try {
-        const body = (await response.json()) as { detail?: unknown };
+        const body = (await response.json()) as {
+          detail?: unknown;
+          message?: unknown;
+          field_errors?: unknown;
+        };
         if (typeof body.detail === "string") detail = body.detail;
+        else if (typeof body.message === "string") detail = body.message;
+        if (Array.isArray(body.field_errors)) {
+          fieldErrors = body.field_errors.filter(
+            (e): e is FieldError =>
+              typeof e === "object" &&
+              e !== null &&
+              typeof (e as FieldError).index === "number" &&
+              typeof (e as FieldError).code === "string" &&
+              typeof (e as FieldError).message === "string",
+          );
+        }
       } catch {
         /* a plain-text error keeps the status code */
       }
-      throw new ApiError(response.status, detail);
+      throw new ApiError(response.status, detail, fieldErrors);
     }
     return (await response.json()) as T;
   }

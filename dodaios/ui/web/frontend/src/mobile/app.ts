@@ -13,6 +13,7 @@ import {
   type Decision,
   type DecisionPage,
   type DecisionQuestion,
+  type FieldError,
   type MobileApi,
   type Receipt,
   Unpaired,
@@ -50,6 +51,7 @@ interface State {
   draft: Draft;
   receipt: Receipt | null;
   operationId: string;
+  fieldErrors: FieldError[];
   busy: string;
   note: string;
   lastRefresh: number;
@@ -89,6 +91,7 @@ export class PhoneApp {
     draft: { picks: new Map(), texts: new Map() },
     receipt: null,
     operationId: "",
+    fieldErrors: [],
     busy: "",
     note: "",
     lastRefresh: 0,
@@ -224,10 +227,10 @@ export class PhoneApp {
     const kindKey = d.kind === "question" ? "kind_question" : "kind_approval";
     const stateKey =
       d.state === "pending" ? "state_pending" : d.state === "desktop_required" ? "state_desktop" : "state_other";
-    const open = d.state === "pending";
+    const open = d.state === "pending" || d.state === "desktop_required";
     return `
       <li class="row row-card">
-        <button type="button" class="card decision-card ${open ? "" : "is-locked"}" data-action="open" data-id="${this.escape(d.id)}" ${open ? "" : "disabled"}>
+        <button type="button" class="card decision-card ${d.state === "pending" ? "" : "is-locked"}" data-action="open" data-id="${this.escape(d.id)}" ${open ? "" : "disabled"}>
           <span class="decision-kind">${t(kindKey)}</span>
           <span class="decision-title">${this.escape(d.session_title || d.session_id)}</span>
           <span class="decision-state">${t(stateKey)}</span>
@@ -261,15 +264,11 @@ export class PhoneApp {
   private async openDecision(id: string): Promise<void> {
     this.state.busy = "detail";
     this.setNote("");
+    let detail: Decision;
     try {
-      const detail = await this.options.api.decision(id);
-      this.state.detail = detail;
-      this.state.draft = { picks: new Map(), texts: new Map() };
-      // Pre-fill nothing: recommendations are never silently submitted, and
-      // accepted fields stay read-only from authoritative state.
-      if (detail.kind === "question") this.renderQuestion();
-      else this.renderApproval();
+      detail = await this.options.api.decision(id);
     } catch (cause) {
+      this.state.busy = "";
       if (cause instanceof Unpaired) {
         this.state.note = t("unpaired");
         this.renderPairing();
@@ -277,9 +276,16 @@ export class PhoneApp {
       }
       this.state.note = cause instanceof ApiError ? cause.message : t("load_failed");
       this.renderInbox();
-    } finally {
-      this.state.busy = "";
+      return;
     }
+    this.state.busy = "";
+    this.state.detail = detail;
+    this.state.draft = { picks: new Map(), texts: new Map() };
+    this.state.fieldErrors = [];
+    // Pre-fill nothing: recommendations are never silently submitted, and
+    // accepted fields stay read-only from authoritative state.
+    if (detail.kind === "question") this.renderQuestion();
+    else this.renderApproval();
   }
 
   private backToInbox(): void {
@@ -297,14 +303,18 @@ export class PhoneApp {
     if (!d || d.kind !== "question") return;
     this.state.screen = "question";
     const questions = d.questions ?? [];
-    const body = questions
-      .map((q) => this.questionBlock(q))
-      .join("");
     const canAnswer = d.state === "pending" && d.capabilities.answer;
+    const body = questions
+      .map((q) => this.questionBlock(q, canAnswer))
+      .join("");
+    const desktopNote =
+      d.state === "desktop_required"
+        ? `<p class="note">${t("desktop_required")}</p>`
+        : "";
     this.options.root.innerHTML = `
       ${this.header(d.session_title || t("kind_question"))}
       <p class="status" data-status>${this.escape(this.statusLine())}</p>
-      <main class="timeline-wrap"><div class="decision-body">${body}</div></main>
+      <main class="timeline-wrap"><div class="decision-body">${body}${desktopNote}</div></main>
       ${this.state.note ? `<p class="note is-error" role="alert" data-note>${this.escape(this.state.note)}</p>` : ""}
       <footer class="composer">
         <button type="submit" form="decision-form" class="btn btn-primary" ${canAnswer && !this.state.busy ? "" : "disabled"}>${t("submit_answers")}</button>
@@ -312,9 +322,13 @@ export class PhoneApp {
       <form id="decision-form" data-form="answers" hidden></form>`;
   }
 
-  private questionBlock(q: DecisionQuestion): string {
+  private questionBlock(q: DecisionQuestion, interactive: boolean): string {
     const accepted = q.accepted_answer;
-    const isAnswered = q.answered || accepted !== null;
+    const isAnswered = q.answered || accepted !== null || !interactive;
+    const fieldErrors = this.state.fieldErrors
+      .filter((e) => e.index === q.index)
+      .map((e) => `<p class="field-error" data-qerror="${q.index}">${this.escape(e.message)}</p>`)
+      .join("");
     const options = q.options
       .map((opt) => {
         const checked =
@@ -339,6 +353,7 @@ export class PhoneApp {
         ${isAnswered && accepted?.answer ? `<p class="accepted">${t("accepted_answer")}: ${this.escape(accepted.answer)}</p>` : ""}
         <div class="options" role="${q.multi ? "group" : "radiogroup"}">${options}</div>
         ${text}
+        ${fieldErrors}
       </section>`;
   }
 
@@ -477,6 +492,9 @@ export class PhoneApp {
     const q = d?.questions?.find((item) => item.index === qIndex);
     if (!d || !q || q.answered || q.accepted_answer) return;
     const set = this.state.draft.picks.get(qIndex) ?? new Set<number>();
+    if (this.state.fieldErrors.length) {
+      this.state.fieldErrors = this.state.fieldErrors.filter((e) => e.index !== qIndex);
+    }
     const value = Number(input.value);
     if (input.type === "checkbox") {
       if (input.checked) set.add(value);
@@ -492,6 +510,9 @@ export class PhoneApp {
     const input = event.target as HTMLInputElement;
     const qIndex = Number(input.dataset.qtext);
     if (!Number.isInteger(qIndex)) return;
+    if (this.state.fieldErrors.length) {
+      this.state.fieldErrors = this.state.fieldErrors.filter((e) => e.index !== qIndex);
+    }
     this.state.draft.texts.set(qIndex, input.value);
   }
 
@@ -535,6 +556,7 @@ export class PhoneApp {
       await this.handleSubmitError(cause, operationId);
     } finally {
       this.state.busy = "";
+      this.repaintDetail();
     }
   }
 
@@ -553,7 +575,14 @@ export class PhoneApp {
       await this.handleSubmitError(cause, operationId);
     } finally {
       this.state.busy = "";
+      this.repaintDetail();
     }
+  }
+
+  /** Repaint the detail screen after a submit settles so controls re-enable. */
+  private repaintDetail(): void {
+    if (this.state.screen === "question") this.renderQuestion();
+    else if (this.state.screen === "approval") this.renderApproval();
   }
 
   private async handleSubmitError(cause: unknown, operationId: string): Promise<void> {
@@ -575,7 +604,8 @@ export class PhoneApp {
         return;
       }
       if (cause.status === 422) {
-        this.setNote(t("invalid_answers"));
+        this.state.fieldErrors = cause.fieldErrors;
+        this.setNote(cause.fieldErrors.length ? "" : t("invalid_answers"));
         return;
       }
       // Unknown delivery: reconcile by operation id, never blind retry.
