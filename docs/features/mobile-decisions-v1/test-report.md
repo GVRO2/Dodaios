@@ -8,8 +8,8 @@ leave the row explicitly failed/blocked).
 
 | Field | Value |
 |---|---|
-| Candidate SHA | `3ca4b170c` (+ fixes, if any — record exact `git rev-parse HEAD`) |
-| Branch / PR | `codex/mobile-decisions-v1` / draft PR #5 |
+| Candidate SHA | `codex/mobile-decisions-v1` HEAD after PR #5 review/gate fixes — record exact `git rev-parse HEAD` when owner-run TP-11 executes |
+| Branch / PR | `codex/mobile-decisions-v1` / PR #5 |
 | App under test | Dodaios Dev app (never the `main` install) |
 | Date / time | |
 

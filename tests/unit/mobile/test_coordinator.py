@@ -495,3 +495,32 @@ def test_tp05_deny_once_maps_to_deny_and_unsafe_stays_desktop(env) -> None:
                 payload={"decision": "allow_once"})
     assert err.value.status == 409
     assert unsafe.calls["approvals"] == []
+
+
+def test_tp05_permanent_only_approval_cannot_be_approved_from_mobile(env) -> None:
+    """TP-05: ACP permanent-only approvals project desktop_required and reject submit."""
+    from dodaios.mobile import decisions as decisions_mod
+
+    svc = _service(
+        env.store,
+        approvals={"a1": _Future()},
+        approval_session={"a1": "s1"},
+    )
+    svc._approval_options = {"a1": frozenset({"allow_always"})}
+    item = decisions_mod.find_decision(svc, env.device.session_ids, "a_a1")
+    assert item is not None
+    assert item["state"] == "desktop_required"
+    assert item["reason_code"] == "permanent_grant_only"
+    assert item["capabilities"] == {"answer": False, "allow_once": False, "deny_once": False}
+
+    with pytest.raises(coordinator.SubmitError) as err:
+        _submit(
+            svc,
+            env.device,
+            "a_a1",
+            revision=item["revision"],
+            operation_id="op-perm",
+            payload={"decision": "allow_once"},
+        )
+    assert err.value.status == 409
+    assert svc.calls["approvals"] == []

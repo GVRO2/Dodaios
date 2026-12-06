@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import sqlite3
 import uuid
 from typing import TYPE_CHECKING, Any
@@ -36,6 +37,55 @@ from dodaios.agent_chat.events import now_ms
 
 if TYPE_CHECKING:
     from dodaios.agent_chat.store import AgentChatStore
+
+log = logging.getLogger(__name__)
+
+_MOBILE_SCHEMA = """
+-- Mobile decisions V1 (docs/features/mobile-decisions-v1/data-model.md):
+-- the authoritative record behind GET /api/mobile/app/decisions. A decision
+-- row is registered by source identity + generation; a receipt is the
+-- once-only reservation a phone's operation_id buys; the intent tracks what
+-- happened to the dispatch after acceptance.
+CREATE TABLE IF NOT EXISTS mobile_decisions (
+    decision_id    TEXT PRIMARY KEY,
+    session_id     TEXT NOT NULL,
+    source_kind    TEXT NOT NULL,
+    source_id      TEXT NOT NULL,
+    generation     INTEGER NOT NULL DEFAULT 0,
+    revision       TEXT NOT NULL,
+    state          TEXT NOT NULL,
+    expires_ms     INTEGER,
+    capabilities   TEXT NOT NULL DEFAULT '{}',
+    created_ms     INTEGER NOT NULL,
+    updated_ms     INTEGER NOT NULL,
+    UNIQUE (session_id, source_kind, source_id, generation)
+);
+CREATE TABLE IF NOT EXISTS mobile_receipts (
+    receipt_id       TEXT PRIMARY KEY,
+    device_id        TEXT NOT NULL,
+    credential_epoch INTEGER NOT NULL,
+    operation_id     TEXT NOT NULL,
+    decision_id      TEXT NOT NULL,
+    revision         TEXT NOT NULL,
+    payload_digest   TEXT NOT NULL,
+    outcome          TEXT NOT NULL,
+    dispatch_state   TEXT NOT NULL,
+    accepted_ms      INTEGER NOT NULL,
+    UNIQUE (device_id, credential_epoch, operation_id)
+);
+CREATE TABLE IF NOT EXISTS mobile_dispatch_intents (
+    receipt_id        TEXT PRIMARY KEY,
+    adapter_identity  TEXT NOT NULL DEFAULT '',
+    state             TEXT NOT NULL,
+    created_ms        INTEGER NOT NULL,
+    updated_ms        INTEGER NOT NULL
+);
+"""
+
+
+def ensure_mobile_decision_schema(conn: sqlite3.Connection) -> None:
+    """Create the mobile decision, receipt and intent tables when absent."""
+    conn.executescript(_MOBILE_SCHEMA)
 
 #: Decision states (contract Decision.state minus transient page states).
 DECISION_PENDING = "pending"
@@ -72,6 +122,7 @@ def _digest(payload: Any) -> str:
     try:
         body = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
     except (TypeError, ValueError):
+        log.debug("mobile decision_ledger: payload not JSON-serializable, using repr fallback")
         body = repr(payload)
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
@@ -445,4 +496,5 @@ __all__ = [
     "INTENT_UNCERTAIN",
     "DecisionLedger",
     "LedgerError",
+    "ensure_mobile_decision_schema",
 ]

@@ -484,6 +484,14 @@ export class PhoneApp {
     }
   }
 
+  private clearFieldError(qIndex: number): void {
+    if (!this.state.fieldErrors.length) return;
+    this.state.fieldErrors = this.state.fieldErrors.filter((e) => e.index !== qIndex);
+    this.options.root
+      .querySelectorAll(`[data-qerror="${qIndex}"]`)
+      .forEach((node) => node.remove());
+  }
+
   private onChange(event: Event): void {
     const input = event.target as HTMLInputElement;
     const qIndex = Number(input.closest?.("[data-q]")?.getAttribute("data-q"));
@@ -492,9 +500,7 @@ export class PhoneApp {
     const q = d?.questions?.find((item) => item.index === qIndex);
     if (!d || !q || q.answered || q.accepted_answer) return;
     const set = this.state.draft.picks.get(qIndex) ?? new Set<number>();
-    if (this.state.fieldErrors.length) {
-      this.state.fieldErrors = this.state.fieldErrors.filter((e) => e.index !== qIndex);
-    }
+    this.clearFieldError(qIndex);
     const value = Number(input.value);
     if (input.type === "checkbox") {
       if (input.checked) set.add(value);
@@ -510,9 +516,7 @@ export class PhoneApp {
     const input = event.target as HTMLInputElement;
     const qIndex = Number(input.dataset.qtext);
     if (!Number.isInteger(qIndex)) return;
-    if (this.state.fieldErrors.length) {
-      this.state.fieldErrors = this.state.fieldErrors.filter((e) => e.index !== qIndex);
-    }
+    this.clearFieldError(qIndex);
     this.state.draft.texts.set(qIndex, input.value);
   }
 
@@ -547,10 +551,10 @@ export class PhoneApp {
     this.state.busy = "submitting";
     this.renderQuestion();
     const operationId = newOperationId();
+    this.state.operationId = operationId;
     try {
       const receipt = await this.options.api.submitAnswers(d.id, operationId, d.revision, answers);
       this.state.receipt = receipt;
-      this.state.operationId = operationId;
       this.renderReceipt();
     } catch (cause) {
       await this.handleSubmitError(cause, operationId);
@@ -566,10 +570,10 @@ export class PhoneApp {
     this.state.busy = "submitting";
     this.renderApproval();
     const operationId = newOperationId();
+    this.state.operationId = operationId;
     try {
       const receipt = await this.options.api.submitApproval(d.id, operationId, d.revision, decision);
       this.state.receipt = receipt;
-      this.state.operationId = operationId;
       this.renderReceipt();
     } catch (cause) {
       await this.handleSubmitError(cause, operationId);
@@ -608,19 +612,17 @@ export class PhoneApp {
         this.setNote(cause.fieldErrors.length ? "" : t("invalid_answers"));
         return;
       }
-      // Unknown delivery: reconcile by operation id, never blind retry.
-      try {
-        const receipt = await this.options.api.operation(operationId);
-        this.state.receipt = receipt;
-        this.renderReceipt();
-        return;
-      } catch {
-        /* fall through to the generic note */
-      }
-      this.setNote(cause.message || t("send_failed"));
-      return;
     }
-    this.setNote(t("send_failed"));
+    // Unknown delivery (5xx or network failure): reconcile by operation id, never blind retry.
+    try {
+      const receipt = await this.options.api.operation(operationId);
+      this.state.receipt = receipt;
+      this.renderReceipt();
+      return;
+    } catch {
+      /* fall through to the generic note */
+    }
+    this.setNote(cause instanceof ApiError && cause.message ? cause.message : t("send_failed"));
   }
 
   private async recheckOperation(): Promise<void> {

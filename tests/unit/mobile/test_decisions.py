@@ -276,3 +276,39 @@ def test_tp05_revision_binds_the_exact_action() -> None:
     svc._approval_call = {"a1": ("run_command", {"command": "rm -rf build"})}
     second = mod.project_decisions(svc, ["s1"])[0]["revision"]
     assert first != second
+
+
+def test_tp05_permanent_only_acp_approval_is_desktop_required() -> None:
+    """TP-05: ACP approvals lacking allow_once/reject_once stay desktop_required."""
+    futs = {
+        "a1": (_pending_future(), "s1"),
+        "a2": (_pending_future(), "s1"),
+        "a3": (_pending_future(), "s1"),
+    }
+    svc = _service({"s1": _session("s1")}, approvals=futs)
+    svc._approval_call = {
+        "a1": ("run_command", {"command": "ls"}),
+        "a2": ("run_command", {"command": "ls"}),
+        "a3": ("run_command", {"command": "ls"}),
+    }
+    svc._approval_options = {
+        "a1": frozenset({"allow_always"}),
+        "a2": frozenset({"allow_once", "reject_always"}),
+        "a3": frozenset({"allow_once", "allow_always", "reject_once"}),
+    }
+    items = {i["id"]: i for i in mod.project_decisions(svc, ["s1"])}
+    assert items["a_a1"]["state"] == "desktop_required"
+    assert items["a_a1"]["reason_code"] == "permanent_grant_only"
+    assert items["a_a1"]["capabilities"] == {
+        "answer": False,
+        "allow_once": False,
+        "deny_once": False,
+    }
+    assert items["a_a2"]["state"] == "desktop_required"
+    assert items["a_a2"]["reason_code"] == "permanent_grant_only"
+    assert items["a_a3"]["state"] == "pending"
+    assert items["a_a3"]["capabilities"] == {
+        "answer": False,
+        "allow_once": True,
+        "deny_once": True,
+    }

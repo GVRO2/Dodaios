@@ -24,6 +24,22 @@ def _as_shown_only(card: dict[str, Any]) -> dict[str, Any]:
     return {**card, "preview": {**preview, "fields": fields}}
 
 
+def _record_acp_options(service: Any, approval_id: str) -> frozenset[str] | None:
+    from dodaios.agent_runtimes.acp import current_permission_option_kinds
+
+    option_kinds = current_permission_option_kinds()
+    bag = getattr(service, "_approval_options", None)
+    if option_kinds is not None and isinstance(bag, dict):
+        bag[approval_id] = option_kinds
+    return option_kinds
+
+
+def _clear_acp_options(service: Any, approval_id: str) -> None:
+    bag = getattr(service, "_approval_options", None)
+    if isinstance(bag, dict):
+        bag.pop(approval_id, None)
+
+
 class ApprovalsMixin(_HostBase):
     """Approval cards, standing rules and their persistence."""
 
@@ -59,6 +75,7 @@ class ApprovalsMixin(_HostBase):
         self._approvals[approval_id] = fut
         self._approval_session[approval_id] = session_id
         self._approval_call[approval_id] = (name, args)
+        option_kinds = _record_acp_options(self, approval_id)
         await self._emit(
             session_id,
             _s.make_event(
@@ -95,6 +112,7 @@ class ApprovalsMixin(_HostBase):
             self._approvals.pop(approval_id, None)
             self._approval_session.pop(approval_id, None)
             self._approval_call.pop(approval_id, None)
+            _clear_acp_options(self, approval_id)
             edits = self._approval_edits.pop(approval_id, None)
             choice = self._approval_choice.pop(approval_id, None)
             feedback = self._approval_feedback.pop(approval_id, "")
@@ -104,7 +122,16 @@ class ApprovalsMixin(_HostBase):
             # The person moved on: the call is refused with the reason, the card
             # stays open, and its later answer continues the work.
             await self.deferred_approvals.set_aside(
-                _s.Deferred(session_id, turn_id, approval_id, call_id, name, dict(args), summary)
+                _s.Deferred(
+                    session_id,
+                    turn_id,
+                    approval_id,
+                    call_id,
+                    name,
+                    dict(args),
+                    summary,
+                    option_kinds=option_kinds,
+                )
             )
             self._deny_feedback[(session_id, call_id)] = _s.DEFER_NOTICE
             return "deny"

@@ -70,6 +70,7 @@ class Deferred:
     name: str
     args: dict[str, Any]
     summary: str
+    option_kinds: frozenset[str] | None = None
 
 
 class DeferredApprovals:
