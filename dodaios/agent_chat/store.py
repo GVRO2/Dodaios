@@ -359,6 +359,9 @@ class AgentChatStore(DevinStoreMixin):
                 # corrupts the file; at worst a power cut loses the last events.
                 self._conn.execute("PRAGMA synchronous=NORMAL")
             self._conn.executescript(_SCHEMA)
+            from dodaios.agent_chat.decision_ledger import ensure_mobile_decision_schema
+
+            ensure_mobile_decision_schema(self._conn)
             self._migrate()
             # A voice turn id only has to outlive a redelivery, not the chat.
             self._conn.execute(

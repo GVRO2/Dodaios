@@ -131,3 +131,55 @@ def test_nothing_known_still_asks_as_a_plain_tool() -> None:
     assert name == "tool"
     assert args == {}
     assert summary == "tool"
+
+
+def test_allow_once_never_falls_back_to_allow_always() -> None:
+    from dodaios.agent_runtimes.acp import current_permission_option_kinds
+
+    class _DecisionIO(_IO):
+        def __init__(self, decision: str) -> None:
+            super().__init__()
+            self._decision = decision
+            self.seen_kinds: frozenset[str] | None = None
+
+        async def ask(self, call_id: str, name: str, args: dict[str, Any], summary: str) -> str:
+            self.seen_kinds = current_permission_option_kinds()
+            self.asked.append((call_id, name, args, summary))
+            return self._decision
+
+    perm_only = [
+        {"kind": "allow_always", "optionId": "o_always"},
+        {"kind": "reject_always", "optionId": "o_reject_always"},
+    ]
+    call = {"toolCall": {"toolCallId": "call_perm"}, "options": perm_only}
+
+    io_once = _DecisionIO("allow_once")
+    outcome_once = asyncio.run(
+        AcpTurn(turn_id="t1", cwd=".", prompt_text="hi")._permission(call, io_once)  # noqa: SLF001
+    )
+    assert outcome_once == {"outcome": "cancelled"}
+    assert io_once.seen_kinds == frozenset({"allow_always", "reject_always"})
+    assert current_permission_option_kinds() is None
+
+    io_deny_once = _DecisionIO("deny_once")
+    outcome_deny = asyncio.run(
+        AcpTurn(turn_id="t1", cwd=".", prompt_text="hi")._permission(call, io_deny_once)  # noqa: SLF001
+    )
+    assert outcome_deny == {"outcome": "cancelled"}
+
+    # Desktop "allow" keeps its existing fallback to allow_always.
+    io_desktop = _DecisionIO("allow")
+    outcome_desktop = asyncio.run(
+        AcpTurn(turn_id="t1", cwd=".", prompt_text="hi")._permission(call, io_desktop)  # noqa: SLF001
+    )
+    assert outcome_desktop == {"outcome": "selected", "optionId": "o_always"}
+
+    # Mobile allow_once selects allow_once when offered alongside allow_always.
+    io_has_once = _DecisionIO("allow_once")
+    outcome_has_once = asyncio.run(
+        AcpTurn(turn_id="t1", cwd=".", prompt_text="hi")._permission(  # noqa: SLF001
+            {"toolCall": {"toolCallId": "call_once"}, "options": _OPTIONS},
+            io_has_once,
+        )
+    )
+    assert outcome_has_once == {"outcome": "selected", "optionId": "o1"}

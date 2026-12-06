@@ -1,10 +1,11 @@
 /**
  * The phone's client for `/api/mobile/app/*`.
  *
- * The device token a redeemed pairing code answered with is the only
- * credential; it lives in this browser's storage and rides as a Bearer header.
- * A 401 means the desktop revoked this phone (or the token never existed):
- * the token is dropped and the app returns to its pairing screen.
+ * Redeeming a pairing code sets an HttpOnly, SameSite=Strict cookie scoped to
+ * `/api/mobile/app`; JavaScript never sees or persists the device credential.
+ * Any legacy token left in localStorage from an older build is sent once on
+ * `/api/mobile/app/me` so the server upgrades it to the HttpOnly cookie, then
+ * removed from storage immediately.
  */
 
 export const TOKEN_KEY = "dodaios.mobile.token";
@@ -16,10 +17,17 @@ export class Unpaired extends Error {
   }
 }
 
+export interface FieldError {
+  index: number;
+  code: string;
+  message: string;
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    public readonly fieldErrors: FieldError[] = [],
   ) {
     super(message);
     this.name = "ApiError";
@@ -50,10 +58,72 @@ export interface Timeline {
 }
 
 export interface Me {
-  device: { id: string; name: string; push: boolean };
+  device: { id: string; name: string; push: boolean; policy?: string };
   assistant_name: string;
   push_key: string;
   push_subscribed: boolean;
+}
+
+// ------------------------------------------------------------- decisions
+
+export interface DecisionOption {
+  index: number;
+  label: string;
+}
+
+export interface DecisionQuestion {
+  index: number;
+  prompt: string;
+  options: DecisionOption[];
+  multi: boolean;
+  allow_text: boolean;
+  required: boolean;
+  answered: boolean;
+  accepted_answer: { answer?: string; option_index?: number | null; option_indices?: number[] } | null;
+}
+
+export interface DecisionAction {
+  name: string;
+  target: string;
+  consequences: string;
+  safe_parameters: string;
+  preview_complete: boolean;
+}
+
+export interface Decision {
+  id: string;
+  session_id: string;
+  session_title: string;
+  revision: string;
+  kind: "question" | "approval";
+  state: "pending" | "desktop_required" | string;
+  expires_at: string | null;
+  capabilities: { answer: boolean; allow_once: boolean; deny_once: boolean };
+  reason_code: string | null;
+  questions?: DecisionQuestion[];
+  action?: DecisionAction;
+}
+
+export interface DecisionPage {
+  items: Decision[];
+  next_cursor: string | null;
+  as_of: string;
+}
+
+export interface Receipt {
+  receipt_id: string;
+  operation_id: string;
+  decision_id: string;
+  revision: string;
+  outcome: "accepted" | "resolved" | "expired" | "uncertain" | string;
+  dispatch_state: "ready" | "dispatching" | "acknowledged" | "uncertain" | "expired" | string;
+  accepted_at: string;
+}
+
+export interface FieldError {
+  index: number;
+  code: string;
+  message: string;
 }
 
 export interface Storage {
@@ -97,14 +167,17 @@ export class MobileApi {
   }
 
   private async send<T>(path: string, init: RequestInit = {}, raw = false): Promise<T> {
-    const token = this.token;
-    if (!token && !raw) throw new Unpaired();
+    const legacyToken = this.token;
     const headers = new Headers(init.headers ?? {});
-    if (token) headers.set("Authorization", `Bearer ${token}`);
+    if (legacyToken && !raw) headers.set("Authorization", `Bearer ${legacyToken}`);
     if (init.body && !(init.body instanceof ArrayBuffer) && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
-    const response = await this.fetchImpl(path, { ...init, headers });
+    const response = await this.fetchImpl(path, {
+      ...init,
+      headers,
+      credentials: "same-origin",
+    });
     if (response.status === 401) {
       if (!raw) this.forget();
       let detail = "";
@@ -118,30 +191,49 @@ export class MobileApi {
     }
     if (!response.ok) {
       let detail = `${response.status}`;
+      let fieldErrors: FieldError[] = [];
       try {
-        const body = (await response.json()) as { detail?: unknown };
+        const body = (await response.json()) as {
+          detail?: unknown;
+          message?: unknown;
+          field_errors?: unknown;
+        };
         if (typeof body.detail === "string") detail = body.detail;
+        else if (typeof body.message === "string") detail = body.message;
+        if (Array.isArray(body.field_errors)) {
+          fieldErrors = body.field_errors.filter(
+            (e): e is FieldError =>
+              typeof e === "object" &&
+              e !== null &&
+              typeof (e as FieldError).index === "number" &&
+              typeof (e as FieldError).code === "string" &&
+              typeof (e as FieldError).message === "string",
+          );
+        }
       } catch {
         /* a plain-text error keeps the status code */
       }
-      throw new ApiError(response.status, detail);
+      throw new ApiError(response.status, detail, fieldErrors);
     }
     return (await response.json()) as T;
   }
 
-  /** Spend a pairing code for this phone's token; keeps the token on success. */
+  /** Spend a pairing code; the server sets the HttpOnly device cookie directly. */
   async pair(code: string, name: string): Promise<{ assistant_name: string }> {
-    const body = await this.send<{ token: string; assistant_name: string }>(
+    const body = await this.send<{ assistant_name: string }>(
       "/api/mobile/pair/redeem",
       { method: "POST", body: JSON.stringify({ code, name }) },
       true,
     );
-    this.storage.setItem(TOKEN_KEY, body.token);
+    this.forget();
     return { assistant_name: body.assistant_name };
   }
 
-  me(): Promise<Me> {
-    return this.send<Me>("/api/mobile/app/me");
+  async me(): Promise<Me> {
+    const hadLegacy = Boolean(this.token);
+    const result = await this.send<Me>("/api/mobile/app/me");
+    if (hadLegacy) this.forget();
+    return result;
   }
 
   lead(tail = 160): Promise<Timeline> {
@@ -180,6 +272,49 @@ export class MobileApi {
 
   unsubscribePush(): Promise<{ subscribed: boolean }> {
     return this.send("/api/mobile/app/push/subscription", { method: "DELETE" });
+  }
+
+  // ---------------------------------------------------------- decisions (V1)
+
+  decisions(cursor = ""): Promise<DecisionPage> {
+    const q = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
+    return this.send<DecisionPage>(`/api/mobile/app/decisions?limit=50${q}`);
+  }
+
+  decision(id: string): Promise<Decision> {
+    return this.send<Decision>(`/api/mobile/app/decisions/${encodeURIComponent(id)}`);
+  }
+
+  submitAnswers(
+    id: string,
+    operationId: string,
+    revision: string,
+    answers: { index: number; option_indices?: number[]; text?: string }[],
+  ): Promise<Receipt> {
+    return this.send<Receipt>(`/api/mobile/app/decisions/${encodeURIComponent(id)}/answers`, {
+      method: "POST",
+      body: JSON.stringify({ operation_id: operationId, revision, answers }),
+    });
+  }
+
+  submitApproval(
+    id: string,
+    operationId: string,
+    revision: string,
+    decision: "allow_once" | "deny_once",
+  ): Promise<Receipt> {
+    return this.send<Receipt>(`/api/mobile/app/decisions/${encodeURIComponent(id)}/approval`, {
+      method: "POST",
+      body: JSON.stringify({ operation_id: operationId, revision, decision }),
+    });
+  }
+
+  operation(operationId: string): Promise<Receipt> {
+    return this.send<Receipt>(`/api/mobile/app/operations/${encodeURIComponent(operationId)}`);
+  }
+
+  receipt(receiptId: string): Promise<Receipt> {
+    return this.send<Receipt>(`/api/mobile/app/receipts/${encodeURIComponent(receiptId)}`);
   }
 
   async unpair(): Promise<void> {

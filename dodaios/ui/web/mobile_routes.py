@@ -30,9 +30,14 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from dodaios.mobile.devices import PairedDevice, PairingError, PushSubscription, get_devices
+from dodaios.ui.web.surface_security import (
+    MOBILE_COOKIE_NAME,
+    build_clear_mobile_cookie_header,
+    build_mobile_cookie_header,
+)
 
 log = logging.getLogger(__name__)
 
@@ -88,16 +93,30 @@ def _bearer(request: Request) -> str | None:
     return None
 
 
+def _device_credential(request: Request) -> tuple[str | None, bool]:
+    """Return ``(token, from_bearer)`` from Authorization header or HttpOnly mobile cookie."""
+    bearer = _bearer(request)
+    if bearer is not None:
+        return bearer, True
+    cookie = (request.cookies.get(MOBILE_COOKIE_NAME) or "").strip()
+    return (cookie or None), False
+
+
 def require_device(request: Request) -> PairedDevice:
     """FastAPI dependency: the paired phone behind this call, or 401."""
     _require_transport(request)
-    device = get_devices().authenticate(_bearer(request))
+    token, from_bearer = _device_credential(request)
+    device = get_devices().authenticate(token)
     if device is None:
         raise HTTPException(
             401,
             "This phone is not paired. Scan the pairing code in Settings → Phone.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    if from_bearer and token is not None and not request.cookies.get(MOBILE_COOKIE_NAME):
+        # Remember legacy Bearer callers so /api/mobile/app/me can upgrade them
+        # to the HttpOnly cookie seamlessly.
+        request.state.mobile_upgrade_token = token
     try:
         get_devices().touch(device.id)
     except Exception:  # noqa: BLE001 — a last-seen stamp is never worth failing a call
@@ -154,6 +173,23 @@ def _assistant_name(request: Request) -> str:
         return DEFAULT_ASSISTANT_NAME
 
 
+def _public_origin(request: Request) -> str:
+    """The origin the app is actually served on — the one a phone can reach.
+
+    Behind a private HTTPS ingress the request Host is the configured public
+    hostname, so this is the QR's origin; on a LAN bind it is the address the
+    desktop itself used, which the per-LAN URLs below improve on.
+    """
+    url = request.url
+    default = 443 if url.scheme == "https" else 80
+    # url.netloc keeps bracketed IPv6 hosts and any non-default port intact;
+    # only an explicit default port is worth dropping from the QR origin.
+    netloc = url.netloc
+    if url.port == default:
+        netloc = netloc.rsplit(":", 1)[0]
+    return f"{url.scheme}://{netloc}"
+
+
 def _listening(request: Request) -> dict[str, Any]:
     host = _bind_host()
     loopback_only = host in _LOOPBACK
@@ -171,6 +207,7 @@ def mobile_status(request: Request) -> JSONResponse:
     """What the Phone settings page shows: paired phones, push readiness, reachability."""
     from dodaios.channels.whatsapp import load_whatsapp_config, whatsapp_status
     from dodaios.mobile.webpush import get_vapid
+    from dodaios.ui.web.surface_security import browser_login_required
 
     devices = get_devices()
     try:
@@ -184,22 +221,76 @@ def mobile_status(request: Request) -> JSONResponse:
             "open_codes": devices.open_codes(),
             "push_ready": bool(push_key),
             "listening": _listening(request),
+            "origin": _public_origin(request),
+            "browser_login_required": browser_login_required(),
             "whatsapp": whatsapp_status(load_whatsapp_config(), request.app.state),
         }
     )
 
 
+class PairCodeBody(BaseModel):
+    """Desktop enrollment input: which existing conversations the phone may see."""
+
+    session_ids: list[str] | None = None
+
+
 @router.post("/api/mobile/pair/code", operation_id="mobile_pair_code")
-def create_pairing_code(request: Request) -> JSONResponse:
-    """A five-minute, single-use code and the links a phone on this network can open."""
-    issued = get_devices().issue_code()
+def create_pairing_code(request: Request, body: PairCodeBody | None = None) -> JSONResponse:
+    """A five-minute, single-use code bound to the selected sessions.
+
+    Every requested session must exist right now; an unknown id fails before
+    the code is minted (fail-closed enrollment, AC-01/AC-02).
+    """
+    session_ids = body.session_ids if body is not None else None
+    if session_ids is not None:
+        svc = _service(request)
+        known = {
+            getattr(session, "session_id", None)
+            for session in svc.store.list_sessions(500)
+        }
+        unknown = [sid for sid in session_ids if sid not in known]
+        if unknown:
+            raise HTTPException(422, "Unknown conversation for this phone.")
+    try:
+        issued = get_devices().issue_code(session_ids=session_ids)
+    except PairingError as exc:
+        raise _failure(exc) from exc
     listening = _listening(request)
-    scheme = "https" if listening["https"] else "http"
-    urls = [
-        f"{scheme}://{host}:{listening['port']}/m/#pair={issued['code']}"
-        for host in listening["lan_addresses"]
-    ]
+    if listening["https"]:
+        # The configured HTTPS origin (the ingress host the request arrived
+        # on) is the only address a phone can reliably reach; LAN addresses
+        # would mint links that bypass or miss the ingress.
+        urls = [f"{_public_origin(request)}/m/#pair={issued['code']}"]
+    else:
+        scheme = "http"
+        urls = [
+            f"{scheme}://{host}:{listening['port']}/m/#pair={issued['code']}"
+            for host in listening["lan_addresses"]
+        ]
     return _json({**issued, "urls": urls, "listening": listening})
+
+
+@router.get("/api/mobile/sessions", operation_id="mobile_sessions")
+def enrollable_sessions(request: Request) -> JSONResponse:
+    """Existing conversations the owner may enroll a phone into (SCR-01).
+
+    Same source ``pair/code`` validates against, so what the picker offers is
+    exactly what the code will accept — fail-closed by construction.
+    """
+    svc = _service(request)
+    sessions = svc.store.list_sessions(500)
+    return _json(
+        {
+            "sessions": [
+                {
+                    "id": session.session_id,
+                    "title": session.title or session.session_id,
+                    "updated_ms": session.updated_ms,
+                }
+                for session in sessions
+            ]
+        }
+    )
 
 
 @router.get("/api/mobile/devices", operation_id="mobile_devices")
@@ -278,7 +369,7 @@ class RedeemBody(BaseModel):
 
 @router.post("/api/mobile/pair/redeem", operation_id="mobile_pair_redeem")
 def redeem_pairing_code(request: Request, body: RedeemBody) -> JSONResponse:
-    """Spend a shown code for this phone's token (returned once, never stored)."""
+    """Spend a shown code for this phone's HttpOnly device cookie."""
     _require_transport(request)
     try:
         device, token = get_devices().redeem(
@@ -287,16 +378,31 @@ def redeem_pairing_code(request: Request, body: RedeemBody) -> JSONResponse:
     except PairingError as exc:
         raise _failure(exc) from exc
     log.info("mobile: a phone paired (%s)", device.id)
-    return _json(
+    response = _json(
         {
-            "token": token,
+            "paired": True,
             "device": device.public(),
             "assistant_name": _assistant_name(request),
         }
     )
+    response.headers.append(
+        "set-cookie",
+        build_mobile_cookie_header(token, secure=request.url.scheme == "https"),
+    )
+    return response
 
 
 # ------------------------------------------------------------- phone side
+
+
+def _general_routes_denied() -> None:
+    """V1 makes the phone a decision surface only (SAD §4, AC-02).
+
+    General prompts, the timeline read, standing approvals and audio intake
+    are closed to EVERY phone credential — restricted grant or legacy record —
+    so a bypassed interface still cannot start work.
+    """
+    raise HTTPException(403, "The phone companion answers decisions only.")
 
 
 def _service(request: Request) -> Any:
@@ -326,7 +432,7 @@ def phone_me(
         push_key = get_vapid().public_key_b64url()
     except Exception:  # noqa: BLE001 — the phone shows push as unavailable
         push_key = ""
-    return _json(
+    response = _json(
         {
             "device": device.public(),
             "assistant_name": _assistant_name(request),
@@ -334,14 +440,204 @@ def phone_me(
             "push_subscribed": device.push is not None,
         }
     )
+    upgrade_token = getattr(request.state, "mobile_upgrade_token", None)
+    if isinstance(upgrade_token, str) and upgrade_token:
+        response.headers.append(
+            "set-cookie",
+            build_mobile_cookie_header(upgrade_token, secure=request.url.scheme == "https"),
+        )
+    return response
 
 
 @router.post("/api/mobile/app/unpair", operation_id="mobile_unpair")
 def phone_unpair(
+    request: Request,
     device: PairedDevice = Depends(require_device),  # noqa: B008
 ) -> JSONResponse:
     get_devices().revoke(device.id)
-    return _json({"removed": True})
+    response = _json({"removed": True})
+    response.headers.append(
+        "set-cookie",
+        build_clear_mobile_cookie_header(secure=request.url.scheme == "https"),
+    )
+    return response
+
+
+# ------------------------------------------------------------- decisions
+
+
+def _require_decision_grant(device: PairedDevice) -> None:
+    """Only a live V1 grant reads decisions; legacy and unknown versions get 403."""
+    if not device.has_decision_grant():
+        raise HTTPException(403, "This phone has no decision grant.")
+
+
+@router.get("/api/mobile/app/decisions", operation_id="mobile_decisions_list")
+async def phone_decisions(
+    request: Request,
+    device: PairedDevice = Depends(require_device),  # noqa: B008
+    cursor: str = Query("", max_length=256),
+    limit: int = Query(50, ge=1, le=100),
+) -> JSONResponse:
+    """Pending decisions on the phone's enrolled sessions, as projected now."""
+    _require_decision_grant(device)
+    from dodaios.mobile import decisions as decisions_mod
+
+    svc = await _async_service(request)
+    page = await asyncio.to_thread(
+        lambda: decisions_mod.page_decisions(
+            svc, device.session_ids, cursor=cursor, limit=limit
+        )
+    )
+    return _json(page)
+
+
+@router.get("/api/mobile/app/decisions/{decision_id}", operation_id="mobile_decision_get")
+async def phone_decision(
+    request: Request,
+    decision_id: str,
+    device: PairedDevice = Depends(require_device),  # noqa: B008
+) -> JSONResponse:
+    """Current detail of one pending decision; unknown and unenrolled are one 404."""
+    _require_decision_grant(device)
+    from dodaios.mobile import decisions as decisions_mod
+
+    svc = await _async_service(request)
+    found = await asyncio.to_thread(
+        decisions_mod.find_decision, svc, device.session_ids, decision_id
+    )
+    if found is None:
+        raise HTTPException(404, "No such pending decision.")
+    return _json(found)
+
+
+_OPERATION_ID = r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+
+
+class QuestionAnswersBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operation_id: str = Field(pattern=_OPERATION_ID)
+    revision: str = Field(min_length=1, max_length=128)
+    answers: list[dict[str, Any]] = Field(max_length=20)
+
+
+class ApprovalOnceBody(BaseModel):
+    """Once-only by construction: no scope, edits, review or standing-rule fields."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    operation_id: str = Field(pattern=_OPERATION_ID)
+    revision: str = Field(min_length=1, max_length=128)
+    decision: str = Field(pattern=r"^(allow_once|deny_once)$")
+
+
+def _submit_error(exc: Any) -> JSONResponse:
+    """Contract Error shape for a refused submission."""
+    import uuid as _uuid
+
+    body: dict[str, Any] = {
+        "code": exc.code,
+        "message": str(exc),
+        "correlation_id": _uuid.uuid4().hex[:16],
+    }
+    if exc.field_errors:
+        body["field_errors"] = exc.field_errors
+    return _json(body, exc.status)
+
+
+@router.post(
+    "/api/mobile/app/decisions/{decision_id}/answers",
+    operation_id="mobile_question_submit",
+)
+async def phone_question_submit(
+    request: Request,
+    decision_id: str,
+    body: QuestionAnswersBody,
+    device: PairedDevice = Depends(require_device),  # noqa: B008
+) -> JSONResponse:
+    """Commit the whole question card once; the receipt is the authority."""
+    _require_decision_grant(device)
+    from dodaios.mobile import coordinator
+
+    svc = await _async_service(request)
+    try:
+        receipt = await coordinator.submit(
+            svc,
+            device,
+            decision_id,
+            operation_id=body.operation_id,
+            revision=body.revision,
+            payload={"answers": body.answers},
+        )
+    except coordinator.SubmitError as exc:
+        return _submit_error(exc)
+    return _json(receipt)
+
+
+@router.post(
+    "/api/mobile/app/decisions/{decision_id}/approval",
+    operation_id="mobile_approval_once_submit",
+)
+async def phone_approval_submit(
+    request: Request,
+    decision_id: str,
+    body: ApprovalOnceBody,
+    device: PairedDevice = Depends(require_device),  # noqa: B008
+) -> JSONResponse:
+    """Allow or deny the exact reviewed action once — never a standing rule."""
+    _require_decision_grant(device)
+    from dodaios.mobile import coordinator
+
+    svc = await _async_service(request)
+    try:
+        receipt = await coordinator.submit(
+            svc,
+            device,
+            decision_id,
+            operation_id=body.operation_id,
+            revision=body.revision,
+            payload={"decision": body.decision},
+        )
+    except coordinator.SubmitError as exc:
+        return _submit_error(exc)
+    return _json(receipt)
+
+
+@router.get("/api/mobile/app/operations/{operation_id}", operation_id="mobile_operation_get")
+async def phone_operation(
+    request: Request,
+    operation_id: str,
+    device: PairedDevice = Depends(require_device),  # noqa: B008
+) -> JSONResponse:
+    """Reconcile a lost submission response; read-only, never re-dispatches."""
+    _require_decision_grant(device)
+    from dodaios.mobile import coordinator
+
+    svc = await _async_service(request)
+    found = await asyncio.to_thread(
+        coordinator.receipt_for_operation, svc, device, operation_id
+    )
+    if found is None:
+        raise HTTPException(404, "No such operation.")
+    return _json(found)
+
+
+@router.get("/api/mobile/app/receipts/{receipt_id}", operation_id="mobile_receipt_get")
+async def phone_receipt(
+    request: Request,
+    receipt_id: str,
+    device: PairedDevice = Depends(require_device),  # noqa: B008
+) -> JSONResponse:
+    """Fetch one receipt this device owns."""
+    _require_decision_grant(device)
+    from dodaios.mobile import coordinator
+
+    svc = await _async_service(request)
+    found = await asyncio.to_thread(coordinator.receipt_by_id, svc, device, receipt_id)
+    if found is None:
+        raise HTTPException(404, "No such receipt.")
+    return _json(found)
 
 
 @router.get("/api/mobile/app/lead", operation_id="mobile_lead")
@@ -351,6 +647,7 @@ async def phone_lead(
     tail: int = Query(160, ge=1, le=500),
 ) -> JSONResponse:
     """The lead conversation folded for a phone screen (newest ``tail`` events)."""
+    _general_routes_denied()
     from dodaios.agent_chat.lead import lead_session
     from dodaios.mobile.timeline import fold_events
 
@@ -377,6 +674,7 @@ async def phone_send(
     device: PairedDevice = Depends(require_device),  # noqa: B008
 ) -> JSONResponse:
     """Type into the lead conversation from the phone (same queue as the desktop)."""
+    _general_routes_denied()
     from dodaios.agent_chat.lead import lead_session
     from dodaios.agent_chat.send_queue import QueueFull, send_or_queue
 
@@ -410,6 +708,7 @@ async def phone_approve(
     device: PairedDevice = Depends(require_device),  # noqa: B008
 ) -> JSONResponse:
     """Allow or deny one waiting card from the phone. Never a standing rule."""
+    _general_routes_denied()
     from dodaios.agent_chat.lead import lead_session
 
     svc = await _async_service(request)
@@ -433,6 +732,7 @@ async def phone_voice_note(
     language: str = Query("", max_length=8),
 ) -> JSONResponse:
     """A recorded note (16 kHz int16 mono PCM body) transcribed and sent as text."""
+    _general_routes_denied()
     if sample_rate != 16_000:
         raise HTTPException(422, "Voice notes need 16 kHz audio.")
     pcm = await request.body()
@@ -501,8 +801,27 @@ def phone_push_subscribe(
     body: SubscriptionBody, device: PairedDevice = Depends(require_device)  # noqa: B008
 ) -> JSONResponse:
     """Keep this phone's push subscription (one per device; replaces the previous)."""
-    if not body.endpoint.startswith("https://"):
-        raise HTTPException(422, "A push endpoint must be an HTTPS address.")
+    from urllib.parse import urlsplit
+
+    parsed = urlsplit(body.endpoint.strip())
+    host = (parsed.hostname or "").lower()
+    if (
+        parsed.scheme != "https"
+        or not host
+        or parsed.username is not None
+        or parsed.password is not None
+        or host == "localhost"
+    ):
+        raise HTTPException(422, "A push endpoint must be a public HTTPS address.")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:  # hostname rather than IP literal
+        ip = None
+    if ip is not None:
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        if not ip.is_global or ip.is_multicast:
+            raise HTTPException(422, "A push endpoint must be a public HTTPS address.")
     try:
         subscription = PushSubscription(
             endpoint=body.endpoint,

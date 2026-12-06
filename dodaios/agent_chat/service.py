@@ -749,6 +749,7 @@ class AgentChatService(
         # The call each open card asks about (tool, arguments), and the inline
         # edits the person sent with their answer (approval_preview.py).
         self._approval_call: dict[str, tuple[str, dict[str, Any]]] = {}
+        self._approval_options: dict[str, frozenset[str]] = {}
         self._approval_edits: dict[str, dict[str, Any]] = {}
         # Claude Code "Always allow" rules, per session: the rules the CLI
         # offered, kept across turns like its own session rules in a terminal.

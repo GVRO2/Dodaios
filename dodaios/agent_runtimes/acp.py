@@ -34,6 +34,7 @@ import re
 import time
 import uuid
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Final, Protocol
 
@@ -108,8 +109,50 @@ class AcpIO(Protocol):
     async def emit(self, event: dict[str, Any]) -> None: ...
 
     async def ask(self, call_id: str, name: str, args: dict[str, Any], summary: str) -> str:
-        """Answer ``allow`` / ``allow_always`` / ``deny`` / ``cancel``."""
+        """Answer ``allow``, ``allow_always``, ``allow_once``, ``deny``,
+        ``deny_once``, or ``cancel``."""
         ...
+
+
+_permission_option_kinds: ContextVar[frozenset[str] | None] = ContextVar(
+    "_permission_option_kinds", default=None
+)
+
+
+def current_permission_option_kinds() -> frozenset[str] | None:
+    """Option kinds offered by the active ACP ``session/request_permission`` call."""
+    return _permission_option_kinds.get()
+
+
+def _wanted_permission_kinds(decision: str) -> tuple[str, ...]:
+    """Map a host approval decision to ordered ACP option kinds.
+
+    Desktop ``allow`` / ``deny`` preserve their fallback to permanent options
+    when a runtime omits once-only options. Mobile ``allow_once`` /
+    ``deny_once`` never fall back to permanent grants.
+    """
+    return {
+        "allow_always": ("allow_always", "allow_once"),
+        "allow": ("allow_once", "allow_always"),
+        "allow_once": ("allow_once",),
+        "deny": ("reject_once", "reject_always"),
+        "deny_once": ("reject_once",),
+    }.get(decision, ())
+
+
+async def _ask_with_option_kinds(
+    io: AcpIO,
+    call_id: str,
+    name: str,
+    args: dict[str, Any],
+    summary: str,
+    option_kinds: frozenset[str],
+) -> str:
+    token = _permission_option_kinds.set(option_kinds)
+    try:
+        return await io.ask(call_id, name, args, summary)
+    finally:
+        _permission_option_kinds.reset(token)
 
 
 @dataclass(slots=True)
@@ -691,17 +734,13 @@ class AcpTurn:
         else:
             await self._flush_text(io)
             await self.awaiting_person(call_id, io)
-            decision = await io.ask(call_id, name, args, summary)
+            decision = await _ask_with_option_kinds(
+                io, call_id, name, args, summary, frozenset(by_kind)
+            )
             if decision == "allow_always" and self.always_ask:
                 decision = "allow"
-        wanted: tuple[str, ...]
-        if decision == "allow_always":
-            wanted = ("allow_always", "allow_once")
-        elif decision == "allow":
-            wanted = ("allow_once", "allow_always")
-        elif decision == "deny":
-            wanted = ("reject_once", "reject_always")
-        else:
+        wanted = _wanted_permission_kinds(decision)
+        if not wanted:
             return {"outcome": "cancelled"}
         for kind in wanted:
             if by_kind.get(kind):
