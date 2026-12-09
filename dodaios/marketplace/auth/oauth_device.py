@@ -26,6 +26,7 @@ from dodaios.marketplace.auth.base import (
     ERROR_TIMEOUT,
     ERROR_UNKNOWN,
     AuthSession,
+    ClientRegistrationRejected,
     FlowResult,
     sanitize_provider_error,
     session_id,
@@ -53,6 +54,29 @@ class _PendingDeviceFlow:
     interval: int
     expires_at: datetime
     cancelled: bool = False
+
+
+_CLIENT_REJECTION_CODES = frozenset(
+    {
+        "device_flow_disabled",
+        "incorrect_client_credentials",
+        "invalid_client",
+        "unauthorized_client",
+    }
+)
+
+
+def _client_rejected(response: httpx.Response) -> bool:
+    """True when the device-code endpoint refused the client id itself."""
+    if response.status_code == 404:
+        return True
+    try:
+        payload = response.json()
+    except ValueError:
+        # A non-JSON body is not a client verdict; the caller's status check
+        # reports it as a generic provider failure.
+        return False
+    return isinstance(payload, dict) and payload.get("error") in _CLIENT_REJECTION_CODES
 
 
 def _classify_device_error(exc: BaseException) -> str:
@@ -95,6 +119,13 @@ class DeviceFlowHandler:
                 )
         except httpx.HTTPError as exc:
             raise RuntimeError(f"device_code request failed: {exc}") from exc
+        if _client_rejected(r):
+            # GitHub answers an unknown, deleted or suspended OAuth App with
+            # 404 here, and one without device flow with device_flow_disabled.
+            # Neither recovers on retry.
+            raise ClientRegistrationRejected(
+                f"device_code HTTP {r.status_code}: provider rejected the OAuth client"
+            )
         if r.status_code != 200:
             raise RuntimeError(
                 f"device_code HTTP {r.status_code}: {sanitize_provider_error(r.text)}"

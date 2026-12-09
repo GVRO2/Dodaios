@@ -1724,6 +1724,8 @@
     "err_provider_unreachable": "Não foi possível contactar o fornecedor. Tenta novamente mais tarde.",
     "err_port_in_use": "O retorno do início de sessão está ocupado. Fecha a outra tentativa de início de sessão e tenta novamente.",
     "err_misconfigured": "O início de sessão no browser aguarda configuração por parte do editor. Não precisas de configurar nada.",
+    "err_client_rejected": "O fornecedor já não aceita o início de sessão incluído na app. Tentar de novo não resolve; liga com o teu próprio cliente ou com um token.",
+    "client_rejected_notice": "{plugin} já não aceita o início de sessão incluído na app. Liga com a tua própria app {family} gratuita abaixo — alguns minutos, sem código — ou cola um token.",
     "fallback_notice": "O início de sessão no browser precisa do cliente do editor, que ainda não está disponível — entretanto podes ligar com um token.",
     "err_pending_publisher": "Esta ligação aguarda configuração por parte do editor. Tenta novamente quando o início de sessão no browser estiver disponível.",
     "connection_unavailable": "Ligação indisponível",

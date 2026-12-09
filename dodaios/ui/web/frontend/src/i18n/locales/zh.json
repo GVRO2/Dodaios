@@ -1724,6 +1724,8 @@
     "err_provider_unreachable": "无法连接到提供方。请稍后重试。",
     "err_port_in_use": "登录回调正被占用。请关闭另一个登录尝试后重试。",
     "err_misconfigured": "浏览器登录正等待发布方完成设置。你无需进行任何开发设置。",
+    "err_client_rejected": "服务商已不再接受本应用内置的登录。重试无济于事；请使用你自己的客户端或令牌连接。",
+    "client_rejected_notice": "{plugin} 已不再接受本应用内置的登录。请在下方使用你自己的免费 {family} 应用连接（几分钟，无需编写代码），或改为粘贴令牌。",
     "fallback_notice": "浏览器登录需要发布方的客户端，但它尚未就绪——在此期间你可以用令牌连接。",
     "err_pending_publisher": "此连接正等待发布方完成设置。浏览器登录可用后请重试。",
     "connection_unavailable": "连接不可用",

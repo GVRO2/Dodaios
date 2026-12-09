@@ -1724,6 +1724,8 @@
     "err_provider_unreachable": "No se pudo contactar con el proveedor. Inténtalo más tarde.",
     "err_port_in_use": "La devolución de llamada del inicio de sesión está ocupada. Cierra el otro intento y vuelve a probar.",
     "err_misconfigured": "El inicio de sesión en el navegador está pendiente de configuración por parte del editor. No necesitas configurar nada.",
+    "err_client_rejected": "El proveedor ya no acepta el inicio de sesión integrado de la app. Reintentar no ayudará; conecta con tu propio cliente o con un token.",
+    "client_rejected_notice": "{plugin} ya no acepta el inicio de sesión integrado de la app. Conecta abajo con tu propia app de {family} gratuita (unos minutos, sin código) o pega un token.",
     "fallback_notice": "El inicio de sesión en el navegador necesita el cliente del editor, que aún no está listo; mientras tanto puedes conectar con un token.",
     "err_pending_publisher": "Esta conexión está pendiente de configuración por parte del editor. Vuelve a intentarlo cuando el inicio de sesión en el navegador esté disponible.",
     "connection_unavailable": "Conexión no disponible",

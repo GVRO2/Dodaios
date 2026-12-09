@@ -85,6 +85,7 @@ from dodaios.marketplace.telegram_connect import (
     on_telegram_disconnected,
 )
 from dodaios.marketplace.token_store import Tokens, TokenStore
+from dodaios.ui.web.marketplace_connect_start import start_connect_flow
 from dodaios.ui.web.upload_intake import (
     read_upload_entries,
     upload_http_error,
@@ -954,14 +955,7 @@ async def connect_start(
             ),
         )
 
-    try:
-        session = await handler.start(spec)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("plugin %s connect/start failed (%s)", plugin_id, type(exc).__name__)
-        raise HTTPException(
-            status_code=502,
-            detail=sanitize_provider_error(str(exc)),
-        ) from exc
+    session = await start_connect_flow(handler, spec, plugin_id)
 
     registry = get_registry()
     registry.put(handler, session)
