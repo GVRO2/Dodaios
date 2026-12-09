@@ -18,7 +18,8 @@ const asked = (fetchMock: ReturnType<typeof vi.fn>) =>
   fetchMock.mock.calls.map(([url, init]) => {
     if (!String(url).includes("/typeahead?")) return JSON.parse(String((init as RequestInit).body)).path as string;
     const query = new URL(String(url), "http://x").searchParams;
-    return `search ${query.get("cwd")} ${query.get("q")}`;
+    const ignored = query.get("include_ignored") === "true" ? " ignored" : "";
+    return `search ${query.get("cwd")} ${query.get("q")}${ignored}`;
   });
 
 let fetchMock: ReturnType<typeof vi.fn>;
@@ -44,9 +45,15 @@ describe("a path an answer names", () => {
     fetchMock
       .mockResolvedValueOnce(missing())
       .mockResolvedValueOnce(listing(["src/app.py"]))
+      .mockResolvedValueOnce(listing([]))
       .mockResolvedValueOnce(answer({ workspace_id: "w1", path: found, kind: "file" }));
     const resolved = await resolveChatPath("w1", "Downloads\\demo\\clip.mp4", "C:\\Repo");
-    expect(asked(fetchMock)).toEqual(["C:\\Repo\\Downloads\\demo\\clip.mp4", "search C:\\Repo clip.mp4", "~/Downloads/demo/clip.mp4"]);
+    expect(asked(fetchMock)).toEqual([
+      "C:\\Repo\\Downloads\\demo\\clip.mp4",
+      "search C:\\Repo clip.mp4",
+      "search C:\\Repo clip.mp4 ignored",
+      "~/Downloads/demo/clip.mp4",
+    ]);
     // The File tab reads and names the real file, not one under the project.
     expect(resolved.absolute).toBe(found);
   });
@@ -88,9 +95,31 @@ describe("a path an answer names", () => {
     fetchMock
       .mockResolvedValueOnce(missing())
       .mockResolvedValueOnce(listing(["a/memory.py", "b/memory.py"]))
+      .mockResolvedValueOnce(listing(["a/memory.py", "b/memory.py"]))
       .mockResolvedValueOnce(missing());
     await expect(resolveChatPath("w1", "memory.py", "/Users/me/Dodaios")).rejects.toThrow("That file is unavailable.");
-    expect(asked(fetchMock)).toEqual(["/Users/me/Dodaios/memory.py", "search /Users/me/Dodaios memory.py", "~/memory.py"]);
+    expect(asked(fetchMock)).toEqual([
+      "/Users/me/Dodaios/memory.py",
+      "search /Users/me/Dodaios memory.py",
+      "search /Users/me/Dodaios memory.py ignored",
+      "~/memory.py",
+    ]);
+  });
+
+  it("finds an ignored runtime file the git listing does not show", async () => {
+    fetchMock
+      .mockResolvedValueOnce(missing())
+      .mockResolvedValueOnce(listing([]))
+      .mockResolvedValueOnce(listing(["data/agent_chat.db"]))
+      .mockResolvedValueOnce(answer({ workspace_id: "w1", path: "data/agent_chat.db", kind: "file" }));
+    const resolved = await resolveChatPath("w1", "agent_chat.db", "C:\\Repo");
+    expect(asked(fetchMock)).toEqual([
+      "C:\\Repo\\agent_chat.db",
+      "search C:\\Repo agent_chat.db",
+      "search C:\\Repo agent_chat.db ignored",
+      "C:\\Repo\\data\\agent_chat.db",
+    ]);
+    expect(resolved.absolute).toBe("C:\\Repo\\data\\agent_chat.db");
   });
 
   it("does not look in the home folder for a full path", async () => {

@@ -272,6 +272,7 @@ export async function fetchTypeahead(
     trigger: string;
     q: string;
     limit?: number;
+    include_ignored?: boolean;
   },
   signal?: AbortSignal,
 ): Promise<{ trigger: string; items: TypeaheadRow[]; truncated: boolean }> {
@@ -283,6 +284,7 @@ export async function fetchTypeahead(
     limit: String(input.limit ?? 40),
   });
   if (input.cwd) params.set("cwd", input.cwd);
+  if (input.include_ignored) params.set("include_ignored", "true");
   return json(
     await fetch(`/api/agent-chat/typeahead?${params.toString()}`, { signal }),
     "typeahead-failed",
