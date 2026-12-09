@@ -1724,6 +1724,8 @@
     "err_provider_unreachable": "Der Anbieter ist nicht erreichbar. Bitte versuche es später erneut.",
     "err_port_in_use": "Der Anmelde-Rückruf ist belegt. Schließe den anderen Anmeldeversuch und versuche es erneut.",
     "err_misconfigured": "Die Browser-Anmeldung wartet noch auf die Einrichtung durch den Herausgeber. Du musst dafür nichts einrichten.",
+    "err_client_rejected": "Der Anbieter akzeptiert die eingebaute Anmeldung der App nicht mehr. Ein neuer Versuch hilft nicht; verbinde dich mit deinem eigenen Client oder einem Token.",
+    "client_rejected_notice": "{plugin} akzeptiert die eingebaute Anmeldung der App nicht mehr. Verbinde dich unten mit deiner eigenen kostenlosen {family}-App – ein paar Minuten, kein Code – oder füge stattdessen ein Token ein.",
     "fallback_notice": "Die Browser-Anmeldung braucht den Client des Herausgebers, der noch nicht bereitsteht — solange kannst du dich mit einem Token verbinden.",
     "err_pending_publisher": "Diese Verbindung wartet noch auf die Einrichtung durch den Herausgeber. Versuche es erneut, sobald die Browser-Anmeldung verfügbar ist.",
     "connection_unavailable": "Verbindung nicht verfügbar",

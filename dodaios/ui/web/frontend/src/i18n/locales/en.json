@@ -1724,6 +1724,8 @@
     "err_provider_unreachable": "The provider could not be reached. Please try again later.",
     "err_port_in_use": "The sign-in callback is busy. Close the other sign-in attempt and try again.",
     "err_misconfigured": "Browser sign-in is pending publisher setup. No developer setup is required from you.",
+    "err_client_rejected": "The provider no longer accepts this app's built-in sign-in. Retrying won't help; connect with your own client or a token instead.",
+    "client_rejected_notice": "{plugin} no longer accepts the app's built-in sign-in. Connect with your own free {family} app below — a few minutes, no code — or paste a token instead.",
     "fallback_notice": "Browser login needs the publisher client, which isn't provisioned yet — you can connect with a token meanwhile.",
     "err_pending_publisher": "This connection is pending publisher setup. Please try again when browser sign-in is available.",
     "connection_unavailable": "Connection unavailable",
