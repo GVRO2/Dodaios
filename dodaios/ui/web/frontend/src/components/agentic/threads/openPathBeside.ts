@@ -27,15 +27,25 @@ async function findInProject(path: string, folder: string): Promise<string | nul
   const target = path.trim().replace(/\\/g, "/").replace(/\/+$/, "");
   const name = target.slice(target.lastIndexOf("/") + 1);
   if (!name) return null;
-  try {
-    const found = await fetchTypeahead({ surface: "agent", provider: "", cwd: folder, trigger: "@", q: name, limit: LOOKUP_LIMIT });
-    // Folders come back as `path/`, which is how the match tells them from files.
-    const entries = found.items.filter((item) => item.kind === "file" || item.kind === "folder").map((item) => item.value);
-    const match = matchProjectPath(path, folder, entries);
-    return match ? absoluteFilePath(match.path, folder) : null;
-  } catch {
-    return null; // The lookup is a second chance; without it the path reads as missing.
-  }
+  const lookup = async (includeIgnored: boolean): Promise<string | null> => {
+    try {
+      const found = await fetchTypeahead({
+        surface: "agent", provider: "", cwd: folder, trigger: "@", q: name,
+        limit: LOOKUP_LIMIT, include_ignored: includeIgnored,
+      });
+      // Folders come back as `path/`, which is how the match tells them from files.
+      const entries = found.items
+        .filter((item) => item.kind === "file" || item.kind === "folder")
+        .map((item) => item.value);
+      const match = matchProjectPath(path, folder, entries);
+      return match ? absoluteFilePath(match.path, folder) : null;
+    } catch {
+      return null; // The lookup is a second chance; without it the path reads as missing.
+    }
+  };
+  // The composer's list is what git shows. A chat answer can still name an
+  // ignored runtime file (`data/agent_chat.db`), so the click retries wider.
+  return (await lookup(false)) ?? (await lookup(true));
 }
 
 /** Where a path an answer names turned out to be. */

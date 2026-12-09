@@ -173,6 +173,7 @@ def suggest(
     limit: int = 40,
     surface: str = "",
     agent_id: str = "",
+    include_ignored: bool = False,
 ) -> dict[str, Any]:
     """The list for one trigger on one seat, filtered by ``query``.
 
@@ -232,7 +233,7 @@ def suggest(
         else:
             rows = []
         rows = _filter_definitions(rows, q) if q else rows
-        rows = rows + file_suggestions(folder, q, limit=limit)
+        rows = rows + file_suggestions(folder, q, limit=limit, include_ignored=include_ignored)
     truncated = len(rows) > limit
     return {
         "trigger": trigger,
@@ -1414,8 +1415,9 @@ class _FileEntry:
     depth: int
 
 
-#: folder -> (walked_at, entries, truncated)
+#: folder -> (walked_at, entries, truncated); the ignored-inclusive list has its own.
 _walk_cache: dict[str, tuple[float, list[_FileEntry], bool]] = {}
+_ignored_cache: dict[str, tuple[float, list[_FileEntry], bool]] = {}
 
 
 def _skip_dir(name: str) -> bool:
@@ -1492,6 +1494,9 @@ def _git_entries(folder: Path) -> tuple[list[_FileEntry], bool] | None:
 
 def _walk(folder: Path) -> tuple[list[_FileEntry], bool]:
     """Breadth-first, bounded listing of ``folder``: near things first (the no-git fallback)."""
+    from dodaios.agentic_ide.folders import consent_guarded_dirs
+
+    guarded = consent_guarded_dirs(folder)
     entries: list[_FileEntry] = []
     truncated = False
     started = time.monotonic()
@@ -1512,7 +1517,7 @@ def _walk(folder: Path) -> tuple[list[_FileEntry], bool]:
                 queue.clear()
                 break
             is_dir = _safe_is_dir(entry)
-            if is_dir and _skip_dir(entry.name):
+            if is_dir and (_skip_dir(entry.name) or str(Path(entry.path)) in guarded):
                 continue
             if is_dir and rel.startswith(".") and entry.name in _SKIP_UNDER_DOT_DIRS:
                 continue
@@ -1535,18 +1540,79 @@ def _safe_is_dir(entry: os.DirEntry[str]) -> bool:
         return False
 
 
-def _entries_for(folder: Path) -> tuple[list[_FileEntry], bool]:
+def _merge_entries(primary: list[_FileEntry], secondary: list[_FileEntry]) -> list[_FileEntry]:
+    """Git's view plus the walk's ignored files, one row per path."""
+    seen: set[str] = set()
+    merged: list[_FileEntry] = []
+    for entry in (*primary, *secondary):
+        if entry.path in seen:
+            continue
+        seen.add(entry.path)
+        merged.append(entry)
+    merged.sort(key=lambda e: (e.depth, not e.is_dir, e.path.lower()))
+    return merged
+
+
+def _other_instance_data_dirs(folder: Path) -> frozenset[str]:
+    """Runtime data dirs of the OTHER app instances, when ``folder`` is this checkout.
+
+    ``data/`` and ``data-dev/`` are both ignored runtime state, so an ignored-
+    inclusive lookup would call ``agent_chat.db`` ambiguous between the default
+    app's database and the dev app's. Only the instance's own data dir is a
+    file this app can mean; the sibling's is another process's state.
+    """
+    if not (folder / "dodaios" / "core" / "instance.py").is_file():
+        return frozenset()
+    from dodaios.core import instance as _instance
+
+    name = os.environ.get(_instance.INSTANCE_ENV_VAR, "").strip().lower()
+    name = name or _instance.DEFAULT_INSTANCE_NAME
+    if name not in _instance.KNOWN_INSTANCE_NAMES:
+        return frozenset()
+    current = _instance.InstanceIdentity(name).data_dir_name
+    others: set[str] = set()
+    for known in _instance.KNOWN_INSTANCE_NAMES:
+        identity = _instance.InstanceIdentity(known)
+        if identity.data_dir_name != current:
+            others.add(identity.data_dir_name)
+    return frozenset(others)
+
+
+def _under_dirs(path: str, dirs: frozenset[str]) -> bool:
+    return any(path == f"{name}/" or path.startswith(f"{name}/") for name in dirs)
+
+
+def _entries_including_ignored(folder: Path) -> tuple[list[_FileEntry], bool]:
+    listed = _git_entries(folder)
+    walked, walk_truncated = _walk(folder)
+    if listed is None:
+        entries, truncated = walked, walk_truncated
+    else:
+        git_entries, git_truncated = listed
+        entries = _merge_entries(git_entries, walked)
+        truncated = git_truncated or walk_truncated
+    other_data = _other_instance_data_dirs(folder)
+    if other_data:
+        entries = [entry for entry in entries if not _under_dirs(entry.path, other_data)]
+    return entries[:_MAX_WALK_ENTRIES], truncated
+
+
+def _entries_for(folder: Path, *, include_ignored: bool = False) -> tuple[list[_FileEntry], bool]:
+    cache = _ignored_cache if include_ignored else _walk_cache
     key = str(folder)
     now = time.monotonic()
-    cached = _walk_cache.get(key)
+    cached = cache.get(key)
     if cached and now - cached[0] < _WALK_TTL_S:
         return cached[1], cached[2]
-    listed = _git_entries(folder)
-    entries, truncated = listed if listed is not None else _walk(folder)
-    if len(_walk_cache) >= _MAX_CACHED_FOLDERS:
-        oldest = min(_walk_cache, key=lambda k: _walk_cache[k][0])
-        _walk_cache.pop(oldest, None)
-    _walk_cache[key] = (now, entries, truncated)
+    if include_ignored:
+        entries, truncated = _entries_including_ignored(folder)
+    else:
+        listed = _git_entries(folder)
+        entries, truncated = listed if listed is not None else _walk(folder)
+    if len(cache) >= _MAX_CACHED_FOLDERS:
+        oldest = min(cache, key=lambda k: cache[k][0])
+        cache.pop(oldest, None)
+    cache[key] = (now, entries, truncated)
     return entries, truncated
 
 
@@ -1554,8 +1620,11 @@ def forget_folder(folder: str | Path | None = None) -> None:
     """Drop the cached walk (all folders when none is named) — tests and file changes."""
     if folder is None:
         _walk_cache.clear()
+        _ignored_cache.clear()
     else:
-        _walk_cache.pop(str(Path(folder).expanduser()), None)
+        key = str(Path(folder).expanduser())
+        _walk_cache.pop(key, None)
+        _ignored_cache.pop(key, None)
 
 
 def _subsequence(needle: str, haystack: str) -> bool:
@@ -1563,7 +1632,9 @@ def _subsequence(needle: str, haystack: str) -> bool:
     return all(ch in it for ch in needle)
 
 
-def file_suggestions(folder: Path | None, query: str, *, limit: int = 40) -> list[Suggestion]:
+def file_suggestions(
+    folder: Path | None, query: str, *, limit: int = 40, include_ignored: bool = False
+) -> list[Suggestion]:
     """Files and folders under ``folder`` matching ``query``, nearest and best first.
 
     Empty query: the top of the tree in walk order. Otherwise ranked — a name
@@ -1580,7 +1651,7 @@ def file_suggestions(folder: Path | None, query: str, *, limit: int = 40) -> lis
             return []
     except OSError:  # an unreadable folder has no files to offer
         return []
-    entries, _ = _entries_for(folder)
+    entries, _ = _entries_for(folder, include_ignored=include_ignored)
     q = query.strip().lower().replace("\\", "/")
     picked: list[_FileEntry]
     if not q:
