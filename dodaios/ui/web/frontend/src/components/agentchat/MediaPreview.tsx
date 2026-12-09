@@ -2,9 +2,12 @@ import { createContext, lazy, Suspense, useContext, useEffect, useRef, useState 
 import { AlertCircle, Download, Maximize2, X } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
 
+import { useCapabilities } from "@/hooks/useCapabilities";
 import { useT } from "@/i18n";
+import { saveAppUrlOrDownload } from "@/lib/clipboard";
 import { openExternalUrl } from "@/lib/openExternal";
 import { cn } from "@/lib/utils";
+import { useEventStore } from "@/store/events";
 
 /** `page` is a self-contained HTML file an answer shows: drawn in the visual frame, never loaded as a page of the app. */
 export type MediaKind = "image" | "video" | "audio" | "page";
@@ -107,13 +110,14 @@ export function mediaKind(raw: string): MediaKind | null {
  */
 export function MediaViewerContent({ src, label, kind = "image" }: { src: string; label: string; kind?: "image" | "video" }) {
   const t = useT();
+  const native = useCapabilities().data?.native_file_actions === true;
   return <Dialog.Portal>
     <Dialog.Overlay className="fixed inset-0 z-50 bg-background/90" />
     <Dialog.Content aria-describedby={undefined} data-testid="chat-media-viewer" className="fixed left-1/2 top-1/2 z-50 grid max-h-[95vh] w-max max-w-[95vw] -translate-x-1/2 -translate-y-1/2 gap-3 overflow-auto rounded-lg border border-border bg-background p-4 text-foreground shadow-xl">
       <Dialog.Title className="pr-8 text-sm">{label}</Dialog.Title>
       <Dialog.Close aria-label={t("common.close")} className="absolute right-3 top-3 rounded p-1 focus-visible:ring-2 focus-visible:ring-ring"><X aria-hidden className="h-4 w-4" /></Dialog.Close>
       {kind === "video"
-        ? <video src={src} aria-label={label} controls autoPlay playsInline className="mx-auto max-h-[80vh] max-w-full rounded bg-muted" />
+        ? <video src={src} aria-label={label} controls controlsList={native ? "nodownload" : undefined} autoPlay playsInline className="mx-auto max-h-[80vh] max-w-full rounded bg-muted" />
         : <img src={src} alt={label} className="mx-auto max-h-[80vh] max-w-full object-contain" />}
     </Dialog.Content>
   </Dialog.Portal>;
@@ -133,6 +137,7 @@ export function MediaViewerContent({ src, label, kind = "image" }: { src: string
  */
 export function MediaPreview({ src, label, kind, bare = false, thumb = false }: { src: string; label: string; kind: MediaKind; bare?: boolean; thumb?: boolean }) {
   const t = useT();
+  const native = useCapabilities().data?.native_file_actions === true;
   const display = useContext(PictureDisplayContext);
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -180,9 +185,9 @@ export function MediaPreview({ src, label, kind, bare = false, thumb = false }: 
       <img key={revision} src={safe!} alt={label} loading="lazy" decoding="async" onError={() => { setFailedSource(src); setExpanded(false); }}
         className={cn("m-0 max-w-full", thumb ? "h-full w-full object-cover" : cn("rounded-lg object-contain", bare ? "max-h-[440px] border border-border/70" : "max-h-[520px]"))} />
       <Maximize2 aria-hidden className={cn("absolute rounded bg-background/90 p-1 text-foreground opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100", thumb ? "bottom-1.5 right-1.5 h-5 w-5" : "bottom-2 right-2 h-6 w-6")} />
-    </button></Dialog.Trigger> : kind === "video" ? <video ref={node => { playerRef.current = node; }} key={`${revision}:${safe}`} src={safe!} aria-label={label} controls playsInline preload="metadata"
+    </button></Dialog.Trigger> : kind === "video" ? <video ref={node => { playerRef.current = node; }} key={`${revision}:${safe}`} src={safe!} aria-label={label} controls controlsList={native ? "nodownload" : undefined} playsInline preload="metadata"
       onError={() => { setFailedSource(src); setExpanded(false); }} className="max-h-[520px] w-full rounded-lg bg-muted" />
-      : <audio ref={node => { playerRef.current = node; }} key={`${revision}:${safe}`} src={safe!} aria-label={label} controls preload="metadata" onError={() => { setFailedSource(src); setExpanded(false); }} className="w-full" />}
+      : <audio ref={node => { playerRef.current = node; }} key={`${revision}:${safe}`} src={safe!} aria-label={label} controls controlsList={native ? "nodownload" : undefined} preload="metadata" onError={() => { setFailedSource(src); setExpanded(false); }} className="w-full" />}
     {bare ? null : safe ? <MediaDownloadLink href={safe} label={label} /> : <span className="text-xs text-muted-foreground">{label}</span>}
     {kind === "image" && safe ? <MediaViewerContent src={safe} label={label} /> : null}
   </span></Dialog.Root>;
@@ -216,6 +221,8 @@ function absoluteAddress(href: string): string {
  */
 function MediaDownloadLink({ href, label }: { href: string; label: string }) {
   const t = useT();
+  const native = useCapabilities().data?.native_file_actions === true;
+  const pushToast = useEventStore(s => s.pushToast);
   // A file the app itself serves — an archived answer file or a local media
   // link — downloads; any other address opens outside the app.
   const downloadable = href.startsWith("/api/outputs/") || href.startsWith(LOCAL_MEDIA_PATH);
@@ -225,6 +232,22 @@ function MediaDownloadLink({ href, label }: { href: string; label: string }) {
       if (!downloadable) {
         event.preventDefault();
         void openExternalUrl(absoluteAddress(href));
+        return;
+      }
+      if (native) {
+        event.preventDefault();
+        void saveAppUrlOrDownload({ url: href, filename: label, native: true, strict: true })
+          .then(saved => {
+            if (saved) {
+              pushToast("success", `${t("session_detail.saved_to_downloads")} ${saved.savedPath}`, {
+                filePath: saved.savedPath,
+                filename: saved.filename,
+              });
+            }
+          })
+          .catch(() => {
+            pushToast("error", t("common.error"));
+          });
       }
     }} className="mt-1 inline-flex items-center gap-1.5 text-xs text-muted-foreground underline underline-offset-2">
     <Download aria-hidden className="h-3 w-3" />{t(downloadable ? "chat_media.download" : "chat_media.open_file")} · {label}
