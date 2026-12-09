@@ -225,6 +225,21 @@ describe("files the File tab shows as themselves", () => {
     expect(url).toBe("/api/settings/open-path");
     expect(JSON.parse(String(init.body))).toEqual({ path: "C:/demo/setup.exe" });
   });
+
+  it("offers to open a file past the size cap on the computer", async () => {
+    fetchMock
+      .mockResolvedValueOnce(answer({ workspace_id: "w1", path: "C:/demo/chat.db", kind: "file" }))
+      .mockResolvedValueOnce(answer(textFile(null, { path: "C:/demo/chat.db", too_large: true })))
+      .mockResolvedValueOnce(answer({ opened: true }));
+    act(() => useSideFileStore.getState().show({ path: "C:/demo/chat.db", folder: "", diff: null }));
+    render(<FileTab />);
+    await screen.findByText(/too large to show/);
+    fireEvent.click(screen.getByRole("button", { name: /open/i }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    const [url, init] = fetchMock.mock.calls[2] as [string, RequestInit];
+    expect(url).toBe("/api/settings/open-path");
+    expect(JSON.parse(String(init.body))).toEqual({ path: "C:/demo/chat.db" });
+  });
 });
 
 describe("absoluteFilePath", () => {

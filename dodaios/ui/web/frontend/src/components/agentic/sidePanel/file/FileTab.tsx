@@ -227,8 +227,9 @@ export function FileTab() {
               // A bare name was looked for in the thread's folder and the home folder, and is in neither.
               ? fill(t("ide_side_panel.file.not_found"), { file: name, folder: file.folder.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "" })
               : t(`ide_side_panel.file.${loaded.state === "media" ? "unavailable" : loaded.state}`)}>
-              {/* A file this panel cannot read (a program, an archive) opens on the computer. */}
-              {loaded.state === "binary" && <OpenExternallyButton onClick={() => void openLocalPath(absolute)} />}
+              {/* A file this panel cannot show (a program, an archive, one past the size cap) opens on the computer. */}
+              {(loaded.state === "binary" || loaded.state === "too_large") &&
+                <OpenExternallyButton onClick={() => void openLocalPath(absolute)} />}
               {hasChange && <button type="button" onClick={() => setView("change")}
                 className="rounded-md border border-border px-3 py-1 text-sm text-foreground hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 {t("ide_side_panel.file.show_change")}
