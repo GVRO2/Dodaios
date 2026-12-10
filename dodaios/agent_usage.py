@@ -1477,6 +1477,8 @@ def _devin_credentials(account: AgentAccount) -> tuple[str, str] | None:
         raw = (account.config_dir / "credentials.toml").read_text(encoding="utf-8-sig")
         data = tomllib.loads(raw)
     except (OSError, ValueError):
+        # No readable credentials file means no stored key — an honest
+        # "not connected", not a failure worth a log line per probe.
         return None
     key = data.get("windsurf_api_key")
     server = data.get("api_server_url")
@@ -1521,6 +1523,8 @@ def _devin_plan_status(payload: bytes) -> dict[int, Any] | None:
             return None
         return {no: value for no, _wire, value in _pb_fields(status)}
     except ValueError:
+        # A malformed protobuf answer carries no plan status; the caller
+        # reports the seat as unknown rather than failed.
         return None
 
 
@@ -1531,6 +1535,7 @@ def _devin_plan_info(plan_status: dict[int, Any]) -> dict[int, Any]:
     try:
         return {no: value for no, _wire, value in _pb_fields(raw)}
     except ValueError:
+        # Same malformed-payload shrug as the caller: no plan info, not an error.
         return {}
 
 

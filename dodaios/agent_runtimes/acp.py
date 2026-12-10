@@ -1217,6 +1217,7 @@ def _json_arg(raw: Any) -> Any:
     try:
         return json.loads(text)
     except ValueError:
+        # Not JSON after all: the raw string is the value, not an error.
         return raw
 
 
