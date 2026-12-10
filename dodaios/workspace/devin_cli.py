@@ -255,7 +255,6 @@ def _parse_cost_summary(summary: str | None) -> tuple[float, float] | None:
         in_usd = float(in_match.group(1))
         out_usd = float(out_match.group(1))
     except ValueError:
-        # A regex match that will not parse is simply no price.
         return None
     if in_usd < 0 or out_usd < 0:
         return None
