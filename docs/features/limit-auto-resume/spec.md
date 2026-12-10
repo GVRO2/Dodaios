@@ -109,9 +109,13 @@ the same session, and the chat shows the answer without a new user bubble.
 ### AC-02 (US-02) — The card names provider, model and reset
 **Given** the same failure
 **When** the limit is classified
-**Then** a deferred question card is emitted carrying a system template with
-the runner label, model label, reset time (localized, person's clock) and
-the default answer "wait for automatic resume".
+**Then** a deferred question card is emitted whose question text and option
+labels are already localized server-side (`dodaios.i18n`) in the person's
+language, naming the provider label, model label, reset time (person's
+clock) and the default answer "wait for automatic resume". The payload also
+carries `template: "limit_resume"` and a `limit_resume` block (pending id,
+runner, provider, model, ISO `resets_at`) for clients that want it; older
+clients ignore both.
 
 ### AC-03 (US-03) — Cross-brand options are real and honest
 **Given** the person has at least one other runnable seat whose model is a
@@ -157,13 +161,20 @@ unavailable, crash, cancellation)
 **When** the turn finishes
 **Then** no pending resume and no card are created.
 
-### AC-09 — Cost gate
-**Given** the configured daily cost budget is already reached
-**When** the resume would fire
-**Then** the resume is deferred/skipped per the existing cost-budget policy
-rather than silently spending past it.
+### AC-09 — No unattended metered spend
+**Given** the auto-resume path
+**When** the resume fires
+**Then** it only ever continues on the *same* seat the conversation already
+used — it never switches to a metered API by itself. A metered alternative
+appears on the card only as an explicit option, labeled with its per-1M
+rate, and fires solely on a tap. (The brain `CostMeter` budget does not
+apply: agent-chat turns run on subscription CLI seats and are not metered
+by it.)
 
 ### AC-10 — Locale parity
-**Given** all 5 UI locales (`en`, `pt`, `es`, `de`, `zh`)
+**Given** the backend phrase locales (`de`, `en`, `es`, `pt`)
 **When** the i18n parity suites run
 **Then** every new card string matches keys and placeholders identically.
+(`zh` is a frontend-UI locale only; backend-authored phrases — this card
+included — fall back to English there, the same as every other system
+phrase.)

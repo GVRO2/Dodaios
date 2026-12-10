@@ -40,7 +40,8 @@ system-authored deferred card, and fire a background-result turn at reset.
   capability contract (`dodaios/agent_chat/runner_cli/plans.py`,
   `dodaios/agent_runtimes/acp.py`); no hardcoded CLI list in routes or views
   (AGENTS.md agentic-IDE rule).
-- **i18n:** all user-visible card strings through the 5-locale catalogs.
+- **i18n:** all user-visible card strings through the backend phrase
+  catalogs (`dodaios/i18n`, locales `de`/`en`/`es`/`pt`).
 
 ## 3. Context and scope
 
@@ -72,13 +73,18 @@ C4Context
    silence is "Sim" structurally, not by timeout luck (AC-05).
 3. **The card.** Emit `question_required` with `deferred: true` plus a
    `template: "limit_resume"` payload (`provider_label`, `model_label`,
-   `resets_at`, `options[]` with per-option billing). The existing reducers,
-   attention/notify hooks and mobile timeline render it; a frontend branch
-   localizes the template (agent-authored `question` text stays empty). The
-   answer path is intercepted: `wait`/card-close → keep `decision=wait` and
-   resolve the card; a model option → `decision=switch:<target>` +
-   `question_resolved`, resume fires immediately after the switch; "Não" →
-   `decision=never`, card resolved, record cancelled.
+   `resets_at`, `options[]` with per-option billing). As built, the question
+   text and option labels are localized **server-side** via
+   `dodaios.i18n.catalog.t()` in the person's language, so the payload is an
+   ordinary valid question spec: the existing reducers, attention/notify
+   hooks and mobile timeline render it with zero frontend changes, and
+   older clients ignore the additive `template`/`limit_resume` fields. The
+   answer path is intercepted in `service_parts/turn_prompts.py`: `wait` →
+   keep `decision=wait` and resolve the card; a model option →
+   `decision=switch:<provider>:<model>` + reseat (`switch_conversation` for
+   cross-provider, `update_session` for same-provider) + `question_resolved`,
+   resume fires on the next tick; "Não" → `decision=never`, card resolved,
+   record cancelled.
 4. **Scheduler.** `LimitResumeScheduler` inside `AgentChatService` (same
    lifecycle as `ConnectResume`): on boot, load `waiting` rows; `asyncio`
    sleep until `resets_at` (+jitter), then the `connect_resume` dance — wait
@@ -93,11 +99,13 @@ C4Context
    `seat_health` verdict is currently limited. Max 3 options (card cap is 4
    incl. wait/no). Same-runner alternatives reuse the proven
    `model_fallback` chain mechanics; **cross-runner** options depend on §7.
-6. **Frontend.** `reduce.ts` learns `template: "limit_resume"` → renders the
-   localized card (provider · model · reset time · options with billing
-   hints). New i18n keys in all 5 locales; option clicks route to the
-   existing `answer_turn_question` endpoint with the option index — no new
-   route.
+6. **Frontend.** No change: the server-localized card conforms to
+   `QuestionSpec`, so `reduce.ts`/`QuestionCard` render it as-is on web,
+   desktop and mobile. Option clicks route to the existing
+   `answer_turn_question` endpoint with the option index — no new route.
+   i18n keys live in the 4 backend phrase locales (`de`, `en`, `es`, `pt`);
+   `zh` is a frontend-UI locale and falls back to English for backend
+   phrases, as every system phrase does.
 
 ## 5. Building block view
 

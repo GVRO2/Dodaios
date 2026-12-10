@@ -701,5 +701,17 @@
       "refused": "Noch nicht gemergt. Der Grund steht im Journal dieses Laufs.",
       "waits_for_checks": "Freigegeben. Es wird gemergt, sobald die Prüfungen bestanden sind."
     }
+  },
+  "limit_resume": {
+    "question": "Das Nutzungslimit von {provider} {model} ist aufgebraucht{when}. Auf die Rückkehr warten und automatisch fortfahren?",
+    "resets_suffix": " — es wird gegen {when} zurückgesetzt",
+    "option_wait": "Ja, automatisch fortsetzen",
+    "option_wait_desc": "Die Unterhaltung läuft von selbst weiter{when}",
+    "option_never": "Nein, gestoppt lassen",
+    "option_never_desc": "Es läuft nichts, bis du wieder schreibst",
+    "option_switch_included": "In deinem Plan enthalten · anderer Anbieter",
+    "option_switch_metered": "Verbrauchsabhängige Abrechnung · anderer Anbieter",
+    "fired": "Nutzungslimit zurückgesetzt — die Unterhaltung wurde auf {provider} {model} automatisch fortgesetzt.",
+    "expired": "Konnte nicht automatisch fortgesetzt werden: {provider} {model} ist weiterhin limitiert oder nicht verfügbar."
   }
 }

@@ -58,6 +58,10 @@ CONTINUE_TURN = (
 #: request waited for the person's sign-in, not for an agent's report.
 CONNECTED_LEAD = "Continue the original user task: the service it needed is connected now. "
 
+#: How the continuation after a usage limit opens (``limit_resume.py``): the
+#: request waited for the provider's allowance to reset, not for a person.
+LIMIT_RESUME_LEAD = "Continue the original user task: the usage limit has reset. "
+
 
 def is_continuation_prompt(prompt: str) -> bool:
     """Whether ``prompt`` was composed by the app rather than typed by the person.
@@ -67,7 +71,7 @@ def is_continuation_prompt(prompt: str) -> bool:
     words for deterministic routes (which pane is addressed, what to cancel)
     must not read this text as their words.
     """
-    return prompt.startswith((_CONTINUATION_LEAD, CONNECTED_LEAD))
+    return prompt.startswith((_CONTINUATION_LEAD, CONNECTED_LEAD, LIMIT_RESUME_LEAD))
 
 
 #: Added when a coding agent waits for an answer: its question goes to the one

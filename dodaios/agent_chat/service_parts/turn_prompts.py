@@ -117,7 +117,8 @@ class TurnPromptsMixin(_HostBase):
                 return True
             final = [a for a in answers if a is not None]
             await self._resolve_turn_question(session_id, card, final)
-        await self._send_turn_answer(session_id, card, final, author=author)
+        if not await self._limit_resume_settled(session_id, card, final):
+            await self._send_turn_answer(session_id, card, final, author=author)
         return True
 
     async def skip_turn_question(
@@ -149,7 +150,8 @@ class TurnPromptsMixin(_HostBase):
                     return True
                 final = [a for a in answers if a is not None]
             await self._resolve_turn_question(session_id, card, final)
-        await self._send_turn_answer(session_id, card, final, author=author)
+        if not await self._limit_resume_settled(session_id, card, final):
+            await self._send_turn_answer(session_id, card, final, author=author)
         return True
 
     async def submit_turn_question(
@@ -173,7 +175,30 @@ class TurnPromptsMixin(_HostBase):
                 for spec, current, raw in zip(card.specs, card.answers, answers, strict=True)
             ]
             await self._resolve_turn_question(session_id, card, final)
-        await self._send_turn_answer(session_id, card, final, author=author)
+        if not await self._limit_resume_settled(session_id, card, final):
+            await self._send_turn_answer(session_id, card, final, author=author)
+        return True
+
+    async def _limit_resume_settled(
+        self,
+        session_id: str,
+        card: turn_prompts.OpenAsk,
+        answers: list[QuestionAnswer],
+    ) -> bool:
+        """A limit-resume card's answer drives the pending record, never a chat message.
+
+        The card belongs to ``limit_resume``: its options map to the record's
+        ``decision`` (wait / never / switch), so the answer must not go back to
+        the agent as text. True whenever the card is a resume card — even a
+        stale one, which is simply swallowed.
+        """
+        pending = await asyncio.to_thread(
+            self.store.pending_resume_by_question, card.question_id
+        )
+        if pending is None:
+            return False
+        if pending.get("status") == "waiting":
+            await _s.limit_resume.apply_answer(self, session_id, pending, answers)
         return True
 
     async def _turn_question_progress(

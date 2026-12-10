@@ -701,5 +701,17 @@
       "refused": "Ainda não integrado. O motivo está escrito no diário desta execução.",
       "waits_for_checks": "Aprovado. Será integrado assim que as verificações passarem."
     }
+  },
+  "limit_resume": {
+    "question": "O limite de uso de {provider} {model} acabou{when}. Esperar ele voltar e continuar automaticamente?",
+    "resets_suffix": " — volta por volta das {when}",
+    "option_wait": "Sim, retomar automaticamente",
+    "option_wait_desc": "A conversa continua sozinha{when}",
+    "option_never": "Não, deixar parada",
+    "option_never_desc": "Nada retoma até escrever de novo",
+    "option_switch_included": "Incluído no plano · outro provedor",
+    "option_switch_metered": "Cobrança por uso · outro provedor",
+    "fired": "Limite de uso zerado — a conversa retomou sozinha em {provider} {model}.",
+    "expired": "Não foi possível retomar automaticamente: {provider} {model} continua limitado ou indisponível."
   }
 }
