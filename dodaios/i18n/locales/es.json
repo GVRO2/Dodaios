@@ -701,5 +701,17 @@
       "refused": "Aún no fusionado. El motivo está escrito en el diario de esta ejecución.",
       "waits_for_checks": "Aprobado. Se fusiona en cuanto pasen sus comprobaciones."
     }
+  },
+  "limit_resume": {
+    "question": "Se agotó el límite de uso de {provider} {model}{when}. ¿Esperar a que vuelva y continuar automáticamente?",
+    "resets_suffix": " — se restablece alrededor de las {when}",
+    "option_wait": "Sí, reanudar automáticamente",
+    "option_wait_desc": "La conversación continúa sola{when}",
+    "option_never": "No, dejarla detenida",
+    "option_never_desc": "Nada se ejecuta hasta que escribas de nuevo",
+    "option_switch_included": "Incluido en tu plan · otro proveedor",
+    "option_switch_metered": "Facturación por uso · otro proveedor",
+    "fired": "Límite de uso restablecido — la conversación se reanudó sola en {provider} {model}.",
+    "expired": "No se pudo reanudar automáticamente: {provider} {model} sigue limitado o no disponible."
   }
 }

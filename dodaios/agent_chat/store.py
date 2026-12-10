@@ -50,6 +50,7 @@ from dodaios.agent_chat.devin_store import (
     DevinThreadState as DevinThreadState,
 )
 from dodaios.agent_chat.events import CLEARED_KIND, is_transient, now_ms, shown_text
+from dodaios.agent_chat.pending_resume_store import PendingResumeStoreMixin
 from dodaios.agent_chat.permissions import PLAN_MODES as _PLAN_MODES
 
 log = logging.getLogger(__name__)
@@ -213,6 +214,32 @@ CREATE TABLE IF NOT EXISTS agent_chat_thread_prs (
     updated_ms  INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (session_id, repo, number)
 );
+-- A conversation whose model ran out of its usage allowance, waiting to
+-- continue by itself (``limit_resume.py``). ``decision`` is 'wait' from the
+-- start — silence IS the default — and the deferred card only ever overrides
+-- it. One waiting row per session: a newer limit supersedes the older one.
+CREATE TABLE IF NOT EXISTS agent_chat_pending_resumes (
+    id           TEXT PRIMARY KEY,
+    session_id   TEXT NOT NULL,
+    turn_id      TEXT NOT NULL,
+    provider     TEXT NOT NULL DEFAULT '',
+    runner       TEXT NOT NULL DEFAULT '',
+    seat         TEXT NOT NULL DEFAULT '',
+    model        TEXT NOT NULL DEFAULT '',
+    resets_at    REAL,
+    decision     TEXT NOT NULL DEFAULT 'wait',
+    status       TEXT NOT NULL DEFAULT 'waiting',
+    question_id  TEXT NOT NULL DEFAULT '',
+    options      TEXT NOT NULL DEFAULT '[]',
+    created_ms   INTEGER NOT NULL,
+    updated_ms   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_chat_pending_resumes_session
+    ON agent_chat_pending_resumes(session_id, status);
+CREATE INDEX IF NOT EXISTS idx_agent_chat_pending_resumes_waiting
+    ON agent_chat_pending_resumes(status, resets_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_chat_pending_resumes_one_waiting
+    ON agent_chat_pending_resumes(session_id) WHERE status = 'waiting';
 """
 
 _VOICE_DEDUP_KEEP_MS: Final[int] = 30 * 24 * 3600 * 1000
@@ -339,7 +366,7 @@ def _snippet(text: str, needle: str) -> str:
     return ("…" if start else "") + line[start:end].strip() + ("…" if end < len(line) else "")
 
 
-class AgentChatStore(DevinStoreMixin):
+class AgentChatStore(DevinStoreMixin, PendingResumeStoreMixin):
     """Sessions + event log. ``db_path=":memory:"`` for tests."""
 
     def __init__(self, db_path: str | Path = ":memory:") -> None:
@@ -1504,7 +1531,6 @@ class AgentChatStore(DevinStoreMixin):
                 log.warning("agent chat: parked wait row damaged, dropped")
                 continue  # a damaged row is dropped rather than blocking boot
         return out
-
     # ---------------------------------------------------------- side threads
 
     def save_side_thread(self, session_id: str, parent_session: str, request: str) -> None:

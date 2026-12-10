@@ -28,6 +28,20 @@ class CodingThreadConfig(BaseModel):
         ),
     )
 
+    limit_auto_resume: bool = Field(
+        default=True,
+        description=(
+            "When a chat's model runs out of its usage allowance (a daily, "
+            "5-hour, weekly or monthly window — not a rate limit), the "
+            "conversation shows a card asking whether to wait for the reset "
+            "and continue automatically. Silence means yes: the resume is "
+            "persisted and fires by itself, across restarts, including "
+            "unattended routine runs. The card also offers similar models of "
+            "other providers. Off leaves the conversation stopped with the "
+            "limit error, as before."
+        ),
+    )
+
     thread_account_connectors: bool = Field(
         default=True,
         description=(

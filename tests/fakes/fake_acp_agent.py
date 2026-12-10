@@ -138,7 +138,9 @@ def _prompt(rid: Any, session_id: str, text: str, store: dict[str, list[str]]) -
     store.setdefault(session_id, []).append(text)
     _save_store(store)
     if refusal := os.environ.get("FAKE_ACP_PROMPT_ERROR"):
-        _send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": refusal}})
+        # -32603, not -32000: the latter is the auth-required code, and a
+        # generic refusal must not read as "not signed in" downstream.
+        _send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": refusal}})
         return
     if "QUIET" in text:
         _text(session_id, "starting")

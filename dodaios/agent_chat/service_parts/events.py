@@ -247,6 +247,7 @@ class EventsMixin(_HostBase):
         if event.get("kind") == "turn_finished":
             # The raw error, before it is made readable: seat health reads its words.
             _s.seat_outcomes.observe_turn_finished(self, session_id, event)
+            _s.limit_resume.observe_turn_finished(self, session_id, event)
             event = _s.token_efficiency.annotate_turn_finished(self.store, session_id, event)
         if event.get("kind") in {"turn_finished", "error"}:
             event = self._readable_error(session_id, event)

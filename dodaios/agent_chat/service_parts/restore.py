@@ -211,6 +211,10 @@ class RestoreMixin(_HostBase):
         except Exception:  # noqa: BLE001 - the delegates' own reports still arrive
             _s.log.warning("agent chat: parked wait recovery failed", exc_info=True)
         try:
+            await _s.limit_resume.rehydrate(self)
+        except Exception:  # noqa: BLE001  # broad-except: a missed resume fires on the next boot scan
+            _s.log.warning("agent chat: pending resume recovery failed", exc_info=True)
+        try:
             from dodaios.agent_chat import side_threads
 
             await side_threads.recover(self)

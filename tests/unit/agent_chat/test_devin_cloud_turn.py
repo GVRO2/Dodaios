@@ -19,6 +19,7 @@ from dodaios.agent_chat.runner_api import TurnHandle
 from dodaios.agent_chat.runner_cli.devin import plan_devin_cloud
 from dodaios.agent_chat.store import AgentChatStore
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+from dodaios.workspace import devin_cli
 
 _FAKE = Path(__file__).resolve().parents[2] / "fakes" / "fake_acp_agent.py"
 _LINK = "https://app.devin.ai/sessions/abc123"
@@ -80,6 +81,14 @@ class _Cloud:
             "dodaios.agent_chat.runner_cli.devin.resolve_devin_binary", lambda: "devin"
         )
         monkeypatch.setitem(rc._PLANNERS, "devin-cloud-cli", plan)
+        # The scripted agent stands in for a signed-in Devin: without this the
+        # turn outcome depends on whether the box happens to have a `devin`
+        # login, which is exactly what these tests must not depend on.
+        monkeypatch.setattr(
+            devin_cli,
+            "auth_status",
+            lambda: devin_cli.DevinAccount(signed_in=True, name="Test", email="t@t.dev"),
+        )
 
     def consent_to_the_folder(self) -> None:
         digest = check_devin_cloud_git(self.work).digest
@@ -314,7 +323,9 @@ async def test_an_account_limit_is_shown_as_a_limit_and_sent_once(
 
     outcome = await cloud.run()
 
-    assert outcome.status == "done" and outcome.error is None
+    assert outcome.status == "done" and outcome.error is None, (
+        f"{outcome.status}: {outcome.error}"
+    )
     limit = next(n for n in cloud.notices() if n["kind"] == "devin_account_limit")
     assert reason in limit["text"]
     assert cloud.sent().count("session/prompt") == 1

@@ -701,5 +701,17 @@
       "refused": "Not merged yet. The reason is written in the journal of this run.",
       "waits_for_checks": "Approved. It merges as soon as its checks pass."
     }
+  },
+  "limit_resume": {
+    "question": "The usage limit of {provider} {model} ran out{when}. Wait for it to come back and continue automatically?",
+    "resets_suffix": " — it resets around {when}",
+    "option_wait": "Yes, resume automatically",
+    "option_wait_desc": "The conversation continues by itself{when}",
+    "option_never": "No, stay stopped",
+    "option_never_desc": "Nothing runs until you write again",
+    "option_switch_included": "Included in your plan · another provider",
+    "option_switch_metered": "Metered billing · another provider",
+    "fired": "Usage limit reset — the conversation resumed automatically on {provider} {model}.",
+    "expired": "Could not resume automatically: {provider} {model} is still limited or unavailable."
   }
 }
