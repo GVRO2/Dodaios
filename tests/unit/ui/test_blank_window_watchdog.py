@@ -499,6 +499,44 @@ def test_ending_busy_renderers_without_any_renderer_is_a_no_op() -> None:
     assert end_busy_renderers(sample_s=0.0) == []
 
 
+def test_a_busy_renderer_has_exited_before_the_reload_is_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Live 2026-12-09: a reload sent while the ended renderer was still
+    exiting left the web view's own "page is having a problem" screen."""
+    import sys
+    import types
+
+    from dodaios.ui import window_watchdog
+
+    events: list[str] = []
+
+    class _Renderer:
+        def __init__(self, pid: int, busy: float) -> None:
+            self.pid = pid
+            self._busy = busy
+
+        def cpu_percent(self, _interval: Any) -> float:
+            return self._busy
+
+        def kill(self) -> None:
+            events.append(f"kill {self.pid}")
+
+    busy, idle = _Renderer(11, 120.0), _Renderer(12, 2.0)
+
+    def _wait_procs(procs: list[Any], timeout: float) -> tuple[list[Any], list[Any]]:
+        events.append(f"wait {[p.pid for p in procs]} {timeout}")
+        return procs, []
+
+    fake = types.SimpleNamespace(Error=Exception, wait_procs=_wait_procs)
+    monkeypatch.setitem(sys.modules, "psutil", fake)
+    monkeypatch.setattr(window_watchdog, "_own_web_view_renderers", lambda _ps: [busy, idle])
+    monkeypatch.setattr(window_watchdog.time, "sleep", lambda _s: None)
+
+    assert window_watchdog.end_busy_renderers() == [11]
+    assert events == ["kill 11", f"wait [11] {window_watchdog.HUNG_RENDERER_EXIT_WAIT_S}"]
+
+
 def test_the_watchdog_writes_the_detail_it_was_given() -> None:
     window = _FakeWindow()
     wd = _watchdog(window, failure_detail=lambda: "ModuleNotFoundError: click")

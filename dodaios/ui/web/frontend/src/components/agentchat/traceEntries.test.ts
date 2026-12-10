@@ -224,6 +224,17 @@ describe("readable call labels", () => {
     expect(call.text).toBe("Edited qa_note.txt");
   });
 
+  it("reuses an unchanged block's line and remakes it when the block or turn changes", () => {
+    // A running turn lays out every call again on each event (2026-12-09 hang).
+    const block = tool("r", { name: "Read", input: { file_path: "src/app.ts" }, output: "x" });
+    const first = callOf(block, "running", t, "en");
+    expect(callOf(block, "running", t, "en")).toBe(first);
+    expect(callOf(block, "done", t, "en")).not.toBe(first);
+    const edited = { ...block, input: { file_path: "src/other.ts" } };
+    expect(callOf(edited, "done", t, "en").text).toBe("Read src/other.ts");
+    expect(callOf(block, "done", translator(pt as Dict), "pt")).not.toBe(callOf(block, "done", t, "en"));
+  });
+
   it("says what a file tool did when it names no file", () => {
     expect(callOf(tool("w", { name: "write_file", input: {}, output: "done" }), "done", t, "en").text).toBe("Created a file");
     expect(callOf(tool("e", { name: "edit", input: {}, output: "done" }), "done", t, "en").text).toBe("Edited a file");

@@ -87,6 +87,9 @@ HUNG_RENDERER_CPU_PERCENT = 80.0
 #: How long each renderer's CPU use is sampled before it is judged.
 HUNG_RENDERER_SAMPLE_S = 1.0
 
+#: How long an ended renderer is given to exit before the window reloads.
+HUNG_RENDERER_EXIT_WAIT_S = 3.0
+
 #: What the window is showing.
 #:
 #: ``up``     — our document is loaded (``#root`` exists). From here the page's
@@ -570,7 +573,7 @@ def end_busy_renderers(
     if not candidates:
         return []
     time.sleep(sample_s)
-    ended: list[int] = []
+    ended: list[Any] = []
     for child in candidates:
         try:
             busy = child.cpu_percent(None)
@@ -585,8 +588,19 @@ def end_busy_renderers(
             child.pid,
             busy,
         )
-        ended.append(child.pid)
-    return ended
+        ended.append(child)
+    if ended:
+        # The reload must reach a NEW renderer. Issued while the killed one is
+        # still exiting, it lands on the dying process and the window shows the
+        # web view's own "this page is having a problem" screen instead
+        # (seen 2026-12-09 right after a hung-page recovery).
+        _gone, alive = psutil.wait_procs(ended, timeout=HUNG_RENDERER_EXIT_WAIT_S)
+        if alive:
+            logger.info(
+                "Hung window: renderer(s) {} still exiting; reloading anyway.",
+                [proc.pid for proc in alive],
+            )
+    return [proc.pid for proc in ended]
 
 
 def _own_web_view_renderers(psutil: Any) -> list[Any]:
