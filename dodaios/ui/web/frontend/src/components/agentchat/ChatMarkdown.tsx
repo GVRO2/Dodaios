@@ -1,4 +1,4 @@
-import { Children, createContext, lazy, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Children, createContext, lazy, memo, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useT } from "@/i18n";
@@ -258,20 +258,32 @@ const MARKDOWN_COMPONENTS: Components = {
   },
 };
 
-export function ChatMarkdown({ text, className }: { text: string; className?: string }) {
+const REMARK_PLUGINS = [remarkGfm];
+const chatMarkdownUrl = (url: string) => (url.startsWith("data:") ? safeMediaUrl(url) ?? "" : chatUrlTransform(url));
+
+/**
+ * Parsed once per text. A running turn redraws all of its rows on every event,
+ * and re-parsing every finished paragraph each time held a long thread's
+ * window at a full core until the desktop guard ended its renderer
+ * (2026-12-09: the hung-page stacks sat in the markdown parser under
+ * ThreadTurn). The link, code and media components read their own contexts,
+ * so a held tree still follows a change there.
+ */
+export const ChatMarkdown = memo(function ChatMarkdown({ text, className }: { text: string; className?: string }) {
   const body = useMemo(() => normalizeMediaMarkup(text), [text]);
   // Only a thread draws file references, so only a thread needs their labels.
   const referencing = useContext(ChatPathOpener) !== null;
   const suffixes = useMemo(() => (referencing ? fileRefSuffixes(fileRefsInMarkdown(body)) : new Map<string, string>()), [referencing, body]);
   const imageKeys = useMemo(() => new Set(Array.from(body.matchAll(/!\[[^\]]*\]\(<?([^)>]+)>?\)/g), match => assetKey(match[1]))), [body]);
   const openFrom = useMemo(() => /```|~~~/.test(body) && endsInOpenFence(body) ? body.trimEnd().length : -1, [body]);
+  const rendered = useMemo(() => <ReactMarkdown remarkPlugins={REMARK_PLUGINS} urlTransform={chatMarkdownUrl} components={MARKDOWN_COMPONENTS}>{body}</ReactMarkdown>, [body]);
   return <div className={cn("min-w-0 [overflow-wrap:anywhere]", className)}>
     <ImageKeysContext.Provider value={imageKeys}>
       <OpenFenceContext.Provider value={openFrom}>
         <FileRefSuffixContext.Provider value={suffixes}>
-          <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={url => url.startsWith("data:") ? safeMediaUrl(url) ?? "" : chatUrlTransform(url)} components={MARKDOWN_COMPONENTS}>{body}</ReactMarkdown>
+          {rendered}
         </FileRefSuffixContext.Provider>
       </OpenFenceContext.Provider>
     </ImageKeysContext.Provider>
   </div>;
-}
+});
