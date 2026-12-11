@@ -9821,6 +9821,14 @@
     "my_pets": "Meine Pets",
     "create": "Pet erstellen",
     "create_motion": "Aus Video erstellen",
+    "edited": "{0} wurde aktualisiert.",
+    "edit_named": "{0} bearbeiten",
+    "edit_motion_dialog": {
+      "title": "Video-Pet bearbeiten",
+      "description": "Clips hinzufügen oder entfernen, Zustände ändern und ein neues Standbild wählen.",
+      "save": "Änderungen speichern",
+      "saving": "Speichern…"
+    },
     "created": "{0} ist fertig.",
     "selected": "Ausgewählt",
     "delete": "Pet löschen",

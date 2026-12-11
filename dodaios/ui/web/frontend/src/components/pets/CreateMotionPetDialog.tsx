@@ -4,7 +4,7 @@ import { Clapperboard, ImageUp, Lock, Trash2 } from "lucide-react";
 import { fieldForDetail } from "@/components/pets/CreatePetDialog";
 import { CountedField, FieldError, PetDialogFrame } from "@/components/pets/petDialogParts";
 import { Button } from "@/components/ui/button";
-import { useCreateMotionPet } from "@/hooks/usePets";
+import { useCreateMotionPet, useUpdateMotionPet } from "@/hooks/usePets";
 import { useT } from "@/i18n";
 import { framingStyle } from "@/lib/petMotion";
 import { PET_STATES, type PetState } from "@/lib/petStates";
@@ -13,6 +13,7 @@ import {
   type MotionChoice,
   type MotionFrame,
   type Pet,
+  type MotionPet,
 } from "@/lib/petsApi";
 import { cn } from "@/lib/utils";
 
@@ -37,9 +38,11 @@ export interface ClipFraming {
 
 interface ClipEntry {
   key: string;
-  file: File;
+  file: File | null;
+  source?: string;
   url: string;
   framing: ClipFraming;
+  framingChanged?: boolean;
 }
 
 const DEFAULT_FRAMING: ClipFraming = { focal: [0.5, 0.35], zoom: 1 };
@@ -140,13 +143,16 @@ export function CreateMotionPetDialog({
   open,
   onOpenChange,
   onCreated,
+  editingPet,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCreated: (pet: Pet) => void;
+  editingPet?: MotionPet | null;
 }) {
   const t = useT();
   const create = useCreateMotionPet();
+  const update = useUpdateMotionPet();
   const formId = useId();
   const clipsInput = useRef<HTMLInputElement>(null);
   const posterInput = useRef<HTMLInputElement>(null);
@@ -161,22 +167,39 @@ export function CreateMotionPetDialog({
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
   const [capturing, setCapturing] = useState(false);
 
-  // A fresh form every time the dialog opens.
+  // A fresh form every time the dialog opens; an edit begins with its saved media.
   useEffect(() => {
     if (!open) return;
-    setName("");
-    setDescription("");
-    setClips([]);
-    setChoices({});
-    setFrame("circle");
+    setName(editingPet?.name ?? "");
+    setDescription(editingPet?.description ?? "");
+    const saved: ClipEntry[] = [];
+    const mapped: Partial<Record<PetState, number | null>> = {};
+    if (editingPet) {
+      for (const state of PET_STATES) {
+        const spec = editingPet.motion.states[state];
+        if (!spec || spec.from !== state) continue;
+        let index = saved.findIndex((entry) => entry.source === spec.clip);
+        if (index < 0) {
+          index = saved.length;
+          saved.push({
+            key: spec.clip, file: null, source: spec.clip, url: spec.url,
+            framing: { focal: spec.focal, zoom: spec.zoom },
+          });
+        }
+        mapped[state] = index;
+      }
+    }
+    setClips(saved);
+    setChoices(mapped);
+    setFrame(editingPet?.motion.frame ?? "circle");
     setPoster(null);
     setErrors({});
-  }, [open]);
+  }, [open, editingPet]);
 
   // Object URLs are released when their clip leaves the list or the dialog closes.
   const liveUrls = useRef<Set<string>>(new Set());
   useEffect(() => {
-    const current = new Set(clips.map((clip) => clip.url));
+    const current = new Set(clips.filter((clip) => clip.file).map((clip) => clip.url));
     for (const url of liveUrls.current) if (!current.has(url)) URL.revokeObjectURL(url);
     liveUrls.current = current;
   }, [clips]);
@@ -190,13 +213,13 @@ export function CreateMotionPetDialog({
 
   useEffect(() => {
     if (!poster) {
-      setPosterUrl(null);
+      setPosterUrl(editingPet?.motion.poster_url ?? null);
       return;
     }
     const url = URL.createObjectURL(poster);
     setPosterUrl(url);
     return () => URL.revokeObjectURL(url);
-  }, [poster]);
+  }, [poster, editingPet]);
 
   function addClips(files: FileList | null) {
     if (!files?.length) return;
@@ -240,7 +263,7 @@ export function CreateMotionPetDialog({
 
   function setFraming(index: number, patch: Partial<ClipFraming>) {
     setClips((current) =>
-      current.map((clip, i) => (i === index ? { ...clip, framing: { ...clip.framing, ...patch } } : clip)),
+      current.map((clip, i) => (i === index ? { ...clip, framing: { ...clip.framing, ...patch }, framingChanged: true } : clip)),
     );
   }
 
@@ -270,7 +293,7 @@ export function CreateMotionPetDialog({
     }
     setErrors({});
     let still: Blob | null = poster;
-    if (!still && previewClip) {
+    if (!still && !editingPet && previewClip) {
       setCapturing(true);
       try {
         still = await captureStill(previewClip.url);
@@ -282,24 +305,47 @@ export function CreateMotionPetDialog({
         setCapturing(false);
       }
     }
-    if (!still) return;
+    if (!still && !editingPet) return;
     const full = buildMotionTable(
       choices,
       clips.map((clip) => clip.framing),
     );
-    const { clips: files, table } = compactClips(
-      clips.map((clip) => clip.file),
-      full,
-    );
     try {
-      const pet = await create.mutateAsync({
-        poster: still,
-        clips: files,
-        motions: table,
-        name: trimmed,
-        description: description.trim(),
-        frame,
-      });
+      let pet: Pet;
+      if (editingPet) {
+        const usedNew = [...new Set(Object.values(full)
+          .map((choice) => choice!.clip)
+          .filter((index) => clips[index].file !== null))];
+        const newIndex = new Map(usedNew.map((old, index) => [old, index]));
+        const table: Record<string, Omit<MotionChoice, "clip"> & { clip: string | number }> = {};
+        for (const [state, choice] of Object.entries(full)) {
+          if (!choice) continue;
+          const entry = clips[choice.clip];
+          const previous = editingPet.motion.states[state];
+          const unchanged = entry.source && previous?.from === state && previous.clip === entry.source;
+          table[state] = {
+            ...choice,
+            clip: entry.source ?? newIndex.get(choice.clip)!,
+            ...(unchanged ? { loop: previous.loop, ...(previous.max_ms === null ? {} : { max_ms: previous.max_ms }) } : {}),
+            ...(unchanged && !entry.framingChanged ? { focal: previous.focal, zoom: previous.zoom } : {}),
+          };
+        }
+        pet = await update.mutateAsync({
+          petId: editingPet.id, poster: still ?? undefined,
+          clips: usedNew.map((index) => clips[index].file!), motions: table,
+          name: trimmed, description: description.trim(), frame,
+          focal: editingPet.motion.focal, zoom: editingPet.motion.zoom,
+          minMotionPx: editingPet.motion.min_motion_px,
+        });
+      } else {
+        const { clips: files, table } = compactClips(
+          clips.map((clip) => clip.file!), full,
+        );
+        pet = await create.mutateAsync({
+          poster: still!, clips: files, motions: table, name: trimmed,
+          description: description.trim(), frame,
+        });
+      }
       onCreated(pet);
       onOpenChange(false);
     } catch (error) {
@@ -320,7 +366,7 @@ export function CreateMotionPetDialog({
     }
   }
 
-  const busy = create.isPending || capturing;
+  const busy = create.isPending || update.isPending || capturing;
   const fieldError = (field: Field) => (
     <FieldError id={`${formId}-${field}-error`} message={errors[field]} />
   );
@@ -334,12 +380,14 @@ export function CreateMotionPetDialog({
       open={open}
       onOpenChange={onOpenChange}
       busy={busy}
-      testId="create-motion-pet-dialog"
-      title={t("pets.create_motion_dialog.title")}
-      description={t("pets.create_motion_dialog.description")}
+      testId={editingPet ? "edit-motion-pet-dialog" : "create-motion-pet-dialog"}
+      title={t(editingPet ? "pets.edit_motion_dialog.title" : "pets.create_motion_dialog.title")}
+      description={t(editingPet ? "pets.edit_motion_dialog.description" : "pets.create_motion_dialog.description")}
       widthClass="max-h-[min(92dvh,860px)] w-[min(640px,calc(100vw-32px))]"
       formId={formId}
-      submitTestId="create-motion-pet-submit"
+      submitTestId={editingPet ? "edit-motion-pet-submit" : "create-motion-pet-submit"}
+      submitLabel={editingPet ? t("pets.edit_motion_dialog.save") : undefined}
+      pendingLabel={editingPet ? t("pets.edit_motion_dialog.saving") : undefined}
     >
       <form
         id={formId}
@@ -407,7 +455,7 @@ export function CreateMotionPetDialog({
                 <div className="min-w-0 flex-1 space-y-1">
                   <p className="truncate text-sm font-medium text-foreground">
                     <span className="mr-1.5 font-mono text-foreground-faint">{index + 1}</span>
-                    {clip.file.name}
+                    {clip.file?.name ?? clip.source}
                   </p>
                   <FramingSlider
                     label={t("pets.create_motion_dialog.zoom")}
@@ -501,7 +549,7 @@ export function CreateMotionPetDialog({
                     </option>
                     {clips.map((clip, index) => (
                       <option key={clip.key} value={index}>
-                        {`${index + 1} · ${clip.file.name}`}
+                        {`${index + 1} · ${clip.file?.name ?? clip.source}`}
                       </option>
                     ))}
                   </select>

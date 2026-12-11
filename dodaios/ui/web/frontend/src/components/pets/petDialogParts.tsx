@@ -22,6 +22,8 @@ export function PetDialogFrame({
   widthClass,
   formId,
   submitTestId,
+  submitLabel,
+  pendingLabel,
   children,
 }: {
   open: boolean;
@@ -34,6 +36,8 @@ export function PetDialogFrame({
   widthClass: string;
   formId: string;
   submitTestId: string;
+  submitLabel?: string;
+  pendingLabel?: string;
   /** The form itself, carrying `id={formId}`. */
   children: ReactNode;
 }) {
@@ -73,7 +77,7 @@ export function PetDialogFrame({
             </Button>
             <Button type="submit" form={formId} disabled={busy} data-testid={submitTestId}>
               {busy && <Loader2 className="animate-spin" aria-hidden />}
-              {busy ? t("pets.create_dialog.creating") : t("pets.create_dialog.create")}
+              {busy ? pendingLabel ?? t("pets.create_dialog.creating") : submitLabel ?? t("pets.create_dialog.create")}
             </Button>
           </div>
         </Dialog.Content>

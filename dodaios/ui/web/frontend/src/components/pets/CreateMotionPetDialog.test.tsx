@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CreateMotionPetDialog } from "@/components/pets/CreateMotionPetDialog";
+import type { MotionPet } from "@/lib/petsApi";
 
 function video(name: string, bytes = 64, type = "video/mp4"): File {
   return new File([new Uint8Array(bytes)], name, { type });
@@ -22,6 +23,25 @@ function addClips(...files: File[]) {
   fireEvent.change(screen.getByTestId("create-motion-pet-clip-input"), { target: { files } });
 }
 
+const savedPet: MotionPet = {
+  id: "u0123456789abcdef", name: "Gabriel", description: "My face.", builtin: false,
+  kind: "motion", frame_size: 0, animations: {}, sheet_url: "",
+  motion: {
+    poster_url: "/api/pets/u0123456789abcdef/media/poster.png?v=1",
+    frame: "circle", min_motion_px: 64, focal: [0.5, 0.35], zoom: 1,
+    states: {
+      idle: {
+        clip: "clip-0.mp4", url: "/api/pets/u0123456789abcdef/media/clip-0.mp4?v=1",
+        loop: true, max_ms: null, from: "idle", focal: [0.5, 0.35], zoom: 1,
+      },
+      working: {
+        clip: "clip-0.mp4", url: "/api/pets/u0123456789abcdef/media/clip-0.mp4?v=1",
+        loop: true, max_ms: null, from: "idle", focal: [0.5, 0.35], zoom: 1,
+      },
+    },
+  },
+};
+
 beforeEach(() => {
   let n = 0;
   URL.createObjectURL = vi.fn(() => `blob:clip-${(n += 1)}`);
@@ -34,6 +54,36 @@ afterEach(() => {
 });
 
 describe("CreateMotionPetDialog", () => {
+  it("edits an existing pet while uploading only newly chosen clips", async () => {
+    const saved = { ...savedPet, name: "Gabriel updated" };
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify(saved)));
+    vi.stubGlobal("fetch", fetchSpy);
+    const onSaved = vi.fn();
+    const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <CreateMotionPetDialog open editingPet={savedPet} onOpenChange={vi.fn()} onCreated={onSaved} />
+      </QueryClientProvider>,
+    );
+    expect((screen.getByTestId("create-motion-pet-name") as HTMLInputElement).value).toBe("Gabriel");
+    expect(screen.getByTestId("create-motion-pet-clips").textContent).toContain("clip-0.mp4");
+    addClips(video("new.webm", 64, "video/webm"));
+    fireEvent.change(screen.getByTestId("create-motion-pet-state-working"), {
+      target: { value: "1" },
+    });
+    fireEvent.click(screen.getByTestId("edit-motion-pet-submit"));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(saved));
+    const [url, init] = fetchSpy.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(`/api/pets/${savedPet.id}/motion`);
+    expect(init.method).toBe("PUT");
+    const form = init.body as FormData;
+    expect(form.get("poster")).toBeNull();
+    expect((form.getAll("clips") as File[]).map((file) => file.name)).toEqual(["new.webm"]);
+    const table = JSON.parse(form.get("motions") as string);
+    expect(table.motions.idle.clip).toBe("clip-0.mp4");
+    expect(table.motions.working.clip).toBe(0);
+  });
+
   it("tells the person their clips stay on this computer", () => {
     renderDialog();
     expect(screen.getByTestId("create-motion-pet-dialog").textContent).toContain(
