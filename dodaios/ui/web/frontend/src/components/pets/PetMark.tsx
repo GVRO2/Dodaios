@@ -1,7 +1,7 @@
 import { useContext, type ReactNode } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
 
-import { PetSprite } from "@/components/pets/PetSprite";
+import { PetFigure } from "@/components/pets/PetFigure";
 import { useActivePet } from "@/hooks/usePets";
 import type { PetState } from "@/lib/petStates";
 import { cn } from "@/lib/utils";
@@ -70,7 +70,7 @@ function ActivePetMark({
   const shown = state ?? (reactive ? petStateForVoice(voiceState) : "idle");
   return (
     <span data-testid="pet-mark" data-pet={pet.id} className={cn("inline-flex shrink-0 select-none", className)}>
-      <PetSprite pet={pet} state={shown} px={size} label={label} />
+      <PetFigure pet={pet} state={shown} size={size} label={label} />
     </span>
   );
 }

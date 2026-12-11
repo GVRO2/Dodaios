@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useReducedMotion } from "framer-motion";
-import { Check, Loader2, PawPrint, Plus, Trash2 } from "lucide-react";
+import { Check, Clapperboard, Loader2, PawPrint, Plus, Trash2 } from "lucide-react";
 
 import { PageHeader } from "@/components/layout/PageHeader";
+import { CreateMotionPetDialog } from "@/components/pets/CreateMotionPetDialog";
 import { CreatePetDialog } from "@/components/pets/CreatePetDialog";
-import { PetSprite, integerScaleFor } from "@/components/pets/PetSprite";
+import { PetFigure } from "@/components/pets/PetFigure";
 import { Button } from "@/components/ui/button";
 import { pickActivePet, useDeletePet, usePets, useSelectPet } from "@/hooks/usePets";
 import { useT } from "@/i18n";
@@ -56,6 +57,7 @@ export function PetsView() {
   const remove = useDeletePet();
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [createMotionOpen, setCreateMotionOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<Pet | null>(null);
 
   const data = pets.data;
@@ -124,17 +126,30 @@ export function PetsView() {
 
             <div className="mb-3 mt-8 flex items-center justify-between gap-4">
               <h2 className="text-lg font-semibold text-foreground-strong">{t("pets.my_pets")}</h2>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                data-testid="pets-create"
-                disabled={!data}
-                onClick={() => setCreateOpen(true)}
-              >
-                <Plus aria-hidden />
-                {t("pets.create")}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid="pets-create-motion"
+                  disabled={!data}
+                  onClick={() => setCreateMotionOpen(true)}
+                >
+                  <Clapperboard aria-hidden />
+                  {t("pets.create_motion")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid="pets-create"
+                  disabled={!data}
+                  onClick={() => setCreateOpen(true)}
+                >
+                  <Plus aria-hidden />
+                  {t("pets.create")}
+                </Button>
+              </div>
             </div>
 
             <ul
@@ -164,11 +179,7 @@ export function PetsView() {
                         onDelete={pet.builtin ? undefined : () => setPendingDelete(pet)}
                         deleteLabel={t("pets.delete_named").replace("{0}", pet.name)}
                       >
-                        <PetSprite
-                          pet={pet}
-                          state="idle"
-                          scale={integerScaleFor(pet.frame_size, TILE_SPRITE_PX)}
-                        />
+                        <PetFigure pet={pet} state="idle" size={TILE_SPRITE_PX} crisp />
                       </PetTile>
                     </li>
                   ))}
@@ -182,6 +193,15 @@ export function PetsView() {
       <CreatePetDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
+        onCreated={(pet) => {
+          pushToast("success", t("pets.created").replace("{0}", pet.name));
+          choose(pet.id);
+        }}
+      />
+
+      <CreateMotionPetDialog
+        open={createMotionOpen}
+        onOpenChange={setCreateMotionOpen}
         onCreated={(pet) => {
           pushToast("success", t("pets.created").replace("{0}", pet.name));
           choose(pet.id);
@@ -224,10 +244,11 @@ function ActivePetCard({
           {loading ? (
             <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-hidden />
           ) : pet ? (
-            <PetSprite
+            <PetFigure
               pet={pet}
               state={state}
-              scale={integerScaleFor(pet.frame_size, HERO_SPRITE_PX)}
+              size={HERO_SPRITE_PX}
+              crisp
               label={`${pet.name}: ${stateLabel}`}
             />
           ) : null}

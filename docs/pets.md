@@ -149,8 +149,81 @@ committed PNGs match the script). User-created pets live in
 | `flick` | Flick | An original house elf: huge ears shoot up to listen and droop on errors, scrubs while working, sleeps under its ears |
 | `aurelia` | Aurelia | An original princess in an emerald gown: tilts her head to listen, writes letters with a quill, twirls on success |
 
+## Motion format `jarvis-motion/1`
+
+A motion pet is a pet drawn from footage instead of pixels: a still poster
+plus short video clips, and a table that says which clip plays in which
+state. It exists so a person can make the assistant look like any character,
+their own face included, from clips made anywhere. Nothing in the app is
+named after a particular clip: the table is data, so another set of clips,
+with other names, lengths and states left out, needs no code change.
+
+```text
+<u…id>/
+  pet.json      manifest
+  poster.png    the still (re-encoded by the app, at most 512 px)
+  clip-0.mp4    clips, MP4 or WebM, named by the app
+  clip-1.webm
+```
+
+```json
+{
+  "format": "jarvis-motion/1",
+  "id": "u0123456789abcdef",
+  "name": "Me",
+  "description": "",
+  "poster": "poster.png",
+  "frame": "circle",
+  "min_motion_px": 32,
+  "focal": [0.5, 0.35],
+  "zoom": 1,
+  "motions": {
+    "idle":    {"file": "clip-0.mp4", "loop": true},
+    "working": {"file": "clip-1.webm", "loop": true, "focal": [0.35, 0.3], "zoom": 1.6},
+    "success": {"file": "clip-2.mp4", "loop": false, "max_ms": 4000}
+  }
+}
+```
+
+- **States.** The same vocabulary and fallback chain as a sprite (`idle` is
+  required, a missing state borrows through `STATE_FALLBACKS`). One clip may
+  serve several states.
+- **Looping.** `success` and `error` default to one-shot, everything else
+  loops. A one-shot stops at its end or at `max_ms` (300–30000, default
+  6000), whichever comes first, then the `idle` clip plays until the state
+  changes. A newer state always replaces a playing clip at once.
+- **Framing.** A mark is a square box; `frame` (`circle`, `rounded`,
+  `square`) shapes it. `focal` is the point of the footage kept in view (two
+  fractions of width and height) and `zoom` (1–4) enlarges around it. Both
+  can be set for the whole pet and overridden per clip, so a full-body clip
+  can still show a face in a small circle.
+- **Small marks and reduced motion.** Below `min_motion_px` (default 32,
+  0 = always move) a mark shows the poster. With reduced motion requested,
+  every mark shows the poster and no video element is created. A clip that
+  fails to load or decode leaves the poster; a poster that fails leaves the
+  pet's initial. Off-screen marks drop their video.
+- **Private by construction.** Only user-created pets may use the format; a
+  built-in pet cannot. User pets live in the data directory, never in the
+  repository or a release, and logs name only the pet id. The format is
+  user content, not a way to ship a likeness with the app.
+- **Where it shows.** Everywhere a pet shows (`PetFigure` draws both
+  formats). The Verse's 3D companion needs a sprite sheet, so a motion pet
+  walks the Verse as Gigi.
+
+Rules the loader and store enforce (`dodaios/ui/pets/motion.py`,
+`store.py`): clip names match `^[a-z0-9][a-z0-9_-]{0,31}\.(mp4|webm)$` and
+must exist in the folder; at most 10 clips of 8 MB each; an uploaded clip
+must open like an MP4 (`ftyp` box) or WebM (EBML) container and is stored
+as sent (the app has no video encoder), then only ever served with its
+fixed media type and `nosniff`; the poster is decoded (PNG, JPEG or WebP,
+EXIF-rotated) and re-encoded as PNG.
+
 ## Adding a pet
 
+- **From video:** Settings → My Pets → Create from video. Add clips, frame
+  each one (zoom and focus), pick a clip for idle and for any other state,
+  and choose a shape. The poster is the idle clip's first frame unless an
+  image is chosen.
 - **As a user:** Settings → My Pets → Create pet. Upload a sheet in the
   layout above (a template PNG is offered for download), add a name and a
   one-sentence description, optionally a `pet.json`. Without a manifest the
@@ -182,8 +255,10 @@ load from an old `jarvis.toml` and are ignored.
 
 | Method and path | Body / result |
 |---|---|
-| `GET /api/pets` | `{active, pets: [{id, name, description, builtin, frame_size, animations, sheet_url}]}` |
-| `GET /api/pets/{id}/sheet.png` | The sprite sheet |
+| `GET /api/pets` | `{active, pets: [{id, name, description, builtin, kind, frame_size, animations, sheet_url, motion?}]}`; `kind` is `sprite` or `motion`. A motion pet has `frame_size` 0, no animations, an empty `sheet_url` and `motion: {poster_url, frame, min_motion_px, focal, zoom, states: {<state>: {clip, url, loop, max_ms, from, focal, zoom}}}` with every state resolved |
+| `GET /api/pets/{id}/sheet.png` | The sprite sheet (404 for a motion pet) |
+| `GET /api/pets/{id}/media/{name}` | A file the pet's manifest lists (a motion pet's poster and clips, a sprite's sheets); anything else is 404 |
+| `POST /api/pets/motion` | multipart: `poster` (image), `clips` (repeated, MP4/WebM), `motions` (JSON `{motions: {<state>: {clip: <index>, loop?, max_ms?, focal?, zoom?}}, frame?, focal?, zoom?, min_motion_px?}`), `name`, `description` → the new pet; body capped at 48 MB |
 | `GET /api/pets/template.png` | The empty sprite-sheet template (48 px cells, rows in state order) |
 | `PUT /api/pets/active` | `{pet_id}` → saves `[ui] pet_id`, publishes `PetChanged`; `"none"` is refused; 409 on a dev instance (both instances share one `jarvis.toml`) |
 | `POST /api/pets` | multipart: `sheet` (PNG), `name`, `description`, optional `manifest` (JSON), optional `frame_size` → the new pet |

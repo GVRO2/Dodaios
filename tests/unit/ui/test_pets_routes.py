@@ -132,8 +132,9 @@ def test_list_returns_the_active_pet_and_every_pet(env) -> None:
     assert set(gigi["animations"]) == set(PET_STATES)
     assert gigi["animations"]["sleeping"] == gigi["animations"]["idle"]
     assert set(gigi) == {
-        "id", "name", "description", "builtin", "frame_size", "animations", "sheet_url"
+        "id", "name", "description", "builtin", "kind", "frame_size", "animations", "sheet_url"
     }
+    assert gigi["kind"] == "sprite"
 
 
 def test_list_reports_the_default_when_the_configured_pet_is_gone(env) -> None:
@@ -359,3 +360,111 @@ def test_delete_is_flagged_dangerous_for_the_cli(env) -> None:
     operation = spec["paths"]["/api/pets/{pet_id}"]["delete"]
     assert operation.get("x-jarvis-dangerous") is True
     assert operation["tags"] == ["pets"]
+
+
+# ---------------------------------------------------------------------------
+# motion pets (jarvis-motion/1)
+# ---------------------------------------------------------------------------
+
+_MP4 = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2" + b"\x00" * 64
+_WEBM = b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01" + b"\x00" * 64
+
+
+def _poster_png() -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", (80, 60), (210, 190, 170)).save(out, "PNG")
+    return out.getvalue()
+
+
+def _upload_motion(env: SimpleNamespace, motions: dict | None = None) -> Any:
+    table = motions or {
+        "motions": {
+            "idle": {"clip": 0},
+            "working": {"clip": 1, "zoom": 1.5},
+            "success": {"clip": 0, "loop": False, "max_ms": 3000},
+        }
+    }
+    return env.client.post(
+        "/api/pets/motion",
+        files=[
+            ("poster", ("poster.png", _poster_png(), "image/png")),
+            ("clips", ("a.mp4", _MP4, "video/mp4")),
+            ("clips", ("b.webm", _WEBM, "video/webm")),
+        ],
+        data={"name": "Me", "description": "My face.", "motions": json.dumps(table)},
+    )
+
+
+def test_motion_upload_creates_a_pet_that_lists_and_serves(env) -> None:
+    r = _upload_motion(env)
+    assert r.status_code == 201, r.text
+    pet = r.json()
+    assert pet["kind"] == "motion"
+    assert pet["frame_size"] == 0 and pet["sheet_url"] == "" and pet["animations"] == {}
+    motion = pet["motion"]
+    assert motion["frame"] == "circle"
+    assert set(motion["states"]) == set(PET_STATES)  # every state resolved
+    assert motion["states"]["searching"]["from"] == "working"
+    assert motion["states"]["working"]["zoom"] == 1.5
+    assert motion["states"]["success"] == {
+        "clip": "clip-0.mp4",
+        "url": f"/api/pets/{pet['id']}/media/clip-0.mp4",
+        "loop": False,
+        "max_ms": 3000,
+        "from": "success",
+        "focal": [0.5, 0.5],
+        "zoom": 1.0,
+    }
+
+    listed = {p["id"]: p for p in env.client.get("/api/pets").json()["pets"]}
+    assert listed[pet["id"]] == pet
+
+    clip = env.client.get(motion["states"]["working"]["url"])
+    assert clip.status_code == 200
+    assert clip.headers["content-type"] == "video/webm"
+    assert clip.headers["x-content-type-options"] == "nosniff"
+    assert clip.content == _WEBM
+    poster = env.client.get(motion["poster_url"])
+    assert poster.headers["content-type"] == "image/png"
+    # A motion pet has no sheet, and the media route serves only listed files.
+    assert env.client.get(f"/api/pets/{pet['id']}/sheet.png").status_code == 404
+    assert env.client.get(f"/api/pets/{pet['id']}/media/pet.json").status_code == 404
+
+
+def test_a_motion_pet_can_become_the_active_pet(env) -> None:
+    pet_id = _upload_motion(env).json()["id"]
+    r = env.client.put("/api/pets/active", json={"pet_id": pet_id})
+    assert r.status_code == 200
+    assert env.client.get("/api/pets").json()["active"] == pet_id
+
+
+@pytest.mark.parametrize("name", ["..%2Fpet.json", "clip-9.mp4", "sheet.png", "pet.json"])
+def test_media_route_refuses_unlisted_names(env, name: str) -> None:
+    pet_id = _upload_motion(env).json()["id"]
+    assert env.client.get(f"/api/pets/{pet_id}/media/{name}").status_code == 404
+
+
+def test_media_route_serves_a_sprite_sheet_too(env) -> None:
+    r = env.client.get(f"/api/pets/{DEFAULT_PET_ID}/media/sheet.png")
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "image/png"
+
+
+def test_motion_upload_refusals_are_400_with_a_sentence(env) -> None:
+    r = _upload_motion(env, {"motions": {"listening": {"clip": 0}}})
+    assert r.status_code == 400
+    assert "idle" in r.json()["detail"]
+    assert not any(env.data.glob("pets/u*"))
+
+
+def test_motion_upload_has_its_own_higher_ceiling(env) -> None:
+    from dodaios.ui.web.pets_routes import MAX_MOTION_REQUEST_BYTES
+
+    assert MAX_MOTION_REQUEST_BYTES > MAX_REQUEST_BYTES
+    r = env.client.post(
+        "/api/pets/motion",
+        content=b"x" * (MAX_MOTION_REQUEST_BYTES + 1),
+        headers={"content-type": "multipart/form-data; boundary=pets"},
+    )
+    assert r.status_code == 413
+    assert "too large" in r.json()["detail"]
