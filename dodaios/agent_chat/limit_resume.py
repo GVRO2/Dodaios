@@ -393,8 +393,9 @@ def _alternatives(
     hit: mf.LimitHit,
     seat: str,
 ) -> list[dict[str, Any]]:
-    """Similar models the conversation could move to: same-runner chain first,
-    then the first healthy model of other CLIs' chains. At most
+    """Models the conversation could move to: the first healthy model of
+    other CLIs' chains, plus the same provider's chain only when the limit
+    names a single family. At most
     ``_MAX_ALTERNATIVES``; every entry says what it costs. A candidate is
     offered only when the CLI's own catalog — the list the picker shows —
     knows it: the shipped chains and curated lists go stale the day a vendor
@@ -418,11 +419,15 @@ def _alternatives(
             }
         )
 
-    # Same provider, next model down its own fallback chain — the proven
-    # path. A stale chain (the shipped ids predate the CLI's current list)
-    # falls through to the CLI's own order: a valid model beats a familiar
-    # one the account cannot run.
-    if runner:
+    # Same provider, next model down its own fallback chain — only when the
+    # limit names one family ("You've hit your Fable limit"): the provider's
+    # other families still have their own allowance. An account-wide spent
+    # allowance is shared by every model of the provider, so offering them
+    # would move the conversation onto the same empty tank. A stale chain
+    # (the shipped ids predate the CLI's current list) falls through to the
+    # CLI's own order: a valid model beats a familiar one the account cannot
+    # run.
+    if runner and hit is not None and mf.switch_helps(hit):
         own = catalog.provider_row(provider)
         valid = _offered_ids(session, own)
         pool = [c for c in mf.candidates(runner, model, hit=hit, seat=seat)
