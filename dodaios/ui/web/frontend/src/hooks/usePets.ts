@@ -14,8 +14,10 @@ import {
   deletePet,
   fetchPets,
   selectPet,
+  updateMotionPet,
   type CreateMotionPetInput,
   type CreatePetInput,
+  type EditMotionPetInput,
   type Pet,
   type PetsState,
 } from "@/lib/petsApi";
@@ -106,6 +108,14 @@ export function useCreateMotionPet() {
   const invalidate = useInvalidatePets();
   return useMutation({
     mutationFn: (input: CreateMotionPetInput) => createMotionPet(input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useUpdateMotionPet() {
+  const invalidate = useInvalidatePets();
+  return useMutation({
+    mutationFn: (input: EditMotionPetInput) => updateMotionPet(input),
     onSuccess: invalidate,
   });
 }

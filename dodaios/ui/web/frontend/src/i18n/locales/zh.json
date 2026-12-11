@@ -9821,6 +9821,14 @@
     "my_pets": "我的宠物",
     "create": "创建宠物",
     "create_motion": "从视频创建",
+    "edited": "{0} 已更新。",
+    "edit_named": "编辑 {0}",
+    "edit_motion_dialog": {
+      "title": "编辑视频宠物",
+      "description": "添加或移除视频片段、更改状态，并选择新的静态图片。",
+      "save": "保存更改",
+      "saving": "正在保存…"
+    },
     "created": "{0} 已准备好。",
     "selected": "已选择",
     "delete": "删除宠物",

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useReducedMotion } from "framer-motion";
-import { Check, Clapperboard, Loader2, PawPrint, Plus, Trash2 } from "lucide-react";
+import { Check, Clapperboard, Loader2, PawPrint, Plus, Pencil, Trash2 } from "lucide-react";
 
 import { PageHeader } from "@/components/layout/PageHeader";
 import { CreateMotionPetDialog } from "@/components/pets/CreateMotionPetDialog";
@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { pickActivePet, useDeletePet, usePets, useSelectPet } from "@/hooks/usePets";
 import { useT } from "@/i18n";
 import { PET_STATES } from "@/lib/petStates";
-import type { Pet } from "@/lib/petsApi";
+import { isMotionPet, type Pet, type MotionPet } from "@/lib/petsApi";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
 
@@ -58,6 +58,7 @@ export function PetsView() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createMotionOpen, setCreateMotionOpen] = useState(false);
+  const [editingPet, setEditingPet] = useState<MotionPet | null>(null);
   const [pendingDelete, setPendingDelete] = useState<Pet | null>(null);
 
   const data = pets.data;
@@ -177,6 +178,8 @@ export function PetsView() {
                         onSelect={() => choose(pet.id)}
                         selectedLabel={t("pets.selected")}
                         onDelete={pet.builtin ? undefined : () => setPendingDelete(pet)}
+                        onEdit={isMotionPet(pet) ? () => setEditingPet(pet) : undefined}
+                        editLabel={t("pets.edit_named").replace("{0}", pet.name)}
                         deleteLabel={t("pets.delete_named").replace("{0}", pet.name)}
                       >
                         <PetFigure pet={pet} state="idle" size={TILE_SPRITE_PX} crisp />
@@ -206,6 +209,14 @@ export function PetsView() {
           pushToast("success", t("pets.created").replace("{0}", pet.name));
           choose(pet.id);
         }}
+      />
+
+      <CreateMotionPetDialog
+        key={editingPet?.id ?? "edit"}
+        open={editingPet !== null}
+        editingPet={editingPet}
+        onOpenChange={(open) => { if (!open) setEditingPet(null); }}
+        onCreated={(pet) => pushToast("success", t("pets.edited").replace("{0}", pet.name))}
       />
 
       <DeletePetDialog
@@ -282,6 +293,8 @@ function PetTile({
   disabled,
   selectedLabel,
   onSelect,
+  onEdit,
+  editLabel,
   onDelete,
   deleteLabel,
   children,
@@ -293,6 +306,8 @@ function PetTile({
   disabled: boolean;
   selectedLabel: string;
   onSelect: () => void;
+  onEdit?: () => void;
+  editLabel?: string;
   onDelete?: () => void;
   deleteLabel?: string;
   children: React.ReactNode;
@@ -316,7 +331,7 @@ function PetTile({
         <div className="grid h-28 w-full place-items-center overflow-hidden rounded-lg bg-secondary/60">
           {children}
         </div>
-        <div className="mt-3 flex min-w-0 items-center gap-2 pr-6">
+        <div className="mt-3 flex min-w-0 items-center gap-2 pr-14">
           <span className="truncate text-base font-medium text-foreground">{name}</span>
           {selected && (
             <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-accent">
@@ -331,6 +346,18 @@ function PetTile({
           {description}
         </p>
       </button>
+      {onEdit && (
+        <button
+          type="button"
+          data-testid={`pet-edit-${id}`}
+          aria-label={editLabel}
+          title={editLabel}
+          onClick={onEdit}
+          className="absolute bottom-3 right-11 grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Pencil className="h-4 w-4" aria-hidden />
+        </button>
+      )}
       {onDelete && (
         <button
           type="button"

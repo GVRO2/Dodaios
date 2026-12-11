@@ -36,8 +36,9 @@ from dodaios.ui.pets.states import NO_PET_ID, ONE_SHOT_STATES, PET_STATES
 #: Manifest format tag of a motion pet.
 MOTION_FORMAT = "jarvis-motion/1"
 
-#: The poster is always re-encoded to this name by the store.
+#: Initial poster name; replacements use a versioned name to keep cache safe.
 POSTER_NAME = "poster.png"
+POSTER_NAME_RE = re.compile(r"^poster(?:-[0-9a-f]{12})?\.png$")
 
 #: A clip is a plain file name inside the pet folder, never a path.
 CLIP_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}\.(mp4|webm)$")
@@ -244,8 +245,9 @@ def parse_motion_manifest(data: object, *, builtin: bool) -> MotionManifest:
     if not isinstance(pet_id, str) or pet_id == NO_PET_ID or not USER_ID_RE.match(pet_id):
         raise PetManifestError("A user pet id is 'u' followed by 16 hex digits.")
     name, description = parse_label(data)
-    if data.get("poster") != POSTER_NAME:
-        raise PetManifestError(f"'poster' must be '{POSTER_NAME}'.")
+    poster = data.get("poster")
+    if not isinstance(poster, str) or not POSTER_NAME_RE.fullmatch(poster):
+        raise PetManifestError("'poster' must be a safe PNG poster filename.")
     frame, min_motion_px = _parse_display(data)
     framing = _parse_framing(data, "The pet", default=Framing()) or Framing()
     motions = _parse_motions(data.get("motions"))
@@ -254,7 +256,7 @@ def parse_motion_manifest(data: object, *, builtin: bool) -> MotionManifest:
         id=pet_id,
         name=name,
         description=description,
-        poster=POSTER_NAME,
+        poster=poster,
         motions=MappingProxyType(motions),
         framing=framing,
         frame=frame,

@@ -17,6 +17,7 @@ Endpoints (mounted by the WebServer in ``_build_app()``):
     POST   /api/pets                   → create a pet from an uploaded sheet.
     POST   /api/pets/motion            → create a motion pet from a poster,
                                          clips and a state-to-clip table.
+    PUT    /api/pets/{id}/motion       → edit a user-created motion pet.
     DELETE /api/pets/{id}              → delete a user-created pet.
 
 Under the CLI-first contract every action here is also a
@@ -246,13 +247,17 @@ def _media_url(pet_id: str, name: str) -> str:
 
 def _motion_pet_json(manifest: Any) -> dict[str, Any]:
     """A motion pet: the poster, framing, and the clip resolved for every state."""
+    from dodaios.ui.pets import loader
+
+    found = loader.find_pet_dir(manifest.id)
+    revision = (found[0] / loader.MANIFEST_NAME).stat().st_mtime_ns if found else 0
     states: dict[str, dict[str, Any]] = {}
     for state in PET_STATES:
         resolved, spec = manifest.spec_for(state)
         framing = spec.framing or manifest.framing
         states[state] = {
             "clip": spec.file,
-            "url": _media_url(manifest.id, spec.file),
+            "url": f"{_media_url(manifest.id, spec.file)}?v={revision}",
             "loop": spec.loop,
             "max_ms": spec.max_ms,
             "from": resolved,
@@ -268,7 +273,7 @@ def _motion_pet_json(manifest: Any) -> dict[str, Any]:
         "animations": {},
         "sheet_url": "",
         "motion": {
-            "poster_url": _media_url(manifest.id, manifest.poster),
+            "poster_url": f"{_media_url(manifest.id, manifest.poster)}?v={revision}",
             "frame": manifest.frame,
             "min_motion_px": manifest.min_motion_px,
             **manifest.framing.to_json(),
@@ -510,6 +515,52 @@ router.add_api_route(
     create_motion_pet,
     methods=["POST"],
     status_code=201,
+    route_class_override=_MotionBodyLimitRoute,
+)
+
+
+async def update_motion_pet(
+    pet_id: str,
+    request: Request,
+    poster: UploadFile | None = File(None),  # noqa: B008
+    clips: list[UploadFile] | None = File(None),  # noqa: B008
+    motions: str = Form(...),
+    name: str = Form(""),
+    description: str = Form(""),
+) -> dict[str, Any]:
+    """Edit a user's motion pet, optionally replacing its poster or adding clips."""
+    from dodaios.ui.pets import loader
+    from dodaios.ui.pets.manifest import PetManifestError
+    from dodaios.ui.pets.motion import MAX_CLIP_BYTES, MAX_CLIPS, MAX_POSTER_UPLOAD_BYTES
+    from dodaios.ui.pets.store import PetStore
+
+    uploaded = clips or []
+    if len(uploaded) > MAX_CLIPS:
+        raise HTTPException(status_code=400, detail=f"A pet can use at most {MAX_CLIPS} clips.")
+    poster_bytes = await poster.read(MAX_POSTER_UPLOAD_BYTES + 1) if poster else None
+    clip_bytes = [await clip.read(MAX_CLIP_BYTES + 1) for clip in uploaded]
+    try:
+        updated = await asyncio.to_thread(
+            PetStore(loader.custom_root()).update_motion,
+            pet_id,
+            poster_bytes=poster_bytes,
+            clips=clip_bytes,
+            motions_json=motions,
+            name=name,
+            description=description,
+        )
+    except PetManifestError as exc:
+        status = 404 if str(exc) == "Unknown pet." else 400
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    log.info("Motion pet %r updated.", pet_id)
+    await _publish_changed(request, pet_id, source="pet_edited")
+    return _pet_json(updated)
+
+
+router.add_api_route(
+    "/{pet_id}/motion",
+    update_motion_pet,
+    methods=["PUT"],
     route_class_override=_MotionBodyLimitRoute,
 )
 

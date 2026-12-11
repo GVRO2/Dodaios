@@ -15,6 +15,7 @@ import os
 import secrets
 import shutil
 import tempfile
+import threading
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -51,6 +52,7 @@ from dodaios.ui.pets.states import (
 )
 
 _log = logging.getLogger(__name__)
+_motion_edit_lock = threading.RLock()
 
 SHEET_NAME = "sheet.png"
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -302,6 +304,139 @@ class PetStore:
         manifest = parse_motion_manifest(data, builtin=False)
         self._write_files(manifest.id, manifest.to_json(), files)
         return manifest
+
+    def update_motion(
+        self,
+        pet_id: str,
+        *,
+        poster_bytes: bytes | None,
+        clips: Sequence[bytes],
+        motions_json: str,
+        name: str,
+        description: str,
+    ) -> MotionManifest:
+        """Replace a user's motion pet, retaining only referenced existing media.
+
+        Existing clips are named by their validated manifest filename; integers
+        refer to newly uploaded clips. New media gets unique names and the
+        manifest is replaced last, so readers always see a complete pet.
+        """
+        from dodaios.ui.pets.loader import read_manifest
+
+        with _motion_edit_lock:
+            folder = self.directory(pet_id)
+            if folder is None:
+                raise PetManifestError("Unknown pet.")
+            current = read_manifest(folder, builtin=False)
+            if not isinstance(current, MotionManifest):
+                raise PetManifestError("Only a motion pet can be edited here.")
+            if len(clips) > MAX_CLIPS:
+                raise PetManifestError(f"A pet can use at most {MAX_CLIPS} clips.")
+            request = _manifest_data(motions_json)
+            raw_motions = request.get("motions")
+            if not isinstance(raw_motions, dict) or not raw_motions:
+                raise PetManifestError("Choose a clip for at least the idle state.")
+
+            poster_name, motions, new_files = _motion_edit_plan(
+                current, raw_motions, poster_bytes, clips
+            )
+            data = {
+                key: request[key]
+                for key in ("focal", "zoom", "frame", "min_motion_px")
+                if key in request
+            }
+            data.update({
+                "format": MOTION_FORMAT, "id": pet_id, "name": name,
+                "description": description, "poster": poster_name, "motions": motions,
+            })
+            updated = parse_motion_manifest(data, builtin=False)
+            _publish_motion_edit(folder, updated, new_files)
+            _prune_motion_media(folder, updated)
+            return updated
+
+
+def _motion_edit_plan(
+    current: MotionManifest,
+    raw_motions: dict,
+    poster_bytes: bytes | None,
+    clips: Sequence[bytes],
+) -> tuple[str, dict[str, dict], dict[str, bytes]]:
+    """Resolve an edit request into poster name, motion entries and new files.
+
+    Existing clips are named by their validated manifest filename; integers
+    refer to newly uploaded clips, which get unique names under one nonce.
+    """
+    existing = {spec.file for spec in current.motions.values()}
+    new_files: dict[str, bytes] = {}
+    nonce = secrets.token_hex(6)
+    poster_name = current.poster
+    if poster_bytes is not None:
+        poster = _encode_png(_decode_poster(poster_bytes))
+        if len(poster) > MAX_SHEET_BYTES:
+            raise PetManifestError("The poster image is too detailed to store.")
+        poster_name = f"poster-{nonce}.png"
+        new_files[poster_name] = poster
+    names: dict[int, str] = {}
+    motions: dict[str, dict] = {}
+    for state, raw in raw_motions.items():
+        if not isinstance(raw, dict):
+            raise PetManifestError(f"Motion '{state}' must be an object with a 'clip'.")
+        ref = raw.get("clip")
+        if isinstance(ref, str) and ref in existing:
+            filename = ref
+        elif isinstance(ref, int) and not isinstance(ref, bool) and 0 <= ref < len(clips):
+            if ref not in names:
+                ext = _check_clip(clips[ref], ref)
+                names[ref] = f"clip-{nonce}-{ref}{ext}"
+                new_files[names[ref]] = bytes(clips[ref])
+            filename = names[ref]
+        else:
+            raise PetManifestError(
+                f"Motion '{state}' names a clip that is not in this pet."
+            )
+        motions[str(state)] = {
+            **{key: value for key, value in raw.items() if key != "clip"},
+            "file": filename,
+        }
+    return poster_name, motions, new_files
+
+
+def _publish_motion_edit(
+    folder: Path, updated: MotionManifest, new_files: dict[str, bytes]
+) -> None:
+    """Write new media then the manifest; roll back new files on failure."""
+    written: list[Path] = []
+    try:
+        for filename, payload in new_files.items():
+            target = folder / filename
+            _write_atomic(target, payload)
+            written.append(target)
+        manifest_text = json.dumps(updated.to_json(), indent=2, ensure_ascii=False) + "\n"
+        _write_atomic(folder / MANIFEST_NAME, manifest_text.encode("utf-8"))
+    except OSError as exc:
+        for target in written:
+            target.unlink(missing_ok=True)
+        raise PetManifestError("The pet could not be saved.") from exc
+
+
+def _prune_motion_media(folder: Path, updated: MotionManifest) -> None:
+    """Delete media the new manifest no longer references.
+
+    A reader can keep playing a removed clip briefly on Windows. The
+    manifest hides it immediately; a failed unlink is retried next edit.
+    """
+    keep = updated.files()
+    for old in folder.iterdir():
+        if old.name in keep or old.name == MANIFEST_NAME:
+            continue
+        if old.is_file() and (
+            old.name == POSTER_NAME
+            or old.name.startswith(("poster-", "clip-"))
+        ):
+            try:
+                old.unlink()
+            except OSError as exc:
+                _log.warning("could not remove unused pet media %s: %s", old, exc)
 
 
 #: Attempts and pause for the final rename. On Windows a virus scanner or the

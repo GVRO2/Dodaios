@@ -406,9 +406,12 @@ def test_motion_upload_creates_a_pet_that_lists_and_serves(env) -> None:
     assert set(motion["states"]) == set(PET_STATES)  # every state resolved
     assert motion["states"]["searching"]["from"] == "working"
     assert motion["states"]["working"]["zoom"] == 1.5
+    assert motion["states"]["success"]["url"].startswith(
+        f"/api/pets/{pet['id']}/media/clip-0.mp4?v="
+    )
     assert motion["states"]["success"] == {
         "clip": "clip-0.mp4",
-        "url": f"/api/pets/{pet['id']}/media/clip-0.mp4",
+        "url": motion["states"]["success"]["url"],
         "loop": False,
         "max_ms": 3000,
         "from": "success",
@@ -436,6 +439,30 @@ def test_a_motion_pet_can_become_the_active_pet(env) -> None:
     r = env.client.put("/api/pets/active", json={"pet_id": pet_id})
     assert r.status_code == 200
     assert env.client.get("/api/pets").json()["active"] == pet_id
+
+
+def test_motion_pet_can_be_edited_and_media_urls_change(env) -> None:
+    original = _upload_motion(env).json()
+    pet_id = original["id"]
+    updated = env.client.put(
+        f"/api/pets/{pet_id}/motion",
+        files=[("clips", ("new.mp4", _MP4, "video/mp4"))],
+        data={
+            "name": "Gabriel", "description": "New description",
+            "motions": json.dumps({"motions": {
+                "idle": {"clip": "clip-0.mp4"},
+                "working": {"clip": 0},
+            }}),
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    pet = updated.json()
+    assert pet["id"] == pet_id and pet["name"] == "Gabriel"
+    assert pet["motion"]["states"]["idle"]["clip"] == "clip-0.mp4"
+    assert pet["motion"]["states"]["working"]["clip"] != "clip-1.webm"
+    assert pet["motion"]["poster_url"] != original["motion"]["poster_url"]
+    assert env.client.get(pet["motion"]["states"]["working"]["url"]).status_code == 200
+    assert env.client.get(f"/api/pets/{pet_id}/media/clip-1.webm").status_code == 404
 
 
 @pytest.mark.parametrize("name", ["..%2Fpet.json", "clip-9.mp4", "sheet.png", "pet.json"])

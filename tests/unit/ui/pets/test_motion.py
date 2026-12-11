@@ -253,3 +253,48 @@ def test_a_motion_pet_with_a_missing_clip_is_skipped_from_the_list(tmp_path: Pat
     )
     (tmp_path / manifest.id / "clip-1.mp4").unlink()
     assert store.list() == []  # broken pets are skipped, never half-drawn
+
+
+def test_edit_motion_keeps_existing_clips_and_replaces_only_requested_media(tmp_path: Path) -> None:
+    store = PetStore(tmp_path)
+    original = store.add_motion(
+        poster_bytes=_poster(), clips=[MP4, WEBM], motions_json=_mapping(),
+        name="Me", description="Original",
+    )
+    changed = store.update_motion(
+        original.id,
+        poster_bytes=_poster((200, 120), "JPEG"),
+        clips=[MP4],
+        motions_json=json.dumps({
+            "frame": "square",
+            "motions": {
+                "idle": {"clip": "clip-0.mp4"},
+                "working": {"clip": 0},
+            },
+        }),
+        name="Gabriel", description="Updated",
+    )
+    folder = tmp_path / original.id
+    assert changed.name == "Gabriel" and changed.frame == "square"
+    assert changed.motions["idle"].file == "clip-0.mp4"
+    assert changed.motions["working"].file.startswith("clip-")
+    assert changed.motions["working"].file != "clip-0.mp4"
+    assert sorted(path.name for path in folder.iterdir()) == sorted(
+        [*changed.files(), "pet.json"]
+    )
+    assert loader.read_manifest(folder, builtin=False) == changed
+
+
+def test_edit_motion_rejects_foreign_clip_without_changing_pet(tmp_path: Path) -> None:
+    store = PetStore(tmp_path)
+    original = store.add_motion(
+        poster_bytes=_poster(), clips=[MP4, WEBM], motions_json=_mapping(),
+        name="Me", description="Original",
+    )
+    with pytest.raises(PetManifestError, match="not in this pet"):
+        store.update_motion(
+            original.id, poster_bytes=None, clips=[],
+            motions_json=json.dumps({"motions": {"idle": {"clip": "../other.mp4"}}}),
+            name="Wrong", description="",
+        )
+    assert loader.read_manifest(tmp_path / original.id, builtin=False) == original

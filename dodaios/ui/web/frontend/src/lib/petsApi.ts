@@ -83,6 +83,13 @@ export interface CreateMotionPetInput {
   zoom?: number;
 }
 
+export interface EditMotionPetInput extends Omit<CreateMotionPetInput, "poster" | "motions"> {
+  petId: string;
+  poster?: Blob;
+  motions: Partial<Record<string, Omit<MotionChoice, "clip"> & { clip: string | number }>>;
+  minMotionPx: number;
+}
+
 export interface PetsState {
   /** The chosen pet's id (an old install may still hold "none"; see `pickActivePet`). */
   active: string;
@@ -168,6 +175,25 @@ export function createMotionPet(input: CreateMotionPetInput): Promise<Pet> {
   form.append("name", input.name);
   form.append("description", input.description);
   return request<Pet>("/api/pets/motion", { method: "POST", body: form });
+}
+
+/** Existing clip filenames are retained; numeric references index new uploads. */
+export function updateMotionPet(input: EditMotionPetInput): Promise<Pet> {
+  const form = new FormData();
+  if (input.poster) form.append("poster", input.poster, "poster.png");
+  for (const clip of input.clips) form.append("clips", clip);
+  form.append("motions", JSON.stringify({
+    motions: input.motions,
+    frame: input.frame,
+    focal: input.focal,
+    zoom: input.zoom,
+    min_motion_px: input.minMotionPx,
+  }));
+  form.append("name", input.name);
+  form.append("description", input.description);
+  return request<Pet>(`/api/pets/${encodeURIComponent(input.petId)}/motion`, {
+    method: "PUT", body: form,
+  });
 }
 
 export function deletePet(petId: string): Promise<unknown> {

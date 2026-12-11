@@ -9822,6 +9822,14 @@
     "create": "Create pet",
     "create_motion": "Create from video",
     "created": "{0} is ready.",
+    "edited": "{0} was updated.",
+    "edit_named": "Edit {0}",
+    "edit_motion_dialog": {
+      "title": "Edit video pet",
+      "description": "Add or remove clips, change their states, and choose a new still image.",
+      "save": "Save changes",
+      "saving": "Saving…"
+    },
     "selected": "Selected",
     "delete": "Delete pet",
     "delete_named": "Delete {0}",
