@@ -6,7 +6,7 @@ Architecture (Phase F1):
 - **Long-polling** — no public HTTPS endpoint required.
 - **Token via Credential Manager** (``get_secret("telegram_bot_token", ...)``).
 - **getMe validation on ``start()``**: raises ``ChannelStartError`` on InvalidToken.
-- **Allowlist default**: empty ``allowed_user_ids`` = bot replies to nothing.
+- **Owner-only access**: ``DODAIOS_TELEGRAM_OWNER_ID`` and private user identity.
 - **Outbound routing via InflightMap**: ``trace_id -> chat_id`` with TTL.
 - **Readable text**: an outbound message is sent as written, links, code and
   lines kept; only keys and the call's hang-up marker are taken out
@@ -17,7 +17,7 @@ Architecture (Phase F1):
   transcribes the voice and hands the pictures to the turn. A picture sent
   without words waits briefly for the question that usually follows it.
 
-Jarvis-Agent pattern adopted: token hierarchy, ``group_policy``, ``require_mention``.
+Legacy group and first-contact settings do not grant inbound access.
 """
 from __future__ import annotations
 
@@ -31,17 +31,20 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from dodaios.channels.base import (
-    FIRST_CONTACT_PAIRING_WINDOW_S,
     ChannelMedia,
     ChannelMessage,
     ChannelSession,
-    sent_in_pairing_window,
 )
 from dodaios.channels.chat_text import readable_text, telegram_html, without_fences
 from dodaios.channels.manager import (
     ChannelContext,
     ChannelStartError,
     is_transient_start_error,
+)
+from dodaios.channels.telegram_access import (
+    OWNER_ID_ENV,
+    is_owner_private,
+    owner_user_id,
 )
 from dodaios.core.bus import EventBus
 from dodaios.core.config import TelegramConfig, get_secret, set_secret
@@ -78,22 +81,6 @@ class _Held:
     message: ChannelMessage
     album: str
     timer: asyncio.Task[None] | None = None
-
-
-def _sent_at(message: Any) -> float | None:
-    """When Telegram says the message was sent (epoch seconds), or ``None``."""
-    stamp = getattr(message, "date", None)
-    if isinstance(stamp, bool):
-        return None
-    if isinstance(stamp, (int, float)):
-        return float(stamp)
-    to_epoch = getattr(stamp, "timestamp", None)
-    if not callable(to_epoch):
-        return None
-    try:
-        return float(to_epoch())
-    except (OverflowError, OSError, ValueError):  # a date no clock can hold is no date
-        return None
 
 
 def _safe_error(exc: BaseException, token: str | None = None) -> str:
@@ -167,14 +154,6 @@ class TelegramChannel:
         self._event_handler_ref: Any = None
         self._bot_username: str = ""
         self._started = False
-        # First-contact pairing is open only for a short window after this
-        # instance is built (see FIRST_CONTACT_PAIRING_WINDOW_S).
-        self._pairing_closes_at = time.monotonic() + FIRST_CONTACT_PAIRING_WINDOW_S
-        self._pairing_closed_logged = False
-        # Only a message sent after this moment may claim the allowlist: the
-        # Bot API hands a bot the messages it was sent while it was offline.
-        self._pairing_opened_at = time.time()
-        self._pairing_stale_logged = False
         #: The language the owner's Telegram app is set to (``language_code``).
         self.owner_language = ""
         #: Per chat: pictures waiting for the message that belongs to them.
@@ -250,6 +229,14 @@ class TelegramChannel:
 
         redact_logger("httpx")
         await self._validate_token(token)
+        if owner_user_id(self._cfg) is None:
+            # Fail closed: the bot still starts, but every update is ignored.
+            # The ID itself is never logged.
+            log.warning(
+                "Telegram owner user ID is missing or invalid; all Telegram input "
+                "is ignored. Set it in Plugins or via %s (docs/telegram-owner-access.md).",
+                OWNER_ID_ENV,
+            )
 
         failure: str | None = None
         transient = False
@@ -267,8 +254,7 @@ class TelegramChannel:
             await self._app.start()
             await self._app.updater.start_polling(
                 poll_interval=self._cfg.polling_interval_s,
-                # Nobody is allowed yet, so nothing that waited at Telegram
-                # while the bot was offline can be for this channel.
+                # No configured owner means no queued message may be admitted.
                 drop_pending_updates=self._unclaimed(),
             )
         except Exception as exc:  # noqa: BLE001 — reported below without the token
@@ -397,13 +383,7 @@ class TelegramChannel:
             msg_obj = getattr(update, "message", None)
             if msg_obj is None:
                 return
-            if not self._is_allowed(update) and not self._pair_first_private_user(
-                update
-            ):
-                log.debug(
-                    "Telegram message dropped (not allowed): chat=%s",
-                    getattr(getattr(msg_obj, "chat", None), "id", "?"),
-                )
+            if not self._is_allowed(update):
                 return
 
             # A photo's words are its caption.
@@ -542,100 +522,14 @@ class TelegramChannel:
         return tuple(out)
 
     def _is_allowed(self, update: Any) -> bool:
-        msg = update.message
-        if msg is None or msg.from_user is None:
-            return False
-        user_id = msg.from_user.id
-        chat = msg.chat
-        chat_type = getattr(chat, "type", "private")
-        text = getattr(msg, "text", None) or getattr(msg, "caption", None) or ""
-
-        if chat_type == "private":
-            return user_id in self._cfg.allowed_user_ids
-
-        if self._cfg.group_policy == "disabled":
-            return False
-        if (
-            self._cfg.group_policy == "allowlist"
-            and chat.id not in self._cfg.allowed_chat_ids
-        ):
-            return False
-
-        if self._cfg.require_mention and self._bot_username:
-            mention = f"@{self._bot_username}"
-            if mention not in text.lower():
-                return False
-
-        return True
-
-    def _unclaimed(self) -> bool:
-        """Whether the allowlist is still empty and open to a first-contact claim."""
-        return bool(self._cfg.pair_on_first_private_message) and not (
-            self._cfg.allowed_user_ids or self._cfg.allowed_chat_ids
+        msg = getattr(update, "message", None)
+        return msg is not None and is_owner_private(
+            getattr(msg, "from_user", None), getattr(msg, "chat", None), self._cfg
         )
 
-    def _pair_first_private_user(self, update: Any) -> bool:
-        """Claim an empty private allowlist for the first sender.
-
-        The Marketplace can validate a bot token but cannot know which Telegram
-        user should be allowed. Without this pairing step the common setup
-        ("paste token, send /start") looks broken because every message is
-        silently dropped by the empty allowlist.
-        """
-        if not self._cfg.pair_on_first_private_message:
-            return False
-        if self._cfg.allowed_user_ids or self._cfg.allowed_chat_ids:
-            return False
-
-        msg = getattr(update, "message", None)
-        if msg is None:
-            return False
-        chat = getattr(msg, "chat", None)
-        user = getattr(msg, "from_user", None)
-        if chat is None or user is None:
-            return False
-        if getattr(chat, "type", "private") != "private":
-            return False
-
-        try:
-            user_id = int(user.id)
-        except (TypeError, ValueError):
-            return False
-
-        if time.monotonic() > self._pairing_closes_at:
-            if not self._pairing_closed_logged:
-                self._pairing_closed_logged = True
-                log.warning(
-                    "Telegram first-user pairing refused: the pairing window closed "
-                    "%.0f s after the channel started. Message the bot right after "
-                    "connecting it, or add your user id to allowed_user_ids.",
-                    FIRST_CONTACT_PAIRING_WINDOW_S,
-                )
-            return False
-
-        if not sent_in_pairing_window(self._pairing_opened_at, _sent_at(msg)):
-            if not self._pairing_stale_logged:
-                self._pairing_stale_logged = True
-                log.warning(
-                    "Telegram first-user pairing refused: the message was sent before "
-                    "this channel started. Send the bot a new message to pair."
-                )
-            return False
-
-        self._cfg.allowed_user_ids.append(user_id)
-        try:
-            from dodaios.core.config_writer import add_telegram_allowed_user_id
-
-            add_telegram_allowed_user_id(user_id)
-        except Exception as exc:  # noqa: BLE001
-            log.warning(
-                "Telegram first-user pairing could not be persisted "
-                "(user=%s): %s",
-                user_id,
-                exc,
-            )
-        log.info("Telegram first-user pairing: user_id=%s allowed", user_id)
-        return True
+    def _unclaimed(self) -> bool:
+        """Drop queued updates when no valid owner is configured."""
+        return owner_user_id(self._cfg) is None
 
     async def _resolve_friend(self, chat_id: int, user: Any) -> Friend | None:
         if self._friends is None:
@@ -728,8 +622,8 @@ class TelegramChannel:
         self, chat_id: int, text: str, approval_id: str, *, allow: str, deny: str
     ) -> int | None:
         """A waiting approval with Allow / Deny buttons; returns the message id."""
-        if self._app is None:
-            log.debug("TelegramChannel send_approval aborted: not started")
+        if self._app is None or type(chat_id) is not int or chat_id != owner_user_id(self._cfg):
+            log.debug("TelegramChannel send_approval aborted: unavailable recipient")
             return None
         from telegram import InlineKeyboardButton, InlineKeyboardMarkup  # noqa: WPS433
 
@@ -769,7 +663,7 @@ class TelegramChannel:
 
     async def edit_message(self, chat_id: int, message_id: int, text: str) -> None:
         """Replace a sent message's text and drop its buttons."""
-        if self._app is None:
+        if self._app is None or type(chat_id) is not int or chat_id != owner_user_id(self._cfg):
             return
         try:
             await self._app.bot.edit_message_text(
@@ -782,6 +676,11 @@ class TelegramChannel:
         """An Allow / Deny button: answer the approval, then settle the message."""
         query = getattr(update, "callback_query", None)
         if query is None:
+            return
+        message = getattr(query, "message", None)
+        if not is_owner_private(
+            getattr(query, "from_user", None), getattr(message, "chat", None), self._cfg
+        ):
             return
         from dodaios.channels.telegram_approvals import parse_callback
 
@@ -821,8 +720,8 @@ class TelegramChannel:
             log.debug("Telegram callback edit failed: %s", _safe_error(exc))
 
     async def _send_text(self, chat_id: int, text: str, *, language: str) -> None:
-        if self._app is None:
-            log.debug("TelegramChannel send aborted: not started")
+        if self._app is None or type(chat_id) is not int or chat_id != owner_user_id(self._cfg):
+            log.debug("TelegramChannel send aborted: unavailable recipient")
             return
         cleaned = readable_text(text)
         if not cleaned:
@@ -849,8 +748,8 @@ class TelegramChannel:
         failure is logged but not propagated — a blocked friend must not
         stop the bus dispatch.
         """
-        if self._app is None:
-            log.debug("send_status_card aborted: not started")
+        if self._app is None or type(chat_id) is not int or chat_id != owner_user_id(self._cfg):
+            log.debug("send_status_card aborted: unavailable recipient")
             return
         text_lines = [f"*[Status] {update.event_type}*"]
         for key, value in update.fields.items():

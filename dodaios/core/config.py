@@ -1695,19 +1695,20 @@ class SecurityConfig(BaseModel):
 
 
 class TelegramConfig(BaseModel):
-    """Telegram channel. Token: Credential Manager. Empty ``allowed_user_ids`` replies to nobody."""
+    """Telegram channel. Token: Credential Manager; owner: local config or environment."""
 
     chat_id: str = ""
     parse_mode: str = "Markdown"
 
     enabled: bool = False
+    owner_user_id: str = ""
     allowed_user_ids: list[int] = Field(default_factory=list)
-    allowed_chat_ids: list[int] = Field(default_factory=list)
-    group_policy: str = "allowlist"  # "open" | "allowlist" | "disabled"
+    # Old ``allowed_chat_ids`` / ``group_policy`` keys in a config file are
+    # ignored on load: groups never reach the owner-only Telegram channel.
     require_mention: bool = True
     polling_interval_s: float = 1.0
     auto_register_friends: bool = False
-    # Marketplace connect cannot know the ID: the first private sender claims an empty list.
+    # Legacy setting, retained for config compatibility; no inbound pairing occurs.
     pair_on_first_private_message: bool = True
 
 
