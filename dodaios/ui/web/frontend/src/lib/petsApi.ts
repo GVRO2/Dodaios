@@ -35,6 +35,8 @@ export type MotionFrame = "circle" | "rounded" | "square";
 export interface PetMotionClip {
   /** The clip's file name; equal names mean the same clip. */
   clip: string;
+  /** The name the person knows the clip by (the uploaded file name); absent on an older backend. */
+  label?: string;
   url: string;
   loop: boolean;
   /** Cut-off of a one-shot clip; null for a loop. */
@@ -66,6 +68,8 @@ export function isMotionPet(pet: Pet | null | undefined): pet is MotionPet {
 /** One state's choice in "Create from video": which uploaded clip plays, and how. */
 export interface MotionChoice {
   clip: number;
+  /** Display name of the clip; the stored file keeps the name the app picked. */
+  label?: string;
   loop?: boolean;
   max_ms?: number;
   focal?: [number, number];

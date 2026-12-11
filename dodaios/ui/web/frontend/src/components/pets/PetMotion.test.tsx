@@ -184,15 +184,15 @@ describe("PetFigure", () => {
 
 describe("Create from video helpers", () => {
   const framings = [
-    { focal: [0.5, 0.3] as [number, number], zoom: 1 },
-    { focal: [0.35, 0.3] as [number, number], zoom: 1.6 },
-    { focal: [0.5, 0.5] as [number, number], zoom: 1 },
+    { framing: { focal: [0.5, 0.3] as [number, number], zoom: 1 }, label: "blink.mp4" },
+    { framing: { focal: [0.35, 0.3] as [number, number], zoom: 1.6 }, label: "  " },
+    { framing: { focal: [0.5, 0.5] as [number, number], zoom: 1 } },
   ];
 
   it("names each chosen state's clip with that clip's framing and leaves the rest to borrow", () => {
     const table = buildMotionTable({ idle: 0, working: 1, talking: null }, framings);
     expect(table).toEqual({
-      idle: { clip: 0, focal: [0.5, 0.3], zoom: 1 },
+      idle: { clip: 0, focal: [0.5, 0.3], zoom: 1, label: "blink.mp4" },
       working: { clip: 1, focal: [0.35, 0.3], zoom: 1.6 },
     });
   });

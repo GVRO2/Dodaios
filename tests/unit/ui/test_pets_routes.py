@@ -411,6 +411,7 @@ def test_motion_upload_creates_a_pet_that_lists_and_serves(env) -> None:
     )
     assert motion["states"]["success"] == {
         "clip": "clip-0.mp4",
+        "label": "clip-0.mp4",  # no label sent: the stored name stands in
         "url": motion["states"]["success"]["url"],
         "loop": False,
         "max_ms": 3000,
@@ -450,8 +451,8 @@ def test_motion_pet_can_be_edited_and_media_urls_change(env) -> None:
         data={
             "name": "Gabriel", "description": "New description",
             "motions": json.dumps({"motions": {
-                "idle": {"clip": "clip-0.mp4"},
-                "working": {"clip": 0},
+                "idle": {"clip": "clip-0.mp4", "label": "blink.mp4"},
+                "working": {"clip": 0, "label": "new.mp4"},
             }}),
         },
     )
@@ -460,6 +461,9 @@ def test_motion_pet_can_be_edited_and_media_urls_change(env) -> None:
     assert pet["id"] == pet_id and pet["name"] == "Gabriel"
     assert pet["motion"]["states"]["idle"]["clip"] == "clip-0.mp4"
     assert pet["motion"]["states"]["working"]["clip"] != "clip-1.webm"
+    # The stored name is the app's; the person still sees the name they gave.
+    assert pet["motion"]["states"]["idle"]["label"] == "blink.mp4"
+    assert pet["motion"]["states"]["working"]["label"] == "new.mp4"
     assert pet["motion"]["poster_url"] != original["motion"]["poster_url"]
     assert env.client.get(pet["motion"]["states"]["working"]["url"]).status_code == 200
     assert env.client.get(f"/api/pets/{pet_id}/media/clip-1.webm").status_code == 404

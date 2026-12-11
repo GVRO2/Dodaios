@@ -21,8 +21,9 @@ the repository or a release.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from dodaios.ui.pets.manifest import (
@@ -75,6 +76,11 @@ DEFAULT_FRAME = "circle"
 
 MAX_ZOOM = 4.0
 
+#: A clip's display name: the file name the person uploaded (or typed). The
+#: stored file keeps the name the store picked; the label only tells the
+#: person which clip is which, so it is never used as a path.
+MAX_CLIP_LABEL = 80
+
 
 @dataclass(frozen=True)
 class Framing:
@@ -120,6 +126,8 @@ class MotionManifest:
     frame: str = DEFAULT_FRAME
     min_motion_px: int = DEFAULT_MIN_MOTION_PX
     builtin: bool = False
+    #: Display name of each stored clip file; a file without one shows its name.
+    clip_labels: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
 
     kind = "motion"
 
@@ -149,7 +157,34 @@ class MotionManifest:
                 for state in PET_STATES
                 if (spec := self.motions.get(state)) is not None
             },
+            **(
+                {"clip_labels": {file: self.clip_labels[file] for file in sorted(self.clip_labels)}}
+                if self.clip_labels
+                else {}
+            ),
         }
+
+    def label_for(self, file: str) -> str:
+        """The name the person knows ``file`` by: its label, else the stored name."""
+        return self.clip_labels.get(file) or file
+
+
+def clean_clip_label(value: object) -> str | None:
+    """A display label from untrusted text, or ``None`` when nothing usable is left.
+
+    Control and format characters are dropped, runs of whitespace collapse to
+    one space, and the result is cut to ``MAX_CLIP_LABEL`` characters. Lenient
+    on purpose: a label comes from a file name the person did not type for us.
+    """
+    if not isinstance(value, str):
+        return None
+    kept = "".join(
+        " " if ch.isspace() else ch
+        for ch in value
+        if ch.isspace() or unicodedata.category(ch)[0] != "C"
+    )
+    label = " ".join(kept.split())[:MAX_CLIP_LABEL].strip()
+    return label or None
 
 
 def motion_json(spec: MotionSpec) -> dict:
@@ -251,6 +286,7 @@ def parse_motion_manifest(data: object, *, builtin: bool) -> MotionManifest:
     frame, min_motion_px = _parse_display(data)
     framing = _parse_framing(data, "The pet", default=Framing()) or Framing()
     motions = _parse_motions(data.get("motions"))
+    labels = _parse_clip_labels(data.get("clip_labels"), motions)
 
     return MotionManifest(
         id=pet_id,
@@ -262,7 +298,27 @@ def parse_motion_manifest(data: object, *, builtin: bool) -> MotionManifest:
         frame=frame,
         min_motion_px=min_motion_px,
         builtin=False,
+        clip_labels=MappingProxyType(labels),
     )
+
+
+def _parse_clip_labels(raw: object, motions: Mapping[str, MotionSpec]) -> dict[str, str]:
+    """``clip_labels``: optional display names, kept only for clips a state uses.
+
+    A label for a file no state uses is dropped rather than refused, so a
+    hand-edited manifest that unmaps a clip still loads.
+    """
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise PetManifestError("'clip_labels' must map clip file names to names.")
+    used = {spec.file for spec in motions.values()}
+    labels: dict[str, str] = {}
+    for file, value in raw.items():
+        label = clean_clip_label(value)
+        if file in used and label is not None:
+            labels[file] = label
+    return labels
 
 
 def _parse_display(data: Mapping) -> tuple[str, int]:

@@ -40,6 +40,7 @@ from dodaios.ui.pets.motion import (
     MOTION_FORMAT,
     POSTER_NAME,
     MotionManifest,
+    clean_clip_label,
     parse_motion_manifest,
     sniff_clip,
 )
@@ -271,6 +272,7 @@ class PetStore:
         files: dict[str, bytes] = {POSTER_NAME: poster}
         names: dict[int, str] = {}
         motions: dict[str, dict] = {}
+        labels: dict[str, str] = {}
         for state, raw in raw_motions.items():
             if not isinstance(raw, dict):
                 raise PetManifestError(f"Motion '{state}' must be an object with a 'clip'.")
@@ -281,9 +283,8 @@ class PetStore:
                 ext = _check_clip(clips[index], index)
                 names[index] = f"clip-{index}{ext}"
                 files[names[index]] = bytes(clips[index])
-            entry = {key: value for key, value in raw.items() if key != "clip"}
-            entry["file"] = names[index]
-            motions[str(state)] = entry
+            _take_label(labels, names[index], raw)
+            motions[str(state)] = _motion_entry(raw, names[index])
 
         pet_id = "u" + secrets.token_hex(8)
         data = {
@@ -299,6 +300,7 @@ class PetStore:
                 "description": description,
                 "poster": POSTER_NAME,
                 "motions": motions,
+                "clip_labels": labels,
             }
         )
         manifest = parse_motion_manifest(data, builtin=False)
@@ -337,7 +339,7 @@ class PetStore:
             if not isinstance(raw_motions, dict) or not raw_motions:
                 raise PetManifestError("Choose a clip for at least the idle state.")
 
-            poster_name, motions, new_files = _motion_edit_plan(
+            poster_name, motions, new_files, labels = _motion_edit_plan(
                 current, raw_motions, poster_bytes, clips
             )
             data = {
@@ -348,6 +350,7 @@ class PetStore:
             data.update({
                 "format": MOTION_FORMAT, "id": pet_id, "name": name,
                 "description": description, "poster": poster_name, "motions": motions,
+                "clip_labels": labels,
             })
             updated = parse_motion_manifest(data, builtin=False)
             _publish_motion_edit(folder, updated, new_files)
@@ -360,11 +363,14 @@ def _motion_edit_plan(
     raw_motions: dict,
     poster_bytes: bytes | None,
     clips: Sequence[bytes],
-) -> tuple[str, dict[str, dict], dict[str, bytes]]:
-    """Resolve an edit request into poster name, motion entries and new files.
+) -> tuple[str, dict[str, dict], dict[str, bytes], dict[str, str]]:
+    """Resolve an edit request into poster name, motion entries, new files and labels.
 
     Existing clips are named by their validated manifest filename; integers
     refer to newly uploaded clips, which get unique names under one nonce.
+    A state entry's ``label`` names its clip for the person; a kept clip
+    without one keeps the label it had, so an edit never forgets which
+    clip is which.
     """
     existing = {spec.file for spec in current.motions.values()}
     new_files: dict[str, bytes] = {}
@@ -378,6 +384,7 @@ def _motion_edit_plan(
         new_files[poster_name] = poster
     names: dict[int, str] = {}
     motions: dict[str, dict] = {}
+    labels: dict[str, str] = {}
     for state, raw in raw_motions.items():
         if not isinstance(raw, dict):
             raise PetManifestError(f"Motion '{state}' must be an object with a 'clip'.")
@@ -394,11 +401,26 @@ def _motion_edit_plan(
             raise PetManifestError(
                 f"Motion '{state}' names a clip that is not in this pet."
             )
-        motions[str(state)] = {
-            **{key: value for key, value in raw.items() if key != "clip"},
-            "file": filename,
-        }
-    return poster_name, motions, new_files
+        _take_label(labels, filename, raw)
+        motions[str(state)] = _motion_entry(raw, filename)
+    for filename in {entry["file"] for entry in motions.values()}:
+        if filename not in labels and filename in current.clip_labels:
+            labels[filename] = current.clip_labels[filename]
+    return poster_name, motions, new_files, labels
+
+
+def _motion_entry(raw: dict, filename: str) -> dict:
+    """A request's state entry as a manifest entry: the clip reference becomes a file."""
+    entry = {key: value for key, value in raw.items() if key not in ("clip", "label")}
+    entry["file"] = filename
+    return entry
+
+
+def _take_label(labels: dict[str, str], filename: str, raw: dict) -> None:
+    """Record the first usable ``label`` a state gives ``filename``."""
+    label = clean_clip_label(raw.get("label"))
+    if label is not None:
+        labels.setdefault(filename, label)
 
 
 def _publish_motion_edit(
