@@ -107,6 +107,7 @@ def _turn(
     mode: str = "bypass",
     model: str = "",
     resume: str | None = None,
+    session_mode: str = "",
 ) -> SimpleNamespace:
     events: list[dict[str, Any]] = []
     asked: list[str] = []
@@ -129,6 +130,8 @@ def _turn(
     )
     if resume:
         store.keep_vendor_session(session, resume)
+        if session_mode:
+            store.save_devin_thread_state("thread-1", session_mode=session_mode)
         session = store.get_session("thread-1")
 
     async def run() -> str | None:
@@ -338,7 +341,7 @@ def test_a_resumed_conversation_keeps_its_model_fallback(
     (tmp_path / "store.json").write_text(json.dumps({"quiet-fern": ["before"]}), encoding="utf-8")
     session = {"modes": MODES, "configOptions": _models("swe-1", ("swe-1", "SWE"))}
     monkeypatch.setenv("FAKE_ACP_SESSION", json.dumps(session))
-    turn = _turn(tmp_path, model="opus", resume="quiet-fern")
+    turn = _turn(tmp_path, model="opus", resume="quiet-fern", session_mode="bypass")
     # The conversation is kept; only the pick falls back to Devin's default.
     assert turn.vendor == "quiet-fern"
     assert "session/load" in turn.methods and "session/new" not in turn.methods
@@ -380,7 +383,7 @@ def test_an_expired_login_keeps_the_conversation(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("FAKE_ACP_ERRORS", json.dumps({"session/load": -32000}))
-    turn = _turn(tmp_path, resume="quiet-fern")
+    turn = _turn(tmp_path, resume="quiet-fern", session_mode="bypass")
     assert "Connect" in turn.finished["error"]
     assert "session/new" not in turn.methods
 

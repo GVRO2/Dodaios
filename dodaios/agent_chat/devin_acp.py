@@ -138,6 +138,14 @@ class DevinThreadSettings:
         if store is not None:
             store.save_devin_thread_state(self._handle.session.session_id, mode=mode)
 
+    def remember_session_mode(self, mode: str) -> None:
+        """The mode a brand-new Devin session started under; its toolset is fixed then."""
+        store = getattr(self._handle.control_service, "store", None)
+        if store is not None:
+            store.save_devin_thread_state(
+                self._handle.session.session_id, session_mode=mode
+            )
+
     async def fall_back_to_ask(self) -> None:
         await self._change(permission_mode=_SAFEST_MODE)
         self.remember_mode(_SAFEST_MODE)
@@ -392,6 +400,10 @@ class DevinAcpTurn(AcpTurn):
             requests.append(self._control.request(mode))
         self._applied_mode = mode
         thread.remember_mode(mode)
+        if not self.resume:
+            # A session/load keeps the toolset it was created with; only a
+            # session/new fixes one, so only it may claim the creation mode.
+            thread.remember_session_mode(mode)
         requests.extend(await self._model_requests(thread, result, io))
         return requests
 

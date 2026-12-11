@@ -48,6 +48,10 @@ _OWN_CHOICES: Final[tuple[str, ...]] = (
 )
 _FOLDER_CHANGED = "Devin project settings changed; review them again."
 
+#: Modes whose Devin session gets the full toolset. Ask and Plan sessions are
+#: created read-only, and ``session/set_mode`` does not widen them later.
+_WORKING_MODES: Final[frozenset[str]] = frozenset({"accept-edits", "smart", "bypass"})
+
 
 class DevinTurnGuard:
     """Refuse a Devin turn unless its gates hold until the spawn.
@@ -60,6 +64,8 @@ class DevinTurnGuard:
         self._handle = handle
         self._runner = runner
         self._passed: DevinFolderGate | None = None
+        #: Set when ``conversation`` dropped the resume for a fresh session.
+        self.restarted = False
 
     def _store(self) -> Any:
         return getattr(getattr(self._handle, "control_service", None), "store", None)
@@ -71,9 +77,24 @@ class DevinTurnGuard:
         message goes to it, and once its end is confirmed none is taken up.
         """
         store = self._store()
+        if self._runner == _LOCAL:
+            if resume and store is not None and self._lacks_working_tools(store):
+                # The session's toolset was fixed at creation; a mode switch
+                # cannot widen it. A fresh session gets the history in front.
+                self.restarted = True
+                return None
+            return resume
         if self._runner != _CLOUD or store is None:
             return resume
         return _live_cloud_session(store, self._handle.session.session_id) or None
+
+    def _lacks_working_tools(self, store: Any) -> bool:
+        """Whether the thread wants tools the stored Devin session never had."""
+        wanted = DevinThreadSettings(self._handle).mode()
+        if wanted not in _WORKING_MODES:
+            return False
+        created = store.devin_thread_state(self._handle.session.session_id).session_mode
+        return created not in _WORKING_MODES
 
     async def sign_in_refusal(self) -> str:
         """Why the turn may not go on when Devin says nobody is signed in."""

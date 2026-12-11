@@ -12648,6 +12648,7 @@
       "mode_fallback": "Devin bietet diesen Modus nicht mehr an. Dieser Thread ist wieder im Ask-Modus.",
       "model_fallback": "Dein Konto bietet dieses Modell nicht mehr an. Devin verwendet die Standardeinstellung.",
       "conversation_lost": "Devin konnte die frühere Unterhaltung nicht fortsetzen. Eine neue wurde begonnen.",
+      "session_restarted": "Devin startet eine neue Unterhaltung mit dem bisherigen Verlauf.",
       "account_limit": "Limit des Devin-Kontos:",
       "open_cloud": "Devin Cloud öffnen"
     },

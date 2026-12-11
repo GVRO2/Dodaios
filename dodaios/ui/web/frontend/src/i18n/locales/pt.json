@@ -12648,6 +12648,7 @@
       "mode_fallback": "O Devin não oferece mais esse modo. Esta thread voltou para Ask.",
       "model_fallback": "Sua conta não oferece mais esse modelo. O padrão do Devin será usado.",
       "conversation_lost": "O Devin não conseguiu continuar a conversa anterior. Uma nova conversa foi iniciada.",
+      "session_restarted": "O Devin inicia uma nova conversa com o histórico até aqui.",
       "account_limit": "Limite da conta Devin:",
       "open_cloud": "Abrir Devin Cloud"
     },

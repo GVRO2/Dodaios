@@ -18,7 +18,7 @@ from dodaios.agent_chat.permissions import (
     permission_ids,
 )
 from dodaios.agent_chat.runner_api import TurnHandle
-from dodaios.agent_chat.runner_cli.devin import plan_devin
+from dodaios.agent_chat.runner_cli.devin import DevinTurnGuard, plan_devin
 from dodaios.agent_chat.service import AgentChatService
 from dodaios.agent_chat.store import AgentChatStore
 
@@ -114,7 +114,7 @@ class _Turn:
         self.asked.append((call_id, name))
         return self.answer
 
-    async def run(self, message: str = "inspect") -> Any:
+    async def run(self, message: str = "inspect", resume: str | None = None) -> Any:
         handle = TurnHandle(
             session=self.session,
             turn_id="turn-1",
@@ -123,7 +123,7 @@ class _Turn:
             cancel=asyncio.Event(),
             control_service=SimpleNamespace(store=self.store),
         )
-        return await rc._run_cli_once(handle, message, "devin-cli", None)
+        return await rc._run_cli_once(handle, message, "devin-cli", resume)
 
     def frames(self) -> list[dict[str, Any]]:
         lines = self.frames_file.read_text(encoding="utf-8").splitlines()
@@ -535,3 +535,76 @@ async def test_devin_effort_and_speed_select_the_matching_acp_model_variant(
     assert [p["value"] for p in turn.params("session/set_config_option")] == [
         "swe-2-1-high-lightning"
     ]
+
+
+# ------------------------------------------------- toolset fixed at creation
+
+
+def _guard(turn: _Turn, runner: str = "devin-cli") -> DevinTurnGuard:
+    handle = TurnHandle(
+        session=turn.session,
+        turn_id="turn-1",
+        emit=turn._emit,
+        request_approval=turn._ask,
+        cancel=asyncio.Event(),
+        control_service=SimpleNamespace(store=turn.store),
+    )
+    return DevinTurnGuard(handle, runner)
+
+
+@pytest.mark.parametrize(
+    ("created", "wanted", "resumed"),
+    [
+        ("ask", "bypass", False),
+        ("plan", "accept-edits", False),
+        ("", "bypass", False),  # a session from before the column is unproven
+        ("bypass", "bypass", True),
+        ("accept-edits", "smart", True),
+        ("ask", "ask", True),
+        ("plan", "plan", True),
+        ("ask", "plan", True),
+    ],
+)
+def test_the_conversation_is_dropped_only_when_its_toolset_is_too_small(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    created: str,
+    wanted: str,
+    resumed: bool,
+) -> None:
+    turn = _Turn(tmp_path, monkeypatch, offers=_modes(*_MODES), mode=wanted)
+    turn.store.save_devin_thread_state("thread", session_mode=created)
+
+    guard = _guard(turn)
+    kept = guard.conversation("vendor-1")
+
+    assert (kept == "vendor-1") is resumed
+    assert guard.restarted is not resumed
+
+
+async def test_a_read_only_devin_session_restarts_with_the_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    turn = _Turn(tmp_path, monkeypatch, offers=_modes(*_MODES), mode="bypass")
+    turn.store.save_devin_thread_state("thread", session_mode="ask")
+
+    outcome = await turn.run("continue", resume="old-vendor")
+
+    assert outcome.status == "done"
+    assert "session/load" not in turn.sent()
+    assert turn.sent()[:2] == ["initialize", "session/new"]
+    assert "devin_session_restarted" in turn.notices()
+    # The fresh session's creation mode is recorded for the next turn.
+    assert turn.store.devin_thread_state("thread").session_mode == "bypass"
+
+
+async def test_a_working_devin_session_is_resumed_not_restarted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    turn = _Turn(tmp_path, monkeypatch, offers=_modes(*_MODES), mode="bypass")
+    turn.store.save_devin_thread_state("thread", session_mode="bypass")
+
+    await turn.run("continue", resume="old-vendor")
+
+    assert "session/load" in turn.sent()
+    assert "devin_session_restarted" not in turn.notices()
