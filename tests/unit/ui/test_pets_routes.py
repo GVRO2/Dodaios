@@ -119,8 +119,9 @@ def _upload(env: SimpleNamespace, **fields: str) -> Any:
 
 def test_list_returns_the_active_pet_and_every_pet(env) -> None:
     body = env.client.get("/api/pets").json()
-    assert set(body) == {"active", "pets"}  # no desktop settings any more
+    assert set(body) == {"active", "pets", "expressiveness"}  # no desktop settings any more
     assert body["active"] == DEFAULT_PET_ID
+    assert body["expressiveness"] == "normal"
     ids = [p["id"] for p in body["pets"]]
     assert ids[0] == DEFAULT_PET_ID  # the default pet leads
     assert "miso" in ids
@@ -208,6 +209,32 @@ def test_a_dev_instance_does_not_change_the_shared_pet(env, monkeypatch) -> None
     monkeypatch.setenv("JARVIS_INSTANCE", "dev")
     assert env.client.put("/api/pets/active", json={"pet_id": "miso"}).status_code == 409
     assert "pet_id" not in _toml_ui(env)
+
+
+# ---------------------------------------------------------------------------
+# PUT /expressiveness
+# ---------------------------------------------------------------------------
+
+
+def test_put_expressiveness_saves_and_announces(env) -> None:
+    from dodaios.core.events import PetExpressivenessChanged
+
+    r = env.client.put("/api/pets/expressiveness", json={"level": "Lively"})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"ok": True, "expressiveness": "lively", "persisted": True}
+    assert _toml_ui(env)["pet_expressiveness"] == "lively"
+    assert env.app.state.config.ui.pet_expressiveness == "lively"
+    assert env.client.get("/api/pets").json()["expressiveness"] == "lively"
+    (event,) = env.app.state.bus.events
+    assert isinstance(event, PetExpressivenessChanged)
+    assert event.level == "lively"
+
+
+def test_put_expressiveness_refuses_an_unknown_level(env) -> None:
+    r = env.client.put("/api/pets/expressiveness", json={"level": "hyper"})
+    assert r.status_code == 400
+    assert "pet_expressiveness" not in _toml_ui(env)
+    assert env.app.state.bus.events == []
 
 
 # ---------------------------------------------------------------------------

@@ -4,6 +4,7 @@ import { Clapperboard, ImageUp, Lock, Trash2 } from "lucide-react";
 import { fieldForDetail } from "@/components/pets/CreatePetDialog";
 import { CountedField, FieldError, PetDialogFrame } from "@/components/pets/petDialogParts";
 import { Button } from "@/components/ui/button";
+import { BrandedSelect } from "@/components/ui/select";
 import { useCreateMotionPet, useUpdateMotionPet } from "@/hooks/usePets";
 import { useT } from "@/i18n";
 import { framingStyle } from "@/lib/petMotion";
@@ -12,9 +13,12 @@ import {
   PetsRequestError,
   type MotionChoice,
   type MotionFrame,
+  type MotionGestureSpec,
   type Pet,
+  type PetMotionClip,
   type MotionPet,
 } from "@/lib/petsApi";
+import { GESTURES, type Gesture } from "@/lib/presence";
 import { cn } from "@/lib/utils";
 
 /** Mirrors `dodaios/ui/pets/motion.py` (docs/pets.md, "Motion format"). */
@@ -25,6 +29,8 @@ const MAX_CLIP_BYTES = 8 * 1024 * 1024;
 const MAX_CLIPS = PET_STATES.length;
 const MAX_POSTER_BYTES = 8 * 1024 * 1024;
 const FRAMES: readonly MotionFrame[] = ["circle", "rounded", "square"];
+/** The one-shot clips a motion pet may carry; `fidget` is the idle variants, not a pick. */
+const GESTURE_NAMES = GESTURES.filter((gesture): gesture is Exclude<Gesture, "fidget"> => gesture !== "fidget");
 const PREVIEW_PX = 72;
 const ZOOM_RANGE = [1, 3, 0.05] as const;
 const FOCUS_RANGE = [0, 1, 0.01] as const;
@@ -90,6 +96,21 @@ export function buildMotionTable(
   return table;
 }
 
+/** The gesture table the backend takes: each chosen gesture names its clip and framing. */
+export function buildGestureTable(
+  choices: Partial<Record<string, number | null>>,
+  sources: readonly ClipChoiceSource[],
+): Partial<Record<string, MotionGestureSpec & { clip: number }>> {
+  const table: Partial<Record<string, MotionGestureSpec & { clip: number }>> = {};
+  for (const [gesture, clip] of Object.entries(choices)) {
+    if (clip === null || clip === undefined || clip < 0 || clip >= sources.length) continue;
+    const { framing, label } = sources[clip];
+    const clipName = label?.trim();
+    table[gesture] = { clip, focal: framing.focal, zoom: framing.zoom, ...(clipName ? { label: clipName } : {}) };
+  }
+  return table;
+}
+
 /**
  * The upload order the backend should see: only clips some state uses, and
  * the table re-indexed to match, so an unused clip is never sent.
@@ -97,14 +118,15 @@ export function buildMotionTable(
 export function compactClips<T>(
   clips: readonly T[],
   table: Partial<Record<PetState, MotionChoice>>,
-): { clips: T[]; table: Partial<Record<PetState, MotionChoice>> } {
-  const used = [...new Set(Object.values(table).map((choice) => choice!.clip))].sort((a, b) => a - b);
+  extra: Iterable<number> = [],
+): { clips: T[]; table: Partial<Record<PetState, MotionChoice>>; remap: Map<number, number> } {
+  const used = [...new Set([...Object.values(table).map((choice) => choice!.clip), ...extra])].sort((a, b) => a - b);
   const remap = new Map(used.map((old, index) => [old, index]));
   const next: Partial<Record<PetState, MotionChoice>> = {};
   for (const [state, choice] of Object.entries(table) as [PetState, MotionChoice][]) {
     next[state] = { ...choice, clip: remap.get(choice.clip)! };
   }
-  return { clips: used.map((index) => clips[index]), table: next };
+  return { clips: used.map((index) => clips[index]), table: next, remap };
 }
 
 /** A still of the clip's first frame, as PNG; rejects when the WebView cannot decode it. */
@@ -171,6 +193,8 @@ export function CreateMotionPetDialog({
   const [description, setDescription] = useState("");
   const [clips, setClips] = useState<ClipEntry[]>([]);
   const [choices, setChoices] = useState<Partial<Record<PetState, number | null>>>({});
+  const [gestureChoices, setGestureChoices] = useState<Partial<Record<string, number | null>>>({});
+  const [idleVariants, setIdleVariants] = useState<number[]>([]);
   const [frame, setFrame] = useState<MotionFrame>("circle");
   const [poster, setPoster] = useState<File | null>(null);
   const [posterUrl, setPosterUrl] = useState<string | null>(null);
@@ -184,23 +208,36 @@ export function CreateMotionPetDialog({
     setDescription(editingPet?.description ?? "");
     const saved: ClipEntry[] = [];
     const mapped: Partial<Record<PetState, number | null>> = {};
+    const gestureMap: Partial<Record<string, number | null>> = {};
+    const variants = new Set<number>();
+    const indexFor = (spec: PetMotionClip): number => {
+      let index = saved.findIndex((entry) => entry.source === spec.clip);
+      if (index < 0) {
+        index = saved.length;
+        saved.push({
+          key: spec.clip, file: null, source: spec.clip, label: spec.label ?? spec.clip,
+          url: spec.url, framing: { focal: spec.focal, zoom: spec.zoom },
+        });
+      }
+      return index;
+    };
     if (editingPet) {
       for (const state of PET_STATES) {
         const spec = editingPet.motion.states[state];
         if (!spec || spec.from !== state) continue;
-        let index = saved.findIndex((entry) => entry.source === spec.clip);
-        if (index < 0) {
-          index = saved.length;
-          saved.push({
-            key: spec.clip, file: null, source: spec.clip, label: spec.label ?? spec.clip,
-            url: spec.url, framing: { focal: spec.focal, zoom: spec.zoom },
-          });
-        }
-        mapped[state] = index;
+        mapped[state] = indexFor(spec);
+      }
+      for (const [gesture, spec] of Object.entries(editingPet.motion.gestures ?? {})) {
+        if (spec) gestureMap[gesture] = indexFor(spec);
+      }
+      for (const spec of editingPet.motion.idle_variants ?? []) {
+        if (spec) variants.add(indexFor(spec));
       }
     }
     setClips(saved);
     setChoices(mapped);
+    setGestureChoices(gestureMap);
+    setIdleVariants([...variants]);
     setFrame(editingPet?.motion.frame ?? "circle");
     setPoster(null);
     setErrors({});
@@ -261,15 +298,25 @@ export function CreateMotionPetDialog({
 
   function removeClip(index: number) {
     setClips((current) => current.filter((_, i) => i !== index));
+    const remap = (value: number | null | undefined) =>
+      value === undefined || value === null || value === index ? undefined : value > index ? value - 1 : value;
     setChoices((current) => {
       const next: Partial<Record<PetState, number | null>> = {};
       for (const state of PET_STATES) {
-        const value = current[state];
-        if (value === undefined || value === null || value === index) continue;
-        next[state] = value > index ? value - 1 : value;
+        const value = remap(current[state]);
+        if (value !== undefined) next[state] = value;
       }
       return next;
     });
+    setGestureChoices((current) => {
+      const next: Partial<Record<string, number | null>> = {};
+      for (const [gesture, value] of Object.entries(current)) {
+        const mapped = remap(value);
+        if (mapped !== undefined) next[gesture] = mapped;
+      }
+      return next;
+    });
+    setIdleVariants((current) => current.filter((value) => value !== index).map((value) => (value > index ? value - 1 : value)));
   }
 
   function setFraming(index: number, patch: Partial<ClipFraming>) {
@@ -280,6 +327,12 @@ export function CreateMotionPetDialog({
 
   function setLabel(index: number, label: string) {
     setClips((current) => current.map((clip, i) => (i === index ? { ...clip, label } : clip)));
+  }
+
+  function toggleIdleVariant(index: number) {
+    setIdleVariants((current) =>
+      current.includes(index) ? current.filter((value) => value !== index) : [...current, index],
+    );
   }
 
   function pickPoster(file: File | undefined) {
@@ -322,12 +375,16 @@ export function CreateMotionPetDialog({
     }
     if (!still && !editingPet) return;
     const full = buildMotionTable(choices, clips);
+    const gestureFull = buildGestureTable(gestureChoices, clips);
+    const variantIndices = idleVariants.filter((index) => index >= 0 && index < clips.length);
     try {
       let pet: Pet;
       if (editingPet) {
-        const usedNew = [...new Set(Object.values(full)
-          .map((choice) => choice!.clip)
-          .filter((index) => clips[index].file !== null))];
+        const usedNew = [...new Set([
+          ...Object.values(full).map((choice) => choice!.clip),
+          ...Object.values(gestureFull).map((choice) => choice!.clip),
+          ...variantIndices,
+        ].filter((index) => clips[index].file !== null))].sort((a, b) => a - b);
         const newIndex = new Map(usedNew.map((old, index) => [old, index]));
         const table: Record<string, Omit<MotionChoice, "clip"> & { clip: string | number }> = {};
         for (const [state, choice] of Object.entries(full)) {
@@ -342,20 +399,54 @@ export function CreateMotionPetDialog({
             ...(unchanged && !entry.framingChanged ? { focal: previous.focal, zoom: previous.zoom } : {}),
           };
         }
+        const gestures: Record<string, MotionGestureSpec & { clip: string | number }> = {};
+        for (const [gesture, choice] of Object.entries(gestureFull)) {
+          if (!choice) continue;
+          const entry = clips[choice.clip];
+          const previous = editingPet.motion.gestures?.[gesture];
+          const unchanged = entry.source && previous?.clip === entry.source;
+          gestures[gesture] = {
+            ...choice,
+            clip: entry.source ?? newIndex.get(choice.clip)!,
+            ...(unchanged && previous?.max_ms != null ? { max_ms: previous.max_ms } : {}),
+            ...(unchanged && !entry.framingChanged && previous ? { focal: previous.focal, zoom: previous.zoom } : {}),
+          };
+        }
+        const idle_variants = variantIndices.map((index) => {
+          const entry = clips[index];
+          const clipName = entry.label.trim();
+          return {
+            clip: entry.source ?? newIndex.get(index)!,
+            ...(clipName ? { label: clipName } : {}),
+          };
+        });
         pet = await update.mutateAsync({
           petId: editingPet.id, poster: still ?? undefined,
           clips: usedNew.map((index) => clips[index].file!), motions: table,
+          gestures, idle_variants,
           name: trimmed, description: description.trim(), frame,
           focal: editingPet.motion.focal, zoom: editingPet.motion.zoom,
           minMotionPx: editingPet.motion.min_motion_px,
         });
       } else {
-        const { clips: files, table } = compactClips(
-          clips.map((clip) => clip.file!), full,
+        const extra = [
+          ...Object.values(gestureFull).map((choice) => choice!.clip),
+          ...variantIndices,
+        ];
+        const { clips: files, table, remap } = compactClips(
+          clips.map((clip) => clip.file!), full, extra,
         );
+        const gestures: Record<string, MotionGestureSpec & { clip: number }> = {};
+        for (const [gesture, choice] of Object.entries(gestureFull)) {
+          if (choice) gestures[gesture] = { ...choice, clip: remap.get(choice.clip)! };
+        }
+        const idle_variants = variantIndices.map((index) => {
+          const clipName = clips[index].label.trim();
+          return { clip: remap.get(index)!, ...(clipName ? { label: clipName } : {}) };
+        });
         pet = await create.mutateAsync({
-          poster: still!, clips: files, motions: table, name: trimmed,
-          description: description.trim(), frame,
+          poster: still!, clips: files, motions: table, gestures, idle_variants,
+          name: trimmed, description: description.trim(), frame,
         });
       }
       onCreated(pet);
@@ -551,33 +642,101 @@ export function CreateMotionPetDialog({
                   className="flex items-center justify-between gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 text-sm"
                 >
                   <span className="text-foreground">{stateLabels[state]}</span>
-                  <select
-                    data-testid={`create-motion-pet-state-${state}`}
-                    value={choices[state] ?? ""}
-                    onChange={(event) => {
-                      const value = event.target.value;
+                  <BrandedSelect
+                    testId={`create-motion-pet-state-${state}`}
+                    ariaLabel={stateLabels[state]}
+                    value={choices[state] === null || choices[state] === undefined ? "" : String(choices[state])}
+                    onValueChange={(value) => {
                       setChoices((current) => ({
                         ...current,
                         [state]: value === "" ? null : Number(value),
                       }));
                     }}
-                    className="h-8 min-w-0 max-w-[60%] rounded-md border border-border bg-background px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <option value="">
-                      {state === "idle"
-                        ? t("pets.create_motion_dialog.choose_clip")
-                        : t("pets.create_motion_dialog.borrow")}
-                    </option>
-                    {clips.map((clip, index) => (
-                      <option key={clip.key} value={index}>
-                        {`${index + 1} · ${clip.label.trim() || clip.source || clip.file?.name || ""}`}
-                      </option>
-                    ))}
-                  </select>
+                    className="h-8 w-36 text-sm"
+                    options={[
+                      {
+                        value: "",
+                        label: state === "idle"
+                          ? t("pets.create_motion_dialog.choose_clip")
+                          : t("pets.create_motion_dialog.borrow"),
+                      },
+                      ...clips.map((clip, index) => ({
+                        value: String(index),
+                        label: `${index + 1} · ${clip.label.trim() || clip.source || clip.file?.name || ""}`,
+                      })),
+                    ]}
+                  />
                 </label>
               ))}
             </div>
           </fieldset>
+        )}
+
+        {clips.length > 0 && (
+          <details className="rounded-lg border border-border bg-background" data-testid="create-motion-pet-gestures">
+            <summary className="cursor-pointer px-3 py-2 text-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              {t("pets.create_motion_dialog.gestures_label")}
+            </summary>
+            <div className="space-y-4 border-t border-border px-3 py-3">
+              <p className="text-xs text-muted-foreground">
+                {t("pets.create_motion_dialog.gestures_hint")}
+              </p>
+              <div className="grid gap-2 sm:grid-cols-2" data-testid="create-motion-pet-gesture-picks">
+                {GESTURE_NAMES.map((gesture) => (
+                  <label
+                    key={gesture}
+                    className="flex items-center justify-between gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 text-sm"
+                  >
+                    <span className="text-foreground">{t(`pets.gestures.${gesture}`)}</span>
+                    <BrandedSelect
+                      testId={`create-motion-pet-gesture-${gesture}`}
+                      ariaLabel={t(`pets.gestures.${gesture}`)}
+                      value={gestureChoices[gesture] === null || gestureChoices[gesture] === undefined ? "" : String(gestureChoices[gesture])}
+                      onValueChange={(value) => {
+                        setGestureChoices((current) => ({
+                          ...current,
+                          [gesture]: value === "" ? null : Number(value),
+                        }));
+                      }}
+                      className="h-8 w-36 text-sm"
+                      options={[
+                        { value: "", label: t("pets.create_motion_dialog.borrow") },
+                        ...clips.map((clip, index) => ({
+                          value: String(index),
+                          label: `${index + 1} · ${clip.label.trim() || clip.source || clip.file?.name || ""}`,
+                        })),
+                      ]}
+                    />
+                  </label>
+                ))}
+              </div>
+              <div>
+                <p className="text-sm font-medium text-foreground">
+                  {t("pets.create_motion_dialog.idle_variants_label")}
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {t("pets.create_motion_dialog.idle_variants_hint")}
+                </p>
+                <div className="mt-2 grid gap-1 sm:grid-cols-2" data-testid="create-motion-pet-idle-variants">
+                  {clips.map((clip, index) => (
+                    <label
+                      key={clip.key}
+                      className="flex items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={idleVariants.includes(index)}
+                        onChange={() => toggleIdleVariant(index)}
+                        data-testid={`create-motion-pet-idle-variant-${index}`}
+                        className="h-4 w-4 accent-accent"
+                      />
+                      <span className="truncate">{`${index + 1} · ${clip.label.trim() || clip.source || clip.file?.name || ""}`}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </details>
         )}
 
         <div className="grid gap-4 sm:grid-cols-2">

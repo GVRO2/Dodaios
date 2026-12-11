@@ -53,6 +53,8 @@ import { petKeys } from "@/hooks/usePets";
 import { focusChatComposer, startNewTextChat } from "@/lib/newChat";
 import { SPEAKER_MUTE_EVENT } from "@/lib/speakerMute";
 import { onAgentAttention, seedAgentAttention } from "@/components/society/attention/attentionBus";
+import { presenceOnBusEvent, usePresenceStore } from "@/store/presence";
+import { isExpressiveness } from "@/lib/presence";
 import { onNotificationOpened } from "@/lib/notifyOpen";
 
 let singleton: WSClient | null = null;
@@ -467,6 +469,15 @@ export function useWebSocket(): void {
           void queryClient.invalidateQueries({ queryKey: petKeys.all });
         }
 
+        // How lively the assistant's face is changed (this window, another
+        // one, the CLI): the presence store follows at once, and the My Pets
+        // page re-reads the saved level.
+        if (env.event_name === "PetExpressivenessChanged") {
+          const level = (env.payload as { level?: unknown })?.level;
+          if (isExpressiveness(level)) usePresenceStore.getState().setLevel(level);
+          void queryClient.invalidateQueries({ queryKey: petKeys.all });
+        }
+
         // An agent's memory file is being written, or the write settled: the
         // lead pet's thought bubble names the file (store/memoryWrites).
         if (env.event_name === MEMORY_WRITE_EVENT) {
@@ -738,6 +749,8 @@ export function useWebSocket(): void {
         }
 
         if (env.event_name === "AgentAttentionChanged") onAgentAttention(env.payload, queryClient);
+        // The assistant's face reacts to the moments worth a look (store/presence).
+        presenceOnBusEvent(env.event_name, env.payload);
         // A clicked desktop notification: open the conversation at that message.
         if (env.event_name === "NotificationOpened") onNotificationOpened(env.payload);
 

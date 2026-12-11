@@ -12,6 +12,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { ScrollToEndButton } from "@/components/ui/scroll-to-end-button";
 import { Greeting } from "@/components/home/Greeting";
 import { PetMark } from "@/components/pets/PetMark";
+import { rowForVoice } from "@/lib/presence";
 import { VoiceGlow } from "@/components/home/VoiceGlow";
 import { MovableLookStage } from "@/components/looks/MovableLookStage";
 import { useSpokenCursor } from "@/components/home/useSpokenCursor";
@@ -161,7 +162,7 @@ export function VoiceStage({ onExit }: { onExit?: () => void } = {}) {
           )}
           {active && (voiceState === "thinking" || voiceState === "speaking") && !traceShowsPet && (
             <div className="pl-0.5" data-testid="voice-turn-indicator" aria-hidden>
-              <PetMark size={48} state={voiceState === "speaking" ? "talking" : "working"} />
+              <PetMark size={48} state={rowForVoice(voiceState)} />
             </div>
           )}
         </div>

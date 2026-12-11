@@ -9848,6 +9848,14 @@
       "searching": "Searching",
       "held": "Being carried"
     },
+    "gestures": {
+      "greet": "Greeting",
+      "nod": "Nod",
+      "celebrate": "Celebration",
+      "concern": "Concern",
+      "curious": "Curiosity",
+      "perk": "Perk"
+    },
     "builtin": {
       "gigi": {
         "description": "The ghost of {name}, eight bits tall."
@@ -9929,6 +9937,10 @@
       "poster_label": "Still image",
       "poster_hint": "Shown in small spots and with reduced motion. By default, the idle clip's first frame.",
       "poster_choose": "Choose image",
+      "gestures_label": "Gestures",
+      "gestures_hint": "Optional one-shot clips for hellos, nods and small reactions. Leave one on Borrow to reuse an existing row.",
+      "idle_variants_label": "Idle variations",
+      "idle_variants_hint": "Clips the idle face may play once in a while, then return to the idle loop.",
       "error_not_video": "Choose MP4 or WebM videos.",
       "error_clip_too_big": "Each clip may be at most 8 MB.",
       "error_too_many": "A pet can use at most 10 clips.",
@@ -9936,6 +9948,13 @@
       "error_no_idle": "Choose the clip that plays while idle.",
       "error_poster": "Choose a PNG, JPEG or WebP image up to 8 MB.",
       "error_capture": "Could not take a still from the idle clip. Choose an image instead."
+    },
+    "expressiveness": {
+      "label": "Expressiveness",
+      "hint": "How often the assistant's face plays gestures and idle variations.",
+      "calm": "Calm",
+      "normal": "Normal",
+      "lively": "Lively"
     },
     "none_name": "None"
   },

@@ -1516,6 +1516,9 @@ class UIConfig(BaseModel):
     # it is resolved; the validator sanitizes only the SHAPE. Old desktop-pet keys are ignored
     # extras.
     pet_id: str = DEFAULT_PET_ID
+    # How lively the assistant's face is (docs/features/assistant-presence/spec.md FR-16):
+    # "calm" plays turn outcomes only, "normal" the default rhythm, "lively" more idle variants.
+    pet_expressiveness: Literal["calm", "normal", "lively"] = "normal"
     # In-app look where the voice orb sits (docs/looks.md): "orb" or a look id; a missing look falls
     # back to the orb.
     look_id: str = ORB_LOOK_ID

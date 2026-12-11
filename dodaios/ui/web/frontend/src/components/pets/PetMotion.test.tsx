@@ -12,6 +12,7 @@ import { petKeys } from "@/hooks/usePets";
 import { PET_STATES, type PetState } from "@/lib/petStates";
 import type { Pet, PetMotionClip, PetsState } from "@/lib/petsApi";
 import { useEventStore } from "@/store/events";
+import { usePresenceStore } from "@/store/presence";
 
 function clip(url: string, from: string, extra: Partial<PetMotionClip> = {}): PetMotionClip {
   return { clip: url, url, loop: true, max_ms: null, from, focal: [0.5, 0.4], zoom: 1, ...extra };
@@ -76,6 +77,7 @@ afterEach(() => {
   motion.reduced = false;
   vi.useRealTimers();
   useEventStore.setState({ voiceState: "idle" });
+  usePresenceStore.getState().reset();
 });
 
 describe("PetMark with a motion pet", () => {
@@ -95,12 +97,12 @@ describe("PetMark with a motion pet", () => {
     expect(video.style.transform).toBe("scale(1.6)");
   });
 
-  it("follows the voice when reactive (listening borrows idle, thinking plays working)", () => {
+  it("follows the presence when reactive (listening borrows idle, thinking plays working)", () => {
     renderWith(ACTIVE_MOTION, <PetMark size={48} reactive />);
-    act(() => useEventStore.setState({ voiceState: "thinking" }));
-    expect(screen.getByTestId("pet-motion").dataset.state).toBe("working");
+    act(() => usePresenceStore.getState().setSignals({ voice: "thinking" }));
+    expect(screen.getByTestId("pet-motion").dataset.state).toBe("thinking");
     expect(screen.getByTestId("pet-motion-clip").getAttribute("src")).toContain("work.webm");
-    act(() => useEventStore.setState({ voiceState: "listening" }));
+    act(() => usePresenceStore.getState().setSignals({ voice: "listening" }));
     expect(screen.getByTestId("pet-motion-clip").getAttribute("src")).toContain("idle.mp4");
   });
 

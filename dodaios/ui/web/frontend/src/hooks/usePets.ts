@@ -14,6 +14,7 @@ import {
   deletePet,
   fetchPets,
   selectPet,
+  setPetExpressiveness,
   updateMotionPet,
   type CreateMotionPetInput,
   type CreatePetInput,
@@ -92,6 +93,16 @@ export function useSelectPet() {
   return useMutation({
     mutationFn: selectPet,
     onMutate: (petId: string) => patch({ active: petId }),
+    onSettled: invalidate,
+  });
+}
+
+export function useSetExpressiveness() {
+  const invalidate = useInvalidatePets();
+  const patch = usePatchPets();
+  return useMutation({
+    mutationFn: setPetExpressiveness,
+    onMutate: (level: string) => patch({ expressiveness: level }),
     onSettled: invalidate,
   });
 }

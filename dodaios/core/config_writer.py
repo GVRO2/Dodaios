@@ -1590,36 +1590,6 @@ def set_bar_size_scale(scale: float, *, path: Path = DEFAULT_CONFIG_FILE) -> Non
     _patch_table(path, "ui", "bar_size_scale", max(0.5, min(2.0, f)))
 
 
-def set_pet_id(pet_id: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Persist ``[ui] pet_id`` (the active pet, docs/pets.md).
-
-    TOML-only (not drift-guarded). Whether the
-    pet exists is the caller's check; a value that is not even id-shaped is
-    refused here, so a bad request can never put a path or garbage into the
-    shared file.
-    """
-    from dodaios.core.config import normalize_pet_id  # noqa: PLC0415
-
-    normalized = normalize_pet_id(pet_id)
-    if normalized is None:
-        raise ValueError(f"not a pet id: {pet_id!r}")
-    _patch_table(path, "ui", "pet_id", normalized)
-
-
-def set_look_id(look_id: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Persist ``[ui] look_id`` (the in-app look, docs/looks.md).
-
-    Whether the look exists is the caller's check; a value that is not
-    id-shaped is refused, so no path or garbage reaches the shared file.
-    """
-    from dodaios.core.config import normalize_look_id  # noqa: PLC0415
-
-    normalized = normalize_look_id(look_id)
-    if normalized is None:
-        raise ValueError(f"not a look id: {look_id!r}")
-    _patch_table(path, "ui", "look_id", normalized)
-
-
 def set_bar_follow_cursor_monitor(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
     """Persist ``[ui] bar_follow_cursor_monitor`` (the 'follow the mouse to the
     active monitor' toggle).
@@ -3806,3 +3776,12 @@ def _set_user_env_var_winreg(name: str, value: str) -> None:
         )
     except Exception as exc:  # noqa: BLE001 — broadcast is a nicety, not required
         log.debug("WM_SETTINGCHANGE broadcast failed (non-fatal): %s", exc)
+
+
+# The pet/look appearance picks live in appearance_writer.py (the file-size
+# ratchet); re-exported so existing ``config_writer.set_*`` callers keep working.
+from dodaios.core.appearance_writer import (  # noqa: E402, F401
+    set_look_id,
+    set_pet_expressiveness,
+    set_pet_id,
+)

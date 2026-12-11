@@ -81,6 +81,19 @@ MAX_ZOOM = 4.0
 #: person which clip is which, so it is never used as a path.
 MAX_CLIP_LABEL = 80
 
+#: Optional one-shot clips a motion pet may carry for the presence gestures
+#: (docs/features/assistant-presence/spec.md FR-08/FR-12). They are not pet
+#: states: a sprite pet never has them, and a motion pet without one borrows
+#: the gesture's fallback row on the frontend.
+MOTION_GESTURES: tuple[str, ...] = (
+    "greet",
+    "nod",
+    "celebrate",
+    "concern",
+    "curious",
+    "perk",
+)
+
 
 @dataclass(frozen=True)
 class Framing:
@@ -126,6 +139,10 @@ class MotionManifest:
     frame: str = DEFAULT_FRAME
     min_motion_px: int = DEFAULT_MIN_MOTION_PX
     builtin: bool = False
+    #: Optional one-shot clips for the presence gestures, by gesture name.
+    gestures: Mapping[str, MotionSpec] = field(default_factory=lambda: MappingProxyType({}))
+    #: Extra one-shot clips the idle face may play now and then (FR-13).
+    idle_variants: tuple[str, ...] = ()
     #: Display name of each stored clip file; a file without one shows its name.
     clip_labels: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
 
@@ -138,7 +155,11 @@ class MotionManifest:
 
     def files(self) -> tuple[str, ...]:
         """Every file the pet folder must hold: the poster, then each clip once."""
-        clips = sorted({spec.file for spec in self.motions.values()})
+        clips = sorted(
+            {spec.file for spec in self.motions.values()}
+            | {spec.file for spec in self.gestures.values()}
+            | set(self.idle_variants)
+        )
         return (self.poster, *clips)
 
     def to_json(self) -> dict:
@@ -157,6 +178,18 @@ class MotionManifest:
                 for state in PET_STATES
                 if (spec := self.motions.get(state)) is not None
             },
+            **(
+                {
+                    "gestures": {
+                        name: gesture_json(spec)
+                        for name in MOTION_GESTURES
+                        if (spec := self.gestures.get(name)) is not None
+                    }
+                }
+                if self.gestures
+                else {}
+            ),
+            **({"idle_variants": list(self.idle_variants)} if self.idle_variants else {}),
             **(
                 {"clip_labels": {file: self.clip_labels[file] for file in sorted(self.clip_labels)}}
                 if self.clip_labels
@@ -190,6 +223,16 @@ def clean_clip_label(value: object) -> str | None:
 def motion_json(spec: MotionSpec) -> dict:
     """One state's clip as it is written to ``pet.json``."""
     out: dict = {"file": spec.file, "loop": spec.loop}
+    if spec.max_ms is not None:
+        out["max_ms"] = spec.max_ms
+    if spec.framing is not None:
+        out.update(spec.framing.to_json())
+    return out
+
+
+def gesture_json(spec: MotionSpec) -> dict:
+    """One gesture clip as it is written to ``pet.json`` (always one-shot)."""
+    out: dict = {"file": spec.file}
     if spec.max_ms is not None:
         out["max_ms"] = spec.max_ms
     if spec.framing is not None:
@@ -265,6 +308,68 @@ def _parse_motion(state: str, raw: object) -> MotionSpec:
     )
 
 
+def _parse_gesture(name: str, raw: object) -> MotionSpec:
+    """One presence gesture: a one-shot clip with the same framing rules."""
+    where = f"Gesture '{name}'"
+    if not isinstance(raw, Mapping):
+        raise PetManifestError(f"{where} must be an object with a 'file'.")
+    file = raw.get("file")
+    if not isinstance(file, str) or not CLIP_NAME_RE.match(file):
+        raise PetManifestError(
+            f"{where}: 'file' must be an .mp4 or .webm file name inside the pet folder."
+        )
+    loop = raw.get("loop", False)
+    if loop is not False:
+        raise PetManifestError(f"{where}: 'loop' must be false for a gesture.")
+    max_ms: int | None = None
+    if "max_ms" in raw:
+        value = raw["max_ms"]
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise PetManifestError(f"{where}: 'max_ms' must be a whole number.")
+        if not MIN_MAX_MS <= value <= MAX_MAX_MS:
+            raise PetManifestError(
+                f"{where}: 'max_ms' must be between {MIN_MAX_MS} and {MAX_MAX_MS}."
+            )
+        max_ms = value
+    if max_ms is None:
+        max_ms = DEFAULT_ONE_SHOT_MAX_MS
+    return MotionSpec(
+        file=file,
+        loop=False,
+        max_ms=max_ms,
+        framing=_parse_framing(raw, where, default=None),
+    )
+
+
+def _parse_gestures(raw: object) -> dict[str, MotionSpec]:
+    """``gestures``: known names only; absent means the pet borrows fallbacks."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise PetManifestError("'gestures' must map gesture names to clips.")
+    unknown = sorted(str(key) for key in raw if key not in MOTION_GESTURES)
+    if unknown:
+        raise PetManifestError(f"Unknown gesture '{unknown[0]}'.")
+    return {name: _parse_gesture(name, raw[name]) for name in MOTION_GESTURES if name in raw}
+
+
+def _parse_idle_variants(raw: object) -> tuple[str, ...]:
+    """``idle_variants``: clip file names the idle face may play once, in order."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list | tuple):
+        raise PetManifestError("'idle_variants' must be a list of clip file names.")
+    variants: list[str] = []
+    for value in raw:
+        if not isinstance(value, str) or not CLIP_NAME_RE.match(value):
+            raise PetManifestError(
+                "'idle_variants' entries must be .mp4 or .webm file names inside the pet folder."
+            )
+        if value not in variants:
+            variants.append(value)
+    return tuple(variants)
+
+
 def parse_motion_manifest(data: object, *, builtin: bool) -> MotionManifest:
     """Validate a decoded motion ``pet.json`` and return the manifest.
 
@@ -286,7 +391,11 @@ def parse_motion_manifest(data: object, *, builtin: bool) -> MotionManifest:
     frame, min_motion_px = _parse_display(data)
     framing = _parse_framing(data, "The pet", default=Framing()) or Framing()
     motions = _parse_motions(data.get("motions"))
-    labels = _parse_clip_labels(data.get("clip_labels"), motions)
+    gestures = _parse_gestures(data.get("gestures"))
+    idle_variants = _parse_idle_variants(data.get("idle_variants"))
+    labels = _parse_clip_labels(data.get("clip_labels"), motions, gestures, idle_variants)
+    if len(_clip_files(motions, gestures, idle_variants)) > MAX_CLIPS:
+        raise PetManifestError(f"A pet can use at most {MAX_CLIPS} clips.")
 
     return MotionManifest(
         id=pet_id,
@@ -298,21 +407,40 @@ def parse_motion_manifest(data: object, *, builtin: bool) -> MotionManifest:
         frame=frame,
         min_motion_px=min_motion_px,
         builtin=False,
+        gestures=MappingProxyType(gestures),
+        idle_variants=idle_variants,
         clip_labels=MappingProxyType(labels),
     )
 
 
-def _parse_clip_labels(raw: object, motions: Mapping[str, MotionSpec]) -> dict[str, str]:
-    """``clip_labels``: optional display names, kept only for clips a state uses.
+def _clip_files(
+    motions: Mapping[str, MotionSpec],
+    gestures: Mapping[str, MotionSpec],
+    idle_variants: tuple[str, ...],
+) -> set[str]:
+    return (
+        {spec.file for spec in motions.values()}
+        | {spec.file for spec in gestures.values()}
+        | set(idle_variants)
+    )
 
-    A label for a file no state uses is dropped rather than refused, so a
+
+def _parse_clip_labels(
+    raw: object,
+    motions: Mapping[str, MotionSpec],
+    gestures: Mapping[str, MotionSpec],
+    idle_variants: tuple[str, ...],
+) -> dict[str, str]:
+    """``clip_labels``: optional display names, kept only for clips the pet uses.
+
+    A label for a file nothing uses is dropped rather than refused, so a
     hand-edited manifest that unmaps a clip still loads.
     """
     if raw is None:
         return {}
     if not isinstance(raw, Mapping):
         raise PetManifestError("'clip_labels' must map clip file names to names.")
-    used = {spec.file for spec in motions.values()}
+    used = _clip_files(motions, gestures, idle_variants)
     labels: dict[str, str] = {}
     for file, value in raw.items():
         label = clean_clip_label(value)

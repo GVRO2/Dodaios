@@ -8,6 +8,7 @@
  * changes the picture without touching the places that draw it.
  */
 import { STATE_FALLBACKS, type PetState } from "@/lib/petStates";
+import { GESTURE_MS, type Gesture } from "@/lib/presence";
 import type { PetMotionClip, PetMotionPack } from "@/lib/petsApi";
 
 /** Why a plan shows the still poster instead of a clip. */
@@ -113,5 +114,44 @@ export function framingStyle(framing: Framing): {
     objectPosition: at,
     transformOrigin: at,
     ...(framing.zoom > 1 ? { transform: `scale(${framing.zoom})` } : {}),
+  };
+}
+
+/**
+ * The clip a gesture plays on a motion pet, or null when the pet has none
+ * (the caller then shows the gesture's fallback row). `fidget` picks one of
+ * the idle variants, by `key` so a replay may pick another. A gesture is
+ * always one-shot and cut at the gesture's own time.
+ */
+export function gestureClip(pack: PetMotionPack, gesture: Gesture, key: number): PetMotionClip | null {
+  if (gesture === "fidget") {
+    const variants = (pack.idle_variants ?? []).filter((clip) => clip && typeof clip.url === "string" && clip.url);
+    return variants.length ? variants[Math.abs(key) % variants.length] : null;
+  }
+  const clip = pack.gestures?.[gesture];
+  return clip && typeof clip.url === "string" && clip.url ? clip : null;
+}
+
+/** The plan for `gesture`, when the pet has its clip and the box may move; else null. */
+export function resolveGesturePlan(
+  pack: PetMotionPack,
+  gesture: Gesture,
+  key: number,
+  { px, reduced, failed }: PlanOptions,
+): MotionPlan | null {
+  if (reduced) return null;
+  const threshold = typeof pack.min_motion_px === "number" ? pack.min_motion_px : 32;
+  if (px < threshold) return null;
+  const clip = gestureClip(pack, gesture, key);
+  if (!clip || failed?.has(clip.url)) return null;
+  const declared = typeof clip.max_ms === "number" ? clip.max_ms : GESTURE_MS[gesture];
+  return {
+    kind: "clip",
+    posterUrl: pack.poster_url,
+    framing: { focal: safeFocal(clip.focal), zoom: safeZoom(clip.zoom) },
+    url: clip.url,
+    loop: false,
+    maxMs: Math.min(declared, GESTURE_MS[gesture]),
+    from: gesture,
   };
 }

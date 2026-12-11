@@ -752,6 +752,12 @@ class PetChanged(Event):
 
 
 @dataclass(frozen=True, slots=True)
+class PetExpressivenessChanged(Event):
+    """The pet expressiveness level changed; open windows update their presence store."""
+    level: str = ""  # "calm" | "normal" | "lively"
+
+
+@dataclass(frozen=True, slots=True)
 class KillRequested(Event):
     """An emergency stop was triggered (hotkey, voice, tray, web UI button)."""
     source: str = ""                    # "hotkey" | "voice" | "tray" | "web"

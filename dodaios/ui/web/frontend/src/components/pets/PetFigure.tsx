@@ -1,6 +1,7 @@
 import { PetMotion } from "@/components/pets/PetMotion";
 import { PetSprite, integerScaleFor } from "@/components/pets/PetSprite";
 import type { PetState } from "@/lib/petStates";
+import type { Gesture } from "@/lib/presence";
 import { isMotionPet, type Pet } from "@/lib/petsApi";
 
 /**
@@ -17,6 +18,8 @@ import { isMotionPet, type Pet } from "@/lib/petsApi";
 export function PetFigure({
   pet,
   state,
+  gesture = null,
+  gestureKey = 0,
   size,
   crisp = false,
   label,
@@ -24,6 +27,13 @@ export function PetFigure({
 }: {
   pet: Pet;
   state: PetState;
+  /**
+   * A motion pet plays this gesture's clip once when it has one; meanwhile
+   * every pet shows `state` (the gesture's fallback row, chosen by the caller).
+   */
+  gesture?: Gesture | null;
+  /** Changes when the same gesture starts again, so the clip replays. */
+  gestureKey?: number;
   /** Edge length of the box in CSS pixels (the largest edge when `crisp`). */
   size: number;
   crisp?: boolean;
@@ -31,7 +41,7 @@ export function PetFigure({
   className?: string;
 }) {
   if (isMotionPet(pet)) {
-    return <PetMotion pet={pet} state={state} px={size} label={label} className={className} />;
+    return <PetMotion pet={pet} state={state} gesture={gesture} gestureKey={gestureKey} px={size} label={label} className={className} />;
   }
   if (crisp) {
     return (

@@ -23,6 +23,12 @@ function addClips(...files: File[]) {
   fireEvent.change(screen.getByTestId("create-motion-pet-clip-input"), { target: { files } });
 }
 
+/** The clip pickers are branded comboboxes: open the trigger, then pick the option. */
+function pickClip(testId: string, option: string) {
+  fireEvent.click(screen.getByTestId(testId));
+  fireEvent.click(screen.getByRole("option", { name: option }));
+}
+
 const savedPet: MotionPet = {
   id: "u0123456789abcdef", name: "Gabriel", description: "My face.", builtin: false,
   kind: "motion", frame_size: 0, animations: {}, sheet_url: "",
@@ -79,10 +85,10 @@ describe("CreateMotionPetDialog", () => {
     fireEvent.change(screen.getByTestId("create-motion-pet-clip-label-1"), {
       target: { value: "talking" },
     });
-    expect(screen.getByTestId("create-motion-pet-state-idle").textContent).toContain("2 · talking");
-    fireEvent.change(screen.getByTestId("create-motion-pet-state-working"), {
-      target: { value: "1" },
-    });
+    fireEvent.click(screen.getByTestId("create-motion-pet-state-idle"));
+    expect(screen.getByRole("option", { name: "2 · talking" })).toBeTruthy();
+    fireEvent.click(screen.getByTestId("create-motion-pet-state-idle"));
+    pickClip("create-motion-pet-state-working", "2 · talking");
     fireEvent.click(screen.getByTestId("edit-motion-pet-submit"));
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(saved));
     const [url, init] = fetchSpy.mock.calls[0] as unknown as [string, RequestInit];
@@ -124,11 +130,12 @@ describe("CreateMotionPetDialog", () => {
   it("plays the first clip while idle and lets every other state borrow by default", () => {
     renderDialog();
     addClips(video("bust.mp4"), video("typing.webm", 64, "video/webm"));
-    const idle = screen.getByTestId("create-motion-pet-state-idle") as HTMLSelectElement;
-    expect(idle.value).toBe("0");
-    const working = screen.getByTestId("create-motion-pet-state-working") as HTMLSelectElement;
-    expect(working.value).toBe("");
-    expect(working.textContent).toContain("2 · typing.webm");
+    expect(screen.getByTestId("create-motion-pet-state-idle").textContent).toContain("1 · bust.mp4");
+    const working = screen.getByTestId("create-motion-pet-state-working");
+    expect(working.textContent).toContain("Borrow");
+    fireEvent.click(working);
+    expect(screen.getByRole("option", { name: "2 · typing.webm" })).toBeTruthy();
+    fireEvent.click(working);
   });
 
   it("asks for a name and an idle clip before uploading", () => {
@@ -150,8 +157,8 @@ describe("CreateMotionPetDialog", () => {
 
     fireEvent.change(screen.getByTestId("create-motion-pet-name"), { target: { value: "Me" } });
     addClips(video("unused.mp4"), video("bust.mp4"), video("sphere.mp4"));
-    fireEvent.change(screen.getByTestId("create-motion-pet-state-idle"), { target: { value: "1" } });
-    fireEvent.change(screen.getByTestId("create-motion-pet-state-success"), { target: { value: "2" } });
+    pickClip("create-motion-pet-state-idle", "2 · bust.mp4");
+    pickClip("create-motion-pet-state-success", "3 · sphere.mp4");
     fireEvent.change(screen.getByTestId("create-motion-pet-poster-input"), {
       target: { files: [new File([new Uint8Array(8)], "me.png", { type: "image/png" })] },
     });

@@ -57,6 +57,10 @@ export interface PetMotionPack {
   focal: [number, number];
   zoom: number;
   states: Partial<Record<string, PetMotionClip>>;
+  /** Optional one-shot gesture clips by name (`lib/presence` GESTURES); absent on an older backend. */
+  gestures?: Partial<Record<string, PetMotionClip>>;
+  /** Optional clips an idle face plays now and then, once each. */
+  idle_variants?: PetMotionClip[];
 }
 
 export type MotionPet = Pet & { kind: "motion"; motion: PetMotionPack };
@@ -76,10 +80,27 @@ export interface MotionChoice {
   zoom?: number;
 }
 
+/** A gesture's clip: one-shot, with the same framing fields as a state. */
+export interface MotionGestureSpec {
+  /** Display name of the clip; the stored file keeps the name the app picked. */
+  label?: string;
+  max_ms?: number;
+  focal?: [number, number];
+  zoom?: number;
+}
+
+/** An idle variant is only a clip reference (and its display name). */
+export interface MotionVariantSpec {
+  /** Display name of the clip; the stored file keeps the name the app picked. */
+  label?: string;
+}
+
 export interface CreateMotionPetInput {
   poster: Blob;
   clips: File[];
   motions: Partial<Record<string, MotionChoice>>;
+  gestures?: Partial<Record<string, MotionGestureSpec & { clip: number }>>;
+  idle_variants?: Array<{ clip: number } & MotionVariantSpec>;
   name: string;
   description: string;
   frame?: MotionFrame;
@@ -87,10 +108,12 @@ export interface CreateMotionPetInput {
   zoom?: number;
 }
 
-export interface EditMotionPetInput extends Omit<CreateMotionPetInput, "poster" | "motions"> {
+export interface EditMotionPetInput extends Omit<CreateMotionPetInput, "poster" | "motions" | "gestures" | "idle_variants"> {
   petId: string;
   poster?: Blob;
   motions: Partial<Record<string, Omit<MotionChoice, "clip"> & { clip: string | number }>>;
+  gestures?: Partial<Record<string, MotionGestureSpec & { clip: string | number }>>;
+  idle_variants?: Array<{ clip: string | number } & MotionVariantSpec>;
   minMotionPx: number;
 }
 
@@ -98,6 +121,8 @@ export interface PetsState {
   /** The chosen pet's id (an old install may still hold "none"; see `pickActivePet`). */
   active: string;
   pets: Pet[];
+  /** How lively the assistant's face is (`lib/presence` Expressiveness); absent on an older backend. */
+  expressiveness?: string;
 }
 
 export interface CreatePetInput {
@@ -155,6 +180,10 @@ export function selectPet(petId: string): Promise<unknown> {
   return putJson("/api/pets/active", { pet_id: petId });
 }
 
+export function setPetExpressiveness(level: string): Promise<unknown> {
+  return putJson("/api/pets/expressiveness", { level });
+}
+
 export function createPet(input: CreatePetInput): Promise<Pet> {
   const form = new FormData();
   form.append("sheet", input.sheet);
@@ -172,6 +201,8 @@ export function createMotionPet(input: CreateMotionPetInput): Promise<Pet> {
   form.append("poster", input.poster, "poster.png");
   for (const clip of input.clips) form.append("clips", clip);
   const table: Record<string, unknown> = { motions: input.motions };
+  if (input.gestures) table.gestures = input.gestures;
+  if (input.idle_variants) table.idle_variants = input.idle_variants;
   if (input.frame) table.frame = input.frame;
   if (input.focal) table.focal = input.focal;
   if (input.zoom !== undefined) table.zoom = input.zoom;
@@ -188,6 +219,8 @@ export function updateMotionPet(input: EditMotionPetInput): Promise<Pet> {
   for (const clip of input.clips) form.append("clips", clip);
   form.append("motions", JSON.stringify({
     motions: input.motions,
+    gestures: input.gestures ?? {},
+    idle_variants: input.idle_variants ?? [],
     frame: input.frame,
     focal: input.focal,
     zoom: input.zoom,

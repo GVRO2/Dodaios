@@ -378,3 +378,118 @@ def test_labels_for_unused_files_are_dropped_and_bad_shapes_refused() -> None:
 )
 def test_clip_labels_are_cleaned_not_refused(raw: object, expected: str | None) -> None:
     assert clean_clip_label(raw) == expected
+
+
+# -- gestures and idle variants (assistant-presence FR-08/FR-12/FR-13) --------
+
+
+def test_gestures_and_idle_variants_round_trip() -> None:
+    manifest = parse_motion_manifest(
+        _data(
+            motions={"idle": {"file": "a.mp4"}},
+            gestures={
+                "greet": {"file": "g.webm", "max_ms": 1500, "zoom": 1.4},
+                # A gesture may borrow a clip a state already uses.
+                "nod": {"file": "a.mp4"},
+            },
+            idle_variants=["v1.mp4", "v2.webm", "v1.mp4"],
+        ),
+        builtin=False,
+    )
+    assert manifest.gestures["greet"].file == "g.webm"
+    assert manifest.gestures["greet"].max_ms == 1500
+    assert manifest.gestures["greet"].framing == Framing(focal=(0.5, 0.5), zoom=1.4)
+    # Gestures are always one-shot: no loop, a cap when none is given.
+    assert manifest.gestures["nod"].loop is False
+    assert manifest.gestures["nod"].max_ms == DEFAULT_ONE_SHOT_MAX_MS
+    assert manifest.idle_variants == ("v1.mp4", "v2.webm")  # deduped, order kept
+    assert {"g.webm", "v1.mp4", "v2.webm", "a.mp4"} <= set(manifest.files())
+
+    written = manifest.to_json()
+    assert set(written["gestures"]) == {"greet", "nod"}
+    assert written["idle_variants"] == ["v1.mp4", "v2.webm"]
+    assert "loop" not in written["gestures"]["nod"]
+    again = parse_motion_manifest(json.loads(json.dumps(written)), builtin=False)
+    assert again == manifest
+
+
+def test_an_old_manifest_loads_without_gestures() -> None:
+    manifest = parse_motion_manifest(_data(), builtin=False)
+    assert manifest.gestures == {}
+    assert manifest.idle_variants == ()
+    assert "gestures" not in manifest.to_json()
+    assert "idle_variants" not in manifest.to_json()
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"gestures": ["greet"]}, "'gestures'"),
+        ({"gestures": {"wave": {"file": "a.mp4"}}}, "Unknown gesture"),
+        ({"gestures": {"greet": "a.mp4"}}, "must be an object"),
+        ({"gestures": {"greet": {"file": "../a.mp4"}}}, "'file'"),
+        ({"gestures": {"greet": {"file": "a.mp4", "loop": True}}}, "'loop'"),
+        ({"gestures": {"perk": {"file": "a.mp4", "max_ms": 10}}}, "max_ms"),
+        ({"idle_variants": "v.mp4"}, "'idle_variants'"),
+        ({"idle_variants": ["../v.mp4"]}, "'idle_variants'"),
+        ({"idle_variants": ["v.gif"]}, "'idle_variants'"),
+    ],
+)
+def test_gesture_and_variant_manifests_are_refused(overrides: dict, message: str) -> None:
+    with pytest.raises(PetManifestError, match=message):
+        parse_motion_manifest(_data(**overrides), builtin=False)
+
+
+def test_labels_cover_gesture_and_variant_clips(tmp_path: Path) -> None:
+    store = PetStore(tmp_path)
+    manifest = store.add_motion(
+        poster_bytes=_poster(), clips=[MP4, WEBM, MP4],
+        motions_json=json.dumps({
+            "motions": {"idle": {"clip": 0}},
+            "gestures": {"celebrate": {"clip": 1, "label": "party.webm"}},
+            "idle_variants": [{"clip": 2, "label": "look around.mp4"}],
+        }),
+        name="Me", description="",
+    )
+    assert manifest.gestures["celebrate"].file in manifest.files()
+    assert manifest.idle_variants[0] in manifest.files()
+    # The labels the person gave survive on the gesture and variant clips.
+    gesture_file = manifest.gestures["celebrate"].file
+    variant_file = manifest.idle_variants[0]
+    assert manifest.label_for(gesture_file) == "party.webm"
+    assert manifest.label_for(variant_file) == "look around.mp4"
+    again = loader.read_manifest(tmp_path / manifest.id, builtin=False)
+    assert again == manifest
+
+
+def test_edit_motion_keeps_gestures_and_variants(tmp_path: Path) -> None:
+    store = PetStore(tmp_path)
+    original = store.add_motion(
+        poster_bytes=_poster(), clips=[MP4, WEBM],
+        motions_json=json.dumps({
+            "motions": {"idle": {"clip": 0}},
+            "gestures": {"nod": {"clip": 1, "label": "yes.webm"}},
+            "idle_variants": [{"clip": 1}],
+        }),
+        name="Me", description="",
+    )
+    edited = store.update_motion(
+        original.id, poster_bytes=None, clips=[],
+        motions_json=json.dumps({
+            "motions": {"idle": {"clip": "clip-0.mp4"}},
+            "gestures": {"nod": {"clip": "clip-1.webm"}},
+            "idle_variants": [{"clip": "clip-1.webm"}],
+        }),
+        name="Me", description="",
+    )
+    assert edited.gestures["nod"].file == original.gestures["nod"].file
+    assert edited.idle_variants == original.idle_variants
+    assert edited.label_for(edited.gestures["nod"].file) == "yes.webm"
+    # Dropping the gesture in an edit removes it and frees its clip.
+    dropped = store.update_motion(
+        original.id, poster_bytes=None, clips=[],
+        motions_json=json.dumps({"motions": {"idle": {"clip": "clip-0.mp4"}}}),
+        name="Me", description="",
+    )
+    assert dropped.gestures == {}
+    assert dropped.idle_variants == ()

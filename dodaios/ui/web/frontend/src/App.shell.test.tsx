@@ -12,6 +12,9 @@ vi.mock("@/hooks/useAssistantNameSeed", () => ({
 }));
 vi.mock("@/hooks/useCodingMode", () => ({ useCodingMode: () => undefined }));
 vi.mock("@/hooks/useSocietyWarmup", () => ({ useSocietyWarmup: () => undefined }));
+vi.mock("@/components/presence/usePresenceDriver", () => ({
+  usePresenceDriver: () => undefined,
+}));
 vi.mock("@/hooks/useResizablePane", () => ({
   useResizablePane: () => ({
     size: 280,

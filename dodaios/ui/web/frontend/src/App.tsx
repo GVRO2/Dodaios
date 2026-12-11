@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 
 import { useEventStore } from "@/store/events";
 import { useWebSocket } from "@/hooks/useWebSocket";
+import { usePresenceDriver } from "@/components/presence/usePresenceDriver";
 import { useBrainStatus } from "@/hooks/useBrainStatus";
 import { useVoiceStatus } from "@/hooks/useVoiceStatus";
 import { useVoiceStateResync } from "@/hooks/useVoiceStateResync";
@@ -170,6 +171,8 @@ export default function App() {
 
   useMacWindowCloseFallback();
   useWebSocket();
+  // The assistant's face everywhere reads one presence (store/presence).
+  usePresenceDriver();
   useBrainStatus();
   useVoiceStatus();
   useVoiceStateResync();

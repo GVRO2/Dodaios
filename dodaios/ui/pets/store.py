@@ -17,7 +17,7 @@ import shutil
 import tempfile
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -38,6 +38,7 @@ from dodaios.ui.pets.motion import (
     MAX_POSTER_EDGE,
     MAX_POSTER_UPLOAD_BYTES,
     MOTION_FORMAT,
+    MOTION_GESTURES,
     POSTER_NAME,
     MotionManifest,
     clean_clip_label,
@@ -265,43 +266,41 @@ class PetStore:
         if len(clips) > MAX_CLIPS:
             raise PetManifestError(f"A pet can use at most {MAX_CLIPS} clips.")
         request = _manifest_data(motions_json)
-        raw_motions = request.get("motions")
-        if not isinstance(raw_motions, dict) or not raw_motions:
-            raise PetManifestError("Choose a clip for at least the idle state.")
+        raw_motions, raw_gestures, raw_idle_variants = _motion_request(request)
 
         files: dict[str, bytes] = {POSTER_NAME: poster}
         names: dict[int, str] = {}
-        motions: dict[str, dict] = {}
-        labels: dict[str, str] = {}
-        for state, raw in raw_motions.items():
-            if not isinstance(raw, dict):
-                raise PetManifestError(f"Motion '{state}' must be an object with a 'clip'.")
+
+        def uploaded_clip(raw: dict, where: str) -> str:
             index = raw.get("clip")
             if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(clips):
-                raise PetManifestError(f"Motion '{state}' names a clip that was not uploaded.")
+                raise PetManifestError(f"{where} names a clip that was not uploaded.")
             if index not in names:
                 ext = _check_clip(clips[index], index)
                 names[index] = f"clip-{index}{ext}"
                 files[names[index]] = bytes(clips[index])
-            _take_label(labels, names[index], raw)
-            motions[str(state)] = _motion_entry(raw, names[index])
+            return names[index]
+
+        motions, gestures, idle_variants, labels = _motion_clips(
+            raw_motions,
+            raw_gestures,
+            raw_idle_variants,
+            uploaded_clip,
+            variant_scalars=(int,),
+            variant_error="'idle_variants' entries must name an uploaded clip.",
+        )
 
         pet_id = "u" + secrets.token_hex(8)
-        data = {
-            key: request[key]
-            for key in ("focal", "zoom", "frame", "min_motion_px")
-            if key in request
-        }
-        data.update(
-            {
-                "format": MOTION_FORMAT,
-                "id": pet_id,
-                "name": name,
-                "description": description,
-                "poster": POSTER_NAME,
-                "motions": motions,
-                "clip_labels": labels,
-            }
+        data = _motion_manifest_data(
+            request,
+            pet_id=pet_id,
+            name=name,
+            description=description,
+            poster=POSTER_NAME,
+            motions=motions,
+            gestures=gestures,
+            idle_variants=idle_variants,
+            labels=labels,
         )
         manifest = parse_motion_manifest(data, builtin=False)
         self._write_files(manifest.id, manifest.to_json(), files)
@@ -335,23 +334,22 @@ class PetStore:
             if len(clips) > MAX_CLIPS:
                 raise PetManifestError(f"A pet can use at most {MAX_CLIPS} clips.")
             request = _manifest_data(motions_json)
-            raw_motions = request.get("motions")
-            if not isinstance(raw_motions, dict) or not raw_motions:
-                raise PetManifestError("Choose a clip for at least the idle state.")
+            raw_motions, raw_gestures, raw_idle_variants = _motion_request(request)
 
-            poster_name, motions, new_files, labels = _motion_edit_plan(
-                current, raw_motions, poster_bytes, clips
+            poster_name, motions, gestures, idle_variants, new_files, labels = _motion_edit_plan(
+                current, raw_motions, raw_gestures, raw_idle_variants, poster_bytes, clips
             )
-            data = {
-                key: request[key]
-                for key in ("focal", "zoom", "frame", "min_motion_px")
-                if key in request
-            }
-            data.update({
-                "format": MOTION_FORMAT, "id": pet_id, "name": name,
-                "description": description, "poster": poster_name, "motions": motions,
-                "clip_labels": labels,
-            })
+            data = _motion_manifest_data(
+                request,
+                pet_id=pet_id,
+                name=name,
+                description=description,
+                poster=poster_name,
+                motions=motions,
+                gestures=gestures,
+                idle_variants=idle_variants,
+                labels=labels,
+            )
             updated = parse_motion_manifest(data, builtin=False)
             _publish_motion_edit(folder, updated, new_files)
             _prune_motion_media(folder, updated)
@@ -361,18 +359,24 @@ class PetStore:
 def _motion_edit_plan(
     current: MotionManifest,
     raw_motions: dict,
+    raw_gestures: dict | None,
+    raw_idle_variants: list | None,
     poster_bytes: bytes | None,
     clips: Sequence[bytes],
-) -> tuple[str, dict[str, dict], dict[str, bytes], dict[str, str]]:
-    """Resolve an edit request into poster name, motion entries, new files and labels.
+) -> tuple[str, dict[str, dict], dict[str, dict], list[str], dict[str, bytes], dict[str, str]]:
+    """Resolve an edit request into poster name, entries, new files and labels.
 
     Existing clips are named by their validated manifest filename; integers
     refer to newly uploaded clips, which get unique names under one nonce.
-    A state entry's ``label`` names its clip for the person; a kept clip
-    without one keeps the label it had, so an edit never forgets which
+    A state's or gesture's ``label`` names its clip for the person; a kept
+    clip without one keeps the label it had, so an edit never forgets which
     clip is which.
     """
-    existing = {spec.file for spec in current.motions.values()}
+    existing = (
+        {spec.file for spec in current.motions.values()}
+        | {spec.file for spec in current.gestures.values()}
+        | set(current.idle_variants)
+    )
     new_files: dict[str, bytes] = {}
     nonce = secrets.token_hex(6)
     poster_name = current.poster
@@ -383,30 +387,132 @@ def _motion_edit_plan(
         poster_name = f"poster-{nonce}.png"
         new_files[poster_name] = poster
     names: dict[int, str] = {}
-    motions: dict[str, dict] = {}
-    labels: dict[str, str] = {}
-    for state, raw in raw_motions.items():
-        if not isinstance(raw, dict):
-            raise PetManifestError(f"Motion '{state}' must be an object with a 'clip'.")
+
+    def resolve(raw: dict, where: str) -> str:
         ref = raw.get("clip")
         if isinstance(ref, str) and ref in existing:
-            filename = ref
-        elif isinstance(ref, int) and not isinstance(ref, bool) and 0 <= ref < len(clips):
+            return ref
+        if isinstance(ref, int) and not isinstance(ref, bool) and 0 <= ref < len(clips):
             if ref not in names:
                 ext = _check_clip(clips[ref], ref)
                 names[ref] = f"clip-{nonce}-{ref}{ext}"
                 new_files[names[ref]] = bytes(clips[ref])
-            filename = names[ref]
-        else:
-            raise PetManifestError(
-                f"Motion '{state}' names a clip that is not in this pet."
-            )
-        _take_label(labels, filename, raw)
-        motions[str(state)] = _motion_entry(raw, filename)
-    for filename in {entry["file"] for entry in motions.values()}:
+            return names[ref]
+        raise PetManifestError(f"{where} names a clip that is not in this pet.")
+
+    motions, gestures, idle_variants, labels = _motion_clips(
+        raw_motions,
+        raw_gestures,
+        raw_idle_variants,
+        resolve,
+        variant_scalars=(str, int),
+        variant_error="'idle_variants' entries must name a clip in this pet.",
+    )
+
+    used = (
+        {entry["file"] for entry in motions.values()}
+        | {entry["file"] for entry in gestures.values()}
+        | set(idle_variants)
+    )
+    for filename in used:
         if filename not in labels and filename in current.clip_labels:
             labels[filename] = current.clip_labels[filename]
-    return poster_name, motions, new_files, labels
+    return poster_name, motions, gestures, idle_variants, new_files, labels
+
+
+def _motion_request(request: dict) -> tuple[dict, dict | None, list | None]:
+    """The ``motions`` mapping plus the optional ``gestures``/``idle_variants`` picks."""
+    raw_motions = request.get("motions")
+    if not isinstance(raw_motions, dict) or not raw_motions:
+        raise PetManifestError("Choose a clip for at least the idle state.")
+    raw_gestures = request.get("gestures")
+    if raw_gestures is not None and not isinstance(raw_gestures, dict):
+        raise PetManifestError("'gestures' must map gesture names to clips.")
+    raw_idle_variants = request.get("idle_variants")
+    if raw_idle_variants is not None and not isinstance(raw_idle_variants, list):
+        raise PetManifestError("'idle_variants' must be a list of clip choices.")
+    return raw_motions, raw_gestures, raw_idle_variants
+
+
+def _motion_manifest_data(
+    request: dict,
+    *,
+    pet_id: str,
+    name: str,
+    description: str,
+    poster: str,
+    motions: dict[str, dict],
+    gestures: dict[str, dict],
+    idle_variants: list[str],
+    labels: dict[str, str],
+) -> dict:
+    """The ``pet.json`` body for a motion pet: request-level framing plus the resolved clips."""
+    data = {
+        key: request[key]
+        for key in ("focal", "zoom", "frame", "min_motion_px")
+        if key in request
+    }
+    data.update(
+        {
+            "format": MOTION_FORMAT,
+            "id": pet_id,
+            "name": name,
+            "description": description,
+            "poster": poster,
+            "motions": motions,
+            "gestures": gestures,
+            "idle_variants": idle_variants,
+            "clip_labels": labels,
+        }
+    )
+    return data
+
+
+def _motion_clips(
+    raw_motions: dict,
+    raw_gestures: dict | None,
+    raw_idle_variants: list | None,
+    resolve: Callable[[dict, str], str],
+    *,
+    variant_scalars: tuple[type, ...],
+    variant_error: str,
+) -> tuple[dict[str, dict], dict[str, dict], list[str], dict[str, str]]:
+    """Resolve state, gesture and idle-variant picks into manifest entries.
+
+    ``resolve`` turns one request entry into its clip's file name (an upload
+    on create, an existing file or an upload on edit). Returns the motions,
+    gestures, ordered idle variants and the clip labels the request gave.
+    """
+    motions: dict[str, dict] = {}
+    gestures: dict[str, dict] = {}
+    idle_variants: list[str] = []
+    labels: dict[str, str] = {}
+    for state, raw in raw_motions.items():
+        where = f"Motion '{state}'"
+        if not isinstance(raw, dict):
+            raise PetManifestError(f"{where} must be an object with a 'clip'.")
+        filename = resolve(raw, where)
+        _take_label(labels, filename, raw)
+        motions[str(state)] = _motion_entry(raw, filename)
+    for name, raw in (raw_gestures or {}).items():
+        where = f"Gesture '{name}'"
+        if name not in MOTION_GESTURES:
+            raise PetManifestError(f"Unknown gesture '{name}'.")
+        if not isinstance(raw, dict):
+            raise PetManifestError(f"{where} must be an object with a 'clip'.")
+        filename = resolve(raw, where)
+        _take_label(labels, filename, raw)
+        gestures[str(name)] = _motion_entry(raw, filename)
+    for item in raw_idle_variants or []:
+        wrapped = isinstance(item, variant_scalars) and not isinstance(item, bool)
+        raw = {"clip": item} if wrapped else item
+        if not isinstance(raw, dict):
+            raise PetManifestError(variant_error)
+        filename = resolve(raw, "Idle variant")
+        _take_label(labels, filename, raw)
+        if filename not in idle_variants:
+            idle_variants.append(filename)
+    return motions, gestures, idle_variants, labels
 
 
 def _motion_entry(raw: dict, filename: str) -> dict:
