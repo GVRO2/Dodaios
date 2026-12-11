@@ -9914,6 +9914,7 @@
       "clips_hint": "MP4 ou WebM, até 8 MB cada. Enquadre cada clipe para uma marca quadrada pequena.",
       "add_clips": "Adicionar clipes",
       "remove_clip": "Remover clipe {0}",
+      "clip_name": "Nome do clipe {0}",
       "zoom": "Zoom",
       "focus_x": "Foco ↔",
       "focus_y": "Foco ↕",

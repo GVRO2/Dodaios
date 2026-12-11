@@ -31,11 +31,13 @@ const savedPet: MotionPet = {
     frame: "circle", min_motion_px: 64, focal: [0.5, 0.35], zoom: 1,
     states: {
       idle: {
-        clip: "clip-0.mp4", url: "/api/pets/u0123456789abcdef/media/clip-0.mp4?v=1",
+        clip: "clip-0.mp4", label: "blink loop.mp4",
+        url: "/api/pets/u0123456789abcdef/media/clip-0.mp4?v=1",
         loop: true, max_ms: null, from: "idle", focal: [0.5, 0.35], zoom: 1,
       },
       working: {
-        clip: "clip-0.mp4", url: "/api/pets/u0123456789abcdef/media/clip-0.mp4?v=1",
+        clip: "clip-0.mp4", label: "blink loop.mp4",
+        url: "/api/pets/u0123456789abcdef/media/clip-0.mp4?v=1",
         loop: true, max_ms: null, from: "idle", focal: [0.5, 0.35], zoom: 1,
       },
     },
@@ -66,8 +68,18 @@ describe("CreateMotionPetDialog", () => {
       </QueryClientProvider>,
     );
     expect((screen.getByTestId("create-motion-pet-name") as HTMLInputElement).value).toBe("Gabriel");
-    expect(screen.getByTestId("create-motion-pet-clips").textContent).toContain("clip-0.mp4");
+    // The person sees the name they know the clip by, never the stored file name.
+    expect((screen.getByTestId("create-motion-pet-clip-label-0") as HTMLInputElement).value).toBe(
+      "blink loop.mp4",
+    );
     addClips(video("new.webm", 64, "video/webm"));
+    expect((screen.getByTestId("create-motion-pet-clip-label-1") as HTMLInputElement).value).toBe(
+      "new.webm",
+    );
+    fireEvent.change(screen.getByTestId("create-motion-pet-clip-label-1"), {
+      target: { value: "talking" },
+    });
+    expect(screen.getByTestId("create-motion-pet-state-idle").textContent).toContain("2 · talking");
     fireEvent.change(screen.getByTestId("create-motion-pet-state-working"), {
       target: { value: "1" },
     });
@@ -81,7 +93,9 @@ describe("CreateMotionPetDialog", () => {
     expect((form.getAll("clips") as File[]).map((file) => file.name)).toEqual(["new.webm"]);
     const table = JSON.parse(form.get("motions") as string);
     expect(table.motions.idle.clip).toBe("clip-0.mp4");
+    expect(table.motions.idle.label).toBe("blink loop.mp4");
     expect(table.motions.working.clip).toBe(0);
+    expect(table.motions.working.label).toBe("talking");
   });
 
   it("tells the person their clips stay on this computer", () => {
@@ -151,7 +165,9 @@ describe("CreateMotionPetDialog", () => {
     const table = JSON.parse(form.get("motions") as string);
     expect(table.frame).toBe("circle");
     expect(table.motions.idle.clip).toBe(0);
+    expect(table.motions.idle.label).toBe("bust.mp4");
     expect(table.motions.success.clip).toBe(1);
+    expect(table.motions.success.label).toBe("sphere.mp4");
     expect(table.motions.working).toBeUndefined();
     expect(form.get("name")).toBe("Me");
   });

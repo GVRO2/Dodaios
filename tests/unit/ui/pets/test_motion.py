@@ -18,10 +18,12 @@ from dodaios.ui.pets.motion import (
     DEFAULT_MIN_MOTION_PX,
     DEFAULT_ONE_SHOT_MAX_MS,
     MAX_CLIP_BYTES,
+    MAX_CLIP_LABEL,
     MAX_POSTER_EDGE,
     MOTION_FORMAT,
     POSTER_NAME,
     Framing,
+    clean_clip_label,
     parse_motion_manifest,
     sniff_clip,
 )
@@ -298,3 +300,81 @@ def test_edit_motion_rejects_foreign_clip_without_changing_pet(tmp_path: Path) -
             name="Wrong", description="",
         )
     assert loader.read_manifest(tmp_path / original.id, builtin=False) == original
+
+
+def test_clip_labels_survive_create_and_every_later_edit(tmp_path: Path) -> None:
+    """The person's file names stay attached to the clips the store renamed."""
+    store = PetStore(tmp_path)
+    original = store.add_motion(
+        poster_bytes=_poster(), clips=[MP4, WEBM],
+        motions_json=json.dumps({"motions": {
+            "idle": {"clip": 0, "label": "bust blink.mp4"},
+            "listening": {"clip": 0},
+            "working": {"clip": 1, "label": "typing.webm"},
+        }}),
+        name="Me", description="",
+    )
+    assert dict(original.clip_labels) == {
+        "clip-0.mp4": "bust blink.mp4", "clip-1.webm": "typing.webm",
+    }
+
+    # An edit that adds a clip and sends no label for the kept ones keeps theirs.
+    added = store.update_motion(
+        original.id, poster_bytes=None, clips=[MP4],
+        motions_json=json.dumps({"motions": {
+            "idle": {"clip": "clip-0.mp4"},
+            "working": {"clip": "clip-1.webm"},
+            "talking": {"clip": 0, "label": "talking-loop.mp4"},
+        }}),
+        name="Me", description="",
+    )
+    talking = added.motions["talking"].file
+    assert talking.startswith("clip-") and talking != "talking-loop.mp4"
+    assert added.label_for("clip-0.mp4") == "bust blink.mp4"
+    assert added.label_for("clip-1.webm") == "typing.webm"
+    assert added.label_for(talking) == "talking-loop.mp4"
+    assert loader.read_manifest(tmp_path / original.id, builtin=False) == added
+
+    # Renaming a kept clip changes only its label; unmapping a clip drops its label.
+    renamed = store.update_motion(
+        original.id, poster_bytes=None, clips=[],
+        motions_json=json.dumps({"motions": {
+            "idle": {"clip": "clip-0.mp4", "label": "Blink"},
+            "talking": {"clip": talking},
+        }}),
+        name="Me", description="",
+    )
+    assert dict(renamed.clip_labels) == {"clip-0.mp4": "Blink", talking: "talking-loop.mp4"}
+
+
+def test_a_pet_without_labels_shows_the_stored_names() -> None:
+    manifest = parse_motion_manifest(_data(), builtin=False)
+    assert dict(manifest.clip_labels) == {}
+    assert manifest.label_for("clip-0.mp4") == "clip-0.mp4"
+    assert "clip_labels" not in manifest.to_json()
+
+
+def test_labels_for_unused_files_are_dropped_and_bad_shapes_refused() -> None:
+    manifest = parse_motion_manifest(
+        _data(clip_labels={"clip-0.mp4": "Idle", "clip-9.mp4": "gone", "../x": "no"}),
+        builtin=False,
+    )
+    assert dict(manifest.clip_labels) == {"clip-0.mp4": "Idle"}
+    with pytest.raises(PetManifestError, match="clip_labels"):
+        parse_motion_manifest(_data(clip_labels=["Idle"]), builtin=False)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("  my   clip.mp4 ", "my clip.mp4"),
+        ("tab\there\nline", "tab here line"),
+        ("bell\x07\u200eclip", "bellclip"),
+        ("", None),
+        ("   ", None),
+        (42, None),
+        ("x" * (MAX_CLIP_LABEL + 20), "x" * MAX_CLIP_LABEL),
+    ],
+)
+def test_clip_labels_are_cleaned_not_refused(raw: object, expected: str | None) -> None:
+    assert clean_clip_label(raw) == expected

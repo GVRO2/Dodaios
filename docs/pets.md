@@ -181,7 +181,8 @@ with other names, lengths and states left out, needs no code change.
     "idle":    {"file": "clip-0.mp4", "loop": true},
     "working": {"file": "clip-1.webm", "loop": true, "focal": [0.35, 0.3], "zoom": 1.6},
     "success": {"file": "clip-2.mp4", "loop": false, "max_ms": 4000}
-  }
+  },
+  "clip_labels": {"clip-0.mp4": "blink.mp4", "clip-1.webm": "typing.webm"}
 }
 ```
 
@@ -202,6 +203,13 @@ with other names, lengths and states left out, needs no code change.
   every mark shows the poster and no video element is created. A clip that
   fails to load or decode leaves the poster; a poster that fails leaves the
   pet's initial. Off-screen marks drop their video.
+- **Clip names.** The store names every clip file itself (`clip-0.mp4`, and
+  `clip-<nonce>-<n>.mp4` for a clip added by an edit), never after the
+  upload. `clip_labels` (optional) keeps the name the person knows each clip
+  by: the uploaded file name, or whatever they type in the edit dialog. A
+  label is display text only, never a path; control characters are dropped
+  and it is cut to 80 characters. An edit that sends no label for a kept
+  clip keeps its old one; a label for a clip no state uses is dropped.
 - **Private by construction.** Only user-created pets may use the format; a
   built-in pet cannot. User pets live in the data directory, never in the
   repository or a release, and logs name only the pet id. The format is

@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 /** Mirrors `dodaios/ui/pets/motion.py` (docs/pets.md, "Motion format"). */
 const MAX_NAME = 40;
 const MAX_DESCRIPTION = 140;
+const MAX_CLIP_LABEL = 80;
 const MAX_CLIP_BYTES = 8 * 1024 * 1024;
 const MAX_CLIPS = PET_STATES.length;
 const MAX_POSTER_BYTES = 8 * 1024 * 1024;
@@ -40,9 +41,17 @@ interface ClipEntry {
   key: string;
   file: File | null;
   source?: string;
+  /** What the person calls the clip: the uploaded file name until they rename it. */
+  label: string;
   url: string;
   framing: ClipFraming;
   framingChanged?: boolean;
+}
+
+/** One clip as `buildMotionTable` needs it. */
+export interface ClipChoiceSource {
+  framing: ClipFraming;
+  label?: string;
 }
 
 const DEFAULT_FRAMING: ClipFraming = { focal: [0.5, 0.35], zoom: 1 };
@@ -68,14 +77,15 @@ function isPosterImage(file: File): boolean {
  */
 export function buildMotionTable(
   choices: Partial<Record<PetState, number | null>>,
-  framings: readonly ClipFraming[],
+  sources: readonly ClipChoiceSource[],
 ): Partial<Record<PetState, MotionChoice>> {
   const table: Partial<Record<PetState, MotionChoice>> = {};
   for (const state of PET_STATES) {
     const clip = choices[state];
-    if (clip === null || clip === undefined || clip < 0 || clip >= framings.length) continue;
-    const framing = framings[clip];
-    table[state] = { clip, focal: framing.focal, zoom: framing.zoom };
+    if (clip === null || clip === undefined || clip < 0 || clip >= sources.length) continue;
+    const { framing, label } = sources[clip];
+    const name = label?.trim();
+    table[state] = { clip, focal: framing.focal, zoom: framing.zoom, ...(name ? { label: name } : {}) };
   }
   return table;
 }
@@ -182,8 +192,8 @@ export function CreateMotionPetDialog({
         if (index < 0) {
           index = saved.length;
           saved.push({
-            key: spec.clip, file: null, source: spec.clip, url: spec.url,
-            framing: { focal: spec.focal, zoom: spec.zoom },
+            key: spec.clip, file: null, source: spec.clip, label: spec.label ?? spec.clip,
+            url: spec.url, framing: { focal: spec.focal, zoom: spec.zoom },
           });
         }
         mapped[state] = index;
@@ -234,6 +244,7 @@ export function CreateMotionPetDialog({
         accepted.push({
           key: `${file.name}:${file.size}:${file.lastModified}:${clips.length + accepted.length}`,
           file,
+          label: file.name.slice(0, MAX_CLIP_LABEL),
           url: URL.createObjectURL(file),
           framing: DEFAULT_FRAMING,
         });
@@ -265,6 +276,10 @@ export function CreateMotionPetDialog({
     setClips((current) =>
       current.map((clip, i) => (i === index ? { ...clip, framing: { ...clip.framing, ...patch }, framingChanged: true } : clip)),
     );
+  }
+
+  function setLabel(index: number, label: string) {
+    setClips((current) => current.map((clip, i) => (i === index ? { ...clip, label } : clip)));
   }
 
   function pickPoster(file: File | undefined) {
@@ -306,10 +321,7 @@ export function CreateMotionPetDialog({
       }
     }
     if (!still && !editingPet) return;
-    const full = buildMotionTable(
-      choices,
-      clips.map((clip) => clip.framing),
-    );
+    const full = buildMotionTable(choices, clips);
     try {
       let pet: Pet;
       if (editingPet) {
@@ -453,10 +465,19 @@ export function CreateMotionPetDialog({
                   />
                 </div>
                 <div className="min-w-0 flex-1 space-y-1">
-                  <p className="truncate text-sm font-medium text-foreground">
-                    <span className="mr-1.5 font-mono text-foreground-faint">{index + 1}</span>
-                    {clip.file?.name ?? clip.source}
-                  </p>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-sm text-foreground-faint">{index + 1}</span>
+                    <input
+                      type="text"
+                      value={clip.label}
+                      maxLength={MAX_CLIP_LABEL}
+                      placeholder={clip.source ?? clip.file?.name}
+                      aria-label={t("pets.create_motion_dialog.clip_name").replace("{0}", String(index + 1))}
+                      data-testid={`create-motion-pet-clip-label-${index}`}
+                      onChange={(event) => setLabel(index, event.target.value)}
+                      className="h-7 min-w-0 flex-1 truncate rounded-md border border-transparent bg-transparent px-1.5 text-sm font-medium text-foreground hover:border-border focus-visible:border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    />
+                  </div>
                   <FramingSlider
                     label={t("pets.create_motion_dialog.zoom")}
                     range={ZOOM_RANGE}
@@ -549,7 +570,7 @@ export function CreateMotionPetDialog({
                     </option>
                     {clips.map((clip, index) => (
                       <option key={clip.key} value={index}>
-                        {`${index + 1} · ${clip.file?.name ?? clip.source}`}
+                        {`${index + 1} · ${clip.label.trim() || clip.source || clip.file?.name || ""}`}
                       </option>
                     ))}
                   </select>

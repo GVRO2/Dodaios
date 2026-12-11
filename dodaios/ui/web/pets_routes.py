@@ -257,6 +257,7 @@ def _motion_pet_json(manifest: Any) -> dict[str, Any]:
         framing = spec.framing or manifest.framing
         states[state] = {
             "clip": spec.file,
+            "label": manifest.label_for(spec.file),
             "url": f"{_media_url(manifest.id, spec.file)}?v={revision}",
             "loop": spec.loop,
             "max_ms": spec.max_ms,

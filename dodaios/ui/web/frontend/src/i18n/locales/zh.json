@@ -9914,6 +9914,7 @@
       "clips_hint": "MP4 或 WebM，每段最大 8 MB。为每个片段调整小方形标记中的构图。",
       "add_clips": "添加片段",
       "remove_clip": "移除片段 {0}",
+      "clip_name": "片段 {0} 的名称",
       "zoom": "缩放",
       "focus_x": "焦点 ↔",
       "focus_y": "焦点 ↕",

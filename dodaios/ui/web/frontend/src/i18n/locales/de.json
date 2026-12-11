@@ -9914,6 +9914,7 @@
       "clips_hint": "MP4 oder WebM, je bis zu 8 MB. Richte jeden Clip für ein kleines quadratisches Zeichen aus.",
       "add_clips": "Clips hinzufügen",
       "remove_clip": "Clip {0} entfernen",
+      "clip_name": "Name von Clip {0}",
       "zoom": "Zoom",
       "focus_x": "Fokus ↔",
       "focus_y": "Fokus ↕",
