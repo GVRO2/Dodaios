@@ -33,6 +33,7 @@ import logging
 import time
 import uuid
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Final
 
 from dodaios.agent_chat import catalog
@@ -217,7 +218,10 @@ async def _consider(
     except Exception:  # noqa: BLE001  # broad-except: the runner only shapes the alternatives
         log.debug("limit resume: runner unresolved for %s", session_id, exc_info=True)
     seat = str(getattr(session, "account_id", "") or "")
-    alternatives = _alternatives(session, runner, provider, model, hit, seat)
+    # Off the loop: a cold CLI catalog can be a subprocess (``devin models list``).
+    alternatives = await asyncio.to_thread(
+        _alternatives, session, runner, provider, model, hit, seat
+    )
 
     lang = ""
     try:
@@ -354,6 +358,33 @@ def _card_parts(
     return spec, option_rows
 
 
+def _offered_ids(session: Any, row: Any) -> tuple[str, ...] | None:
+    """The model ids this CLI last answered for the session's account and
+    folder — the same list the picker offers, in the CLI's own order.
+    ``None`` when it cannot be read; an empty tuple means the CLI publishes
+    no list at all."""
+    if row is None:
+        return None
+    try:
+        from dodaios.agent_chat import launch_models
+        from dodaios.agent_chat.runner_cli import cli_catalog_scope
+
+        cwd = Path(str(getattr(session, "cwd", "") or "")) if getattr(session, "cwd", "") else None
+        account = str(getattr(session, "account_id", "") or "") or None
+        with cli_catalog_scope(cwd=cwd, account_id=account):
+            models = launch_models.catalog_models(row)
+        if not models and getattr(row, "runner", "") == "devin-cli":
+            # Devin publishes its families through ``devin models list``, a
+            # reader the launch catalog does not consult.
+            from dodaios.workspace import devin_cli
+
+            models = devin_cli.read_devin_models()
+    except Exception:  # noqa: BLE001  # broad-except: an unreadable catalog offers nothing
+        log.debug("limit resume: model catalog of %s unreadable", row.id, exc_info=True)
+        return None
+    return tuple(str(m.get("id") or "") for m in models or () if m.get("id"))
+
+
 def _alternatives(
     session: Any,
     runner: str,
@@ -364,10 +395,13 @@ def _alternatives(
 ) -> list[dict[str, Any]]:
     """Similar models the conversation could move to: same-runner chain first,
     then the first healthy model of other CLIs' chains. At most
-    ``_MAX_ALTERNATIVES``; every entry says what it costs."""
+    ``_MAX_ALTERNATIVES``; every entry says what it costs. A candidate is
+    offered only when the CLI's own catalog — the list the picker shows —
+    knows it: the shipped chains and curated lists go stale the day a vendor
+    ships a new model, and an alternative the account cannot run is worse
+    than none."""
     out: list[dict[str, Any]] = []
     seen = {model}
-    health = sh.get_seat_health()
 
     def add(r: str, p: str, m: str, provider_label: str, billing: str) -> None:
         if len(out) >= _MAX_ALTERNATIVES or not m or m in seen:
@@ -384,13 +418,35 @@ def _alternatives(
             }
         )
 
-    # Same provider, next model down its own fallback chain — the proven path.
+    # Same provider, next model down its own fallback chain — the proven
+    # path. A stale chain (the shipped ids predate the CLI's current list)
+    # falls through to the CLI's own order: a valid model beats a familiar
+    # one the account cannot run.
     if runner:
-        for candidate in mf.candidates(runner, model, hit=hit, seat=seat):
+        own = catalog.provider_row(provider)
+        valid = _offered_ids(session, own)
+        pool = [c for c in mf.candidates(runner, model, hit=hit, seat=seat)
+                if valid is None or c in valid]
+        if valid is not None:
+            pool += [m for m in valid if m not in pool]
+        for candidate in pool:
             add(runner, provider, candidate, _provider_label(provider), "included")
 
-    # Other brands: the first model of each other CLI's chain that is not
-    # itself limited, on a seat with no live verdict against it.
+    _other_brands(session, runner, provider, add, out)
+    return out
+
+
+def _other_brands(
+    session: Any,
+    runner: str,
+    provider: str,
+    add: Any,
+    out: list[dict[str, Any]],
+) -> None:
+    """One candidate per other CLI: the first model of its chain that is in
+    the list the CLI itself published for this account and folder, not
+    itself limited, on a seat with no live verdict against it."""
+    health = sh.get_seat_health()
     try:
         rows = catalog.cli_rows()
     except Exception:  # noqa: BLE001  # broad-except: no catalog, no cross-brand offers
@@ -404,21 +460,24 @@ def _alternatives(
             installed = catalog.offers("agent", row.id)
         except Exception:  # noqa: BLE001  # broad-except: an unverifiable seat is not offered
             installed = False
-        if not installed:
-            continue
-        if health.any_verdict(row.id) is not None:
+        if not installed or health.any_verdict(row.id) is not None:
             continue  # that provider is limited, signed out or missing the model
-        chain = mf.chain_for(row.runner)
+        valid = _offered_ids(session, row)
+        if not valid:
+            continue  # the CLI's own list is unreadable or empty: offer nothing
+        ordered = [
+            *mf.chain_for(row.runner),
+            *(m.id for m in row.curated_models),
+            row.default_model,
+        ]
+        ordered += [m for m in valid if m not in ordered]
         target = ""
-        for candidate in chain or (row.default_model,):
-            if mf.limited_until(row.runner, "", candidate) is None:
+        for candidate in ordered:
+            if candidate in valid and mf.limited_until(row.runner, "", candidate) is None:
                 target = candidate
                 break
-        if not target and row.curated_models:
-            target = row.curated_models[0].id
         billing = "included" if row.keyless or str(row.runner).endswith("-cli") else "metered"
         add(row.runner, row.id, target, row.label or row.id, billing)
-    return out
 
 
 # ------------------------------------------------------------- the answers

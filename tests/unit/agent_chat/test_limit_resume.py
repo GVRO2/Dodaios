@@ -365,3 +365,79 @@ def test_observe_never_raises_on_a_missing_loop() -> None:
         "turn_finished", {"turn_id": "t", "status": "error", "error": QUOTA_ERROR}
     )
     observe_turn_finished(svc, SESSION, event)
+
+
+def _fake_row(row_id: str, runner: str, agent: str = "x") -> Any:
+    from dodaios.agent_chat import catalog
+
+    return catalog.ProviderRow(
+        id=row_id,
+        label=row_id,
+        family=row_id,
+        runner=runner,  # type: ignore[arg-type]
+        models_source="curated",
+        agent=agent,
+    )
+
+
+def test_alternatives_skip_models_the_cli_does_not_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stale fallback chain must not offer a model the account cannot run."""
+    from types import SimpleNamespace
+
+    from dodaios.agent_chat import model_fallback as mf
+
+    own = _fake_row("devin", "devin-cli", "devin")
+    other = _fake_row("openai-codex", "codex-cli", "codex")
+    monkeypatch.setattr(limit_resume.catalog, "provider_row", lambda pid: own)
+    monkeypatch.setattr(limit_resume.catalog, "cli_rows", lambda: (other,))
+    monkeypatch.setattr(limit_resume.catalog, "offers", lambda *a: True)
+    monkeypatch.setattr(sh, "get_seat_health", lambda: sh.SeatHealth())
+    monkeypatch.setattr(
+        limit_resume, "_offered_ids",
+        lambda session, row: ("gpt-6-sol", "gpt-6-astra") if row.runner == "devin-cli"
+        else ("gpt-6-sol",),
+    )
+    monkeypatch.setattr(mf, "candidates", lambda *a, **k: ["gpt-5.6-sol", "gpt-6-sol"])
+    monkeypatch.setattr(mf, "chain_for", lambda runner: ("gpt-5.6-sol",))
+    monkeypatch.setattr(mf, "limited_until", lambda *a: None)
+
+    alts = limit_resume._alternatives(
+        SimpleNamespace(cwd="", account_id=""), "devin-cli", "devin", "swe-2.1", None, ""  # type: ignore[arg-type]
+    )
+
+    models = [a["model"] for a in alts]
+    assert "gpt-5.6-sol" not in models
+    assert models == ["gpt-6-sol", "gpt-6-astra"]
+
+
+def test_a_cross_brand_pick_comes_from_the_cli_own_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Chain and curated ids that the account does not list are skipped."""
+    from types import SimpleNamespace
+
+    from dodaios.agent_chat import model_fallback as mf
+
+    own = _fake_row("devin", "devin-cli", "devin")
+    other = _fake_row("openai-codex", "codex-cli", "codex")
+    monkeypatch.setattr(limit_resume.catalog, "provider_row", lambda pid: own)
+    monkeypatch.setattr(limit_resume.catalog, "cli_rows", lambda: (other,))
+    monkeypatch.setattr(limit_resume.catalog, "offers", lambda *a: True)
+    monkeypatch.setattr(sh, "get_seat_health", lambda: sh.SeatHealth())
+    # The session's own provider lists nothing new; the other CLI lists only
+    # the current-generation model, not the stale chain head.
+    monkeypatch.setattr(
+        limit_resume, "_offered_ids",
+        lambda session, row: () if row.runner == "devin-cli" else ("gpt-6-sol",),
+    )
+    monkeypatch.setattr(mf, "candidates", lambda *a, **k: [])
+    monkeypatch.setattr(mf, "chain_for", lambda runner: ("gpt-5.6-sol", "gpt-5.6-terra"))
+    monkeypatch.setattr(mf, "limited_until", lambda *a: None)
+
+    alts = limit_resume._alternatives(
+        SimpleNamespace(cwd="", account_id=""), "devin-cli", "devin", "swe-2.1", None, ""  # type: ignore[arg-type]
+    )
+
+    assert [(a["provider"], a["model"]) for a in alts] == [("openai-codex", "gpt-6-sol")]
