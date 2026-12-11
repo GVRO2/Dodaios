@@ -42,6 +42,7 @@ from fastapi import (
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
+from dodaios.channels.telegram_access import valid_owner_id
 from dodaios.core.branding import HTTP_USER_AGENT
 from dodaios.core.events import MarketplaceItemInstalled
 from dodaios.core.http_guard import https_only_async
@@ -512,10 +513,13 @@ class PatConnectBody(BaseModel):
     # Base address of the user's own server, for self-hosted plugins whose
     # catalog entry declares an `instance_url`. Not a secret.
     instance_url: str | None = Field(default=None, max_length=512)
-    # Owner lock for channel plugins (telegram/discord): the numeric user id the
-    # bot will obey. When given, it is added to the allowlist and
-    # trust-on-first-contact is turned off. Not a secret — lives in jarvis.toml.
+    # Owner lock: required for Telegram (owner_user_id), optional for Discord.
     allowed_user_id: int | None = Field(default=None, ge=0)
+
+
+def _require_telegram_owner(plugin_id: str, user_id: int | None) -> None:
+    if plugin_id == "telegram" and not valid_owner_id(user_id):
+        raise HTTPException(status_code=422, detail="Telegram owner user ID is required")
 
 
 @router.post("/plugins/{plugin_id}/connect/pat")
@@ -534,6 +538,8 @@ async def connect_pat(plugin_id: str, body: PatConnectBody, request: Request) ->
                 "not 'pat_paste' — use the matching connect endpoint instead"
             ),
         )
+
+    _require_telegram_owner(plugin_id, body.allowed_user_id)
 
     token = body.token.strip()
     if not pat_prefix_ok(pat, token):

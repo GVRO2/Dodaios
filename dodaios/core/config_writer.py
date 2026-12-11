@@ -1797,14 +1797,15 @@ def set_telegram_enabled(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> 
         _atomic_write(path, out)
 
 
-def add_telegram_allowed_user_id(user_id: int, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Persist a Telegram user id under ``[integrations.telegram]``.
+def set_telegram_owner_id(user_id: int, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
+    """Persist one Telegram owner ID via the locked, atomic config writer."""
+    if type(user_id) is not int or user_id <= 0 or len(str(user_id)) > 16:
+        raise ValueError("Telegram owner ID must be a positive numeric user ID")
+    _set_integration_value("telegram", "owner_user_id", str(user_id), path=path)
 
-    Used by first-private-message pairing. The token remains a secret; the
-    numeric Telegram user id is not secret and belongs in the operational config
-    so the channel keeps working after restart. Idempotent and comment-preserving
-    like :func:`set_telegram_enabled`.
-    """
+
+def add_telegram_allowed_user_id(user_id: int, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
+    """Legacy allowlist write; inbound Telegram access reads only ``owner_user_id``."""
     path = _ensure_writable_config_path(path)
 
     uid = int(user_id)
@@ -1919,11 +1920,7 @@ def set_discord_enabled(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> N
 
 
 def set_telegram_pairing(on: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Toggle ``[integrations.telegram] pair_on_first_private_message``.
-
-    Turned off when the owner connects with an explicit user id, so the bot
-    never claims the allowlist for whoever messages first (owner-lock contract).
-    """
+    """Maintain the legacy pairing flag; inbound Telegram never pairs."""
     _set_integration_value("telegram", "pair_on_first_private_message", bool(on), path=path)
 
 
