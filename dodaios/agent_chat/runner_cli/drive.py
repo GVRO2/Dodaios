@@ -346,6 +346,21 @@ async def _maybe_run_async_cloud_turn(
     return True, cloud_env, _Outcome(status, err, {}, None, sid)
 
 
+async def _devin_restart_notice(handle: TurnHandle, restarted: bool) -> None:
+    if not restarted:
+        return
+    await handle.emit(
+        make_event(
+            "notice",
+            {
+                "kind": "devin_session_restarted",
+                "turn_id": handle.turn_id,
+                "text": "Devin starts a new conversation with the history so far.",
+            },
+        )
+    )
+
+
 async def _run_cli_once(
     handle: TurnHandle,
     user_text: str,
@@ -365,6 +380,7 @@ async def _run_cli_once(
     if reason := await devin.sign_in_refusal() or devin.refusal():
         return _Outcome("error", reason, {}, None, None)
     resume = devin.conversation(resume)
+    await _devin_restart_notice(handle, devin.restarted)
     cwd = _resolved_cwd(session.cwd or Path.home())
     effort = normalize_effort(session.provider, session.effort)
     # The picked model's own levels when the catalog knows them (``None`` =

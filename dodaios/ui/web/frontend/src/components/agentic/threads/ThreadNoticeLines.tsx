@@ -32,6 +32,7 @@ const DEVIN_NOTICE_KEYS: Record<string, string> = {
   devin_mode_fallback: "devin.notice.mode_fallback",
   devin_model_fallback: "devin.notice.model_fallback",
   devin_conversation_lost: "devin.notice.conversation_lost",
+  devin_session_restarted: "devin.notice.session_restarted",
   devin_account_limit: "devin.notice.account_limit",
 };
 

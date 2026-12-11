@@ -86,3 +86,15 @@ def test_an_existing_database_without_devin_tables_opens_safely(tmp_path: Path) 
     assert reopened.devin_thread_state("old-session").mode == "ask"
     assert reopened.devin_folder_trust("old-folder") is None
     reopened.close()
+
+
+def test_the_session_mode_is_the_creation_mode_not_the_latest(tmp_path: Path) -> None:
+    store = AgentChatStore(":memory:")
+    session_id = _session(store, tmp_path)
+
+    store.save_devin_thread_state(session_id, session_mode="ask")
+    store.save_devin_thread_state(session_id, mode="bypass")
+    state = store.devin_thread_state(session_id)
+
+    assert state.mode == "bypass"
+    assert state.session_mode == "ask"

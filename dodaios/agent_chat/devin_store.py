@@ -21,6 +21,8 @@ class DevinThreadState:
     history_choice: str = ""
     history_decided_through_seq: int = 0
     cloud_git_consent_digest: str = ""
+    #: The mode the Devin session was created under; "" predates the column.
+    session_mode: str = ""
     updated_ms: int = 0
 
 
@@ -52,8 +54,44 @@ class DevinStoreMixin:
             history_choice=str(row["history_choice"]),
             history_decided_through_seq=int(row["history_decided_through_seq"]),
             cloud_git_consent_digest=str(row["cloud_git_consent_digest"]),
+            session_mode=str(row["session_mode"]),
             updated_ms=int(row["updated_ms"]),
         )
+
+    def _migrate_devin_schema(self) -> None:
+        """Create the Devin state tables and add columns older ones lack."""
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS devin_thread_state (
+                session_id                  TEXT PRIMARY KEY,
+                mode                        TEXT NOT NULL DEFAULT 'ask',
+                cloud_session_id            TEXT NOT NULL DEFAULT '',
+                cloud_url                   TEXT NOT NULL DEFAULT '',
+                cloud_end_confirmed_ms      INTEGER NOT NULL DEFAULT 0,
+                history_choice              TEXT NOT NULL DEFAULT '',
+                history_decided_through_seq INTEGER NOT NULL DEFAULT 0,
+                cloud_git_consent_digest    TEXT NOT NULL DEFAULT '',
+                session_mode                TEXT NOT NULL DEFAULT '',
+                updated_ms                  INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS devin_folder_trust (
+                folder_key      TEXT PRIMARY KEY,
+                settings_digest TEXT NOT NULL,
+                trusted_ms      INTEGER NOT NULL
+            );
+            """
+        )
+        cols = {
+            row["name"]
+            for row in self._conn.execute("PRAGMA table_info(devin_thread_state)").fetchall()
+        }
+        if "session_mode" not in cols:
+            # The mode the Devin session was created under; its toolset is
+            # fixed then, so a later mode switch cannot be trusted to widen it.
+            self._conn.execute(
+                "ALTER TABLE devin_thread_state ADD COLUMN session_mode "
+                "TEXT NOT NULL DEFAULT ''"
+            )
 
     def devin_thread_state(self, session_id: str) -> DevinThreadState:
         """Return durable Devin state, using the documented defaults when absent."""
@@ -74,6 +112,7 @@ class DevinStoreMixin:
         history_choice: str | None = None,
         history_decided_through_seq: int | None = None,
         cloud_git_consent_digest: str | None = None,
+        session_mode: str | None = None,
     ) -> DevinThreadState:
         """Upsert supplied fields without inferring an end for a cloud session."""
         with self._lock:
@@ -106,14 +145,15 @@ class DevinStoreMixin:
                     if cloud_git_consent_digest is not None
                     else current.cloud_git_consent_digest
                 ),
+                session_mode=session_mode if session_mode is not None else current.session_mode,
                 updated_ms=now_ms(),
             )
             self._conn.execute(
                 "INSERT INTO devin_thread_state "
                 "(session_id, mode, cloud_session_id, cloud_url, cloud_end_confirmed_ms, "
                 "history_choice, history_decided_through_seq, cloud_git_consent_digest, "
-                "updated_ms) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "session_mode, updated_ms) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(session_id) DO UPDATE SET "
                 "mode = excluded.mode, cloud_session_id = excluded.cloud_session_id, "
                 "cloud_url = excluded.cloud_url, "
@@ -121,6 +161,7 @@ class DevinStoreMixin:
                 "history_choice = excluded.history_choice, "
                 "history_decided_through_seq = excluded.history_decided_through_seq, "
                 "cloud_git_consent_digest = excluded.cloud_git_consent_digest, "
+                "session_mode = excluded.session_mode, "
                 "updated_ms = excluded.updated_ms",
                 (
                     updated.session_id,
@@ -131,6 +172,7 @@ class DevinStoreMixin:
                     updated.history_choice,
                     updated.history_decided_through_seq,
                     updated.cloud_git_consent_digest,
+                    updated.session_mode,
                     updated.updated_ms,
                 ),
             )

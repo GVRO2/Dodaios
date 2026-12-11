@@ -180,22 +180,6 @@ CREATE TABLE IF NOT EXISTS agent_chat_provider_conversations (
     updated_ms      INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (session_id, provider, account_id)
 );
-CREATE TABLE IF NOT EXISTS devin_thread_state (
-    session_id                  TEXT PRIMARY KEY,
-    mode                        TEXT NOT NULL DEFAULT 'ask',
-    cloud_session_id            TEXT NOT NULL DEFAULT '',
-    cloud_url                   TEXT NOT NULL DEFAULT '',
-    cloud_end_confirmed_ms      INTEGER NOT NULL DEFAULT 0,
-    history_choice              TEXT NOT NULL DEFAULT '',
-    history_decided_through_seq INTEGER NOT NULL DEFAULT 0,
-    cloud_git_consent_digest    TEXT NOT NULL DEFAULT '',
-    updated_ms                  INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS devin_folder_trust (
-    folder_key      TEXT PRIMARY KEY,
-    settings_digest TEXT NOT NULL,
-    trusted_ms      INTEGER NOT NULL
-);
 -- Verified pull requests a coding thread opened (and their last known GitHub
 -- status), persisted so sidebar icons survive restarts, cache eviction, branch
 -- deletion and CLI transcript rotation. Only pull requests proven to belong
@@ -510,6 +494,7 @@ class AgentChatStore(DevinStoreMixin, PendingResumeStoreMixin):
             self._conn.execute(
                 "ALTER TABLE agent_chat_sessions ADD COLUMN cloud_branch TEXT NOT NULL DEFAULT ''"
             )
+        self._migrate_devin_schema()
 
     def close(self) -> None:
         with self._lock:

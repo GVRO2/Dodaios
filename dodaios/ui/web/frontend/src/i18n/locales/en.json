@@ -12648,6 +12648,7 @@
       "mode_fallback": "Devin no longer offers that mode. This thread is back in Ask.",
       "model_fallback": "Your account no longer offers that model. Devin's default is used.",
       "conversation_lost": "Devin could not continue its earlier conversation. A new one has started.",
+      "session_restarted": "Devin starts a new conversation with the history so far.",
       "account_limit": "Devin account limit:",
       "open_cloud": "Open Devin Cloud"
     },
