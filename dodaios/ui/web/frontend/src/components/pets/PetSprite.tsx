@@ -171,7 +171,7 @@ export function integerScaleFor(frameSize: number, maxPx: number): number {
  * Whether the element is in the viewport. Without IntersectionObserver
  * (jsdom, very old engines) it counts as visible, so the sprite still plays.
  */
-function useOnScreen(ref: React.RefObject<HTMLElement>): boolean {
+export function useOnScreen(ref: React.RefObject<HTMLElement>): boolean {
   const [visible, setVisible] = useState(true);
   useEffect(() => {
     const element = ref.current;

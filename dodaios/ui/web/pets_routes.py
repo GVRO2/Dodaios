@@ -10,9 +10,13 @@ Endpoints (mounted by the WebServer in ``_build_app()``):
                                          (built-in + user-created).
     GET    /api/pets/template.png      → the blank sprite-sheet template.
     GET    /api/pets/{id}/sheet.png    → a pet's sprite sheet.
+    GET    /api/pets/{id}/media/{name} → a file the pet's manifest lists (a
+                                         motion pet's poster and clips).
     PUT    /api/pets/active            → pick the active pet; saved to
                                          ``[ui] pet_id``.
     POST   /api/pets                   → create a pet from an uploaded sheet.
+    POST   /api/pets/motion            → create a motion pet from a poster,
+                                         clips and a state-to-clip table.
     DELETE /api/pets/{id}              → delete a user-created pet.
 
 Under the CLI-first contract every action here is also a
@@ -61,6 +65,16 @@ _TOO_LARGE = "The upload is too large (the sprite sheet may be at most 2 MB)."
 
 def _limited_receive(receive: Receive, limit: int) -> Receive:
     """Wrap ``receive`` so a body without ``Content-Length`` stops at ``limit``."""
+    return _limited_receive_with(receive, limit, _TOO_LARGE)
+
+
+#: Ceiling of a motion-pet upload: a poster plus up to one clip per state.
+MAX_MOTION_REQUEST_BYTES = 48 * 1024 * 1024
+
+_MOTION_TOO_LARGE = "The upload is too large (each clip may be at most 8 MB, 48 MB in all)."
+
+
+def _limited_receive_with(receive: Receive, limit: int, detail: str) -> Receive:
     seen = 0
 
     async def counting() -> Message:
@@ -69,7 +83,7 @@ def _limited_receive(receive: Receive, limit: int) -> Receive:
         if message.get("type") == "http.request":
             seen += len(message.get("body", b""))
             if seen > limit:
-                raise HTTPException(status_code=413, detail=_TOO_LARGE)
+                raise HTTPException(status_code=413, detail=detail)
         return message
 
     return counting
@@ -78,20 +92,24 @@ def _limited_receive(receive: Receive, limit: int) -> Receive:
 class _BodyLimitRoute(APIRoute):
     """An ``APIRoute`` that refuses an oversized body before parsing it.
 
-    A declared ``Content-Length`` above :data:`MAX_REQUEST_BYTES` is answered
-    with 413 at once; a chunked body without one is counted while it streams
-    and cut off at the same ceiling.
+    A declared ``Content-Length`` above :attr:`max_bytes` is answered with
+    413 at once; a chunked body without one is counted while it streams and
+    cut off at the same ceiling.
     """
+
+    max_bytes: int = MAX_REQUEST_BYTES
+    too_large: str = _TOO_LARGE
 
     def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
         handler = super().get_route_handler()
+        limit, detail = self.max_bytes, self.too_large
 
         async def limited(request: Request) -> Response:
             if request.method in ("POST", "PUT", "PATCH"):
                 declared = request.headers.get("content-length")
                 if declared is None:
                     request = Request(
-                        request.scope, _limited_receive(request.receive, MAX_REQUEST_BYTES)
+                        request.scope, _limited_receive_with(request.receive, limit, detail)
                     )
                 else:
                     try:
@@ -100,11 +118,18 @@ class _BodyLimitRoute(APIRoute):
                         raise HTTPException(
                             status_code=400, detail="Invalid Content-Length header."
                         ) from None
-                    if size > MAX_REQUEST_BYTES:
-                        raise HTTPException(status_code=413, detail=_TOO_LARGE)
+                    if size > limit:
+                        raise HTTPException(status_code=413, detail=detail)
             return await handler(request)
 
         return limited
+
+
+class _MotionBodyLimitRoute(_BodyLimitRoute):
+    """The motion upload's route: clips need a higher ceiling than a sheet."""
+
+    max_bytes = MAX_MOTION_REQUEST_BYTES
+    too_large = _MOTION_TOO_LARGE
 
 
 router = APIRouter(prefix="/api/pets", tags=["pets"], route_class=_BodyLimitRoute)
@@ -183,7 +208,14 @@ def _pet_json(manifest: Any) -> dict[str, Any]:
     ``animations`` is resolved for EVERY state (a state the manifest leaves
     out already carries its fallback's row), so no client has to repeat the
     fallback table.
+
+    ``kind`` tells the two formats apart: ``"sprite"`` carries the sheet
+    fields, ``"motion"`` a ``motion`` object with a poster and one clip per
+    state (``frame_size`` 0, no animations, no sheet), so a renderer that
+    only knows sheets sees nothing it could misdraw.
     """
+    if getattr(manifest, "kind", "sprite") == "motion":
+        return _motion_pet_json(manifest)
     animations: dict[str, dict[str, Any]] = {}
     for state in PET_STATES:
         _resolved, spec = manifest.spec_for(state)
@@ -201,9 +233,47 @@ def _pet_json(manifest: Any) -> dict[str, Any]:
         "name": manifest.name,
         "description": manifest.description,
         "builtin": bool(manifest.builtin),
+        "kind": "sprite",
         "frame_size": manifest.frame_size,
         "animations": animations,
         "sheet_url": f"/api/pets/{manifest.id}/sheet.png",
+    }
+
+
+def _media_url(pet_id: str, name: str) -> str:
+    return f"/api/pets/{pet_id}/media/{name}"
+
+
+def _motion_pet_json(manifest: Any) -> dict[str, Any]:
+    """A motion pet: the poster, framing, and the clip resolved for every state."""
+    states: dict[str, dict[str, Any]] = {}
+    for state in PET_STATES:
+        resolved, spec = manifest.spec_for(state)
+        framing = spec.framing or manifest.framing
+        states[state] = {
+            "clip": spec.file,
+            "url": _media_url(manifest.id, spec.file),
+            "loop": spec.loop,
+            "max_ms": spec.max_ms,
+            "from": resolved,
+            **framing.to_json(),
+        }
+    return {
+        "id": manifest.id,
+        "name": manifest.name,
+        "description": manifest.description,
+        "builtin": False,
+        "kind": "motion",
+        "frame_size": 0,
+        "animations": {},
+        "sheet_url": "",
+        "motion": {
+            "poster_url": _media_url(manifest.id, manifest.poster),
+            "frame": manifest.frame,
+            "min_motion_px": manifest.min_motion_px,
+            **manifest.framing.to_json(),
+            "states": states,
+        },
     }
 
 
@@ -279,9 +349,48 @@ def pet_sheet(pet_id: str) -> FileResponse:
     except PetManifestError as exc:
         log.warning("pet %r sheet not served: %s", normalized, exc)
         raise HTTPException(status_code=404, detail="Unknown pet.") from exc
+    from dodaios.ui.pets.motion import MotionManifest
+
+    if isinstance(manifest, MotionManifest):
+        raise HTTPException(status_code=404, detail="This pet has no sprite sheet.")
     return FileResponse(
         str(folder / manifest.sheet),
         media_type="image/png",
+        headers={**_NOSNIFF, **(_REVALIDATE_CACHE if builtin else _IMMUTABLE_CACHE)},
+    )
+
+
+#: Media type of every file a pet may serve, by extension.
+_MEDIA_TYPES = {".png": "image/png", ".mp4": "video/mp4", ".webm": "video/webm"}
+
+
+@router.get("/{pet_id}/media/{name}", response_model=None)
+def pet_media(pet_id: str, name: str) -> FileResponse:
+    """A file of a pet: a motion pet's poster or clip, a sprite pet's sheet.
+
+    Only a name the pet's own manifest lists is served, with a fixed media
+    type and ``nosniff``; the id is shape-checked before any path is built.
+    """
+    from dodaios.ui.pets import loader
+    from dodaios.ui.pets.manifest import PetManifestError
+
+    normalized = normalize_pet_id(pet_id)
+    found = loader.find_pet_dir(normalized) if normalized else None
+    if found is None:
+        raise HTTPException(status_code=404, detail="Unknown pet.")
+    folder, builtin = found
+    try:
+        manifest = loader.read_manifest(folder, builtin=builtin)
+    except PetManifestError as exc:
+        log.warning("pet %r media not served: %s", normalized, exc)
+        raise HTTPException(status_code=404, detail="Unknown pet.") from exc
+    path = loader.media_path(folder, manifest, name)
+    media_type = _MEDIA_TYPES.get(Path(name).suffix.lower())
+    if path is None or media_type is None:
+        raise HTTPException(status_code=404, detail="Unknown file.")
+    return FileResponse(
+        str(path),
+        media_type=media_type,
         headers={**_NOSNIFF, **(_REVALIDATE_CACHE if builtin else _IMMUTABLE_CACHE)},
     )
 
@@ -354,6 +463,55 @@ async def create_pet(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     log.info("Pet %r created (%s).", created.id, created.name)
     return _pet_json(created)
+
+
+async def create_motion_pet(
+    poster: UploadFile = File(...),  # noqa: B008 — FastAPI dependency default
+    clips: list[UploadFile] = File(...),  # noqa: B008 — FastAPI dependency default
+    motions: str = Form(...),
+    name: str = Form(""),
+    description: str = Form(""),
+) -> dict[str, Any]:
+    """Create a motion pet from a poster, video clips and a state-to-clip table.
+
+    ``motions`` is JSON: ``{"motions": {state: {"clip": index, ...}}, ...}``
+    (``PetStore.add_motion``). Every refusal is a 400 with the store's own
+    user-readable sentence; the log names only the new pet's id.
+    """
+    from dodaios.ui.pets import loader
+    from dodaios.ui.pets.manifest import PetManifestError
+    from dodaios.ui.pets.motion import MAX_CLIP_BYTES, MAX_CLIPS, MAX_POSTER_UPLOAD_BYTES
+    from dodaios.ui.pets.store import PetStore
+
+    if len(clips) > MAX_CLIPS:
+        raise HTTPException(status_code=400, detail=f"A pet can use at most {MAX_CLIPS} clips.")
+    poster_bytes = await poster.read(MAX_POSTER_UPLOAD_BYTES + 1)
+    clip_bytes = [await clip.read(MAX_CLIP_BYTES + 1) for clip in clips]
+    store = PetStore(loader.custom_root())
+    try:
+        created = await asyncio.to_thread(
+            store.add_motion,
+            poster_bytes=poster_bytes,
+            clips=clip_bytes,
+            motions_json=motions,
+            name=name,
+            description=description,
+        )
+    except PetManifestError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    log.info("Motion pet %r created.", created.id)
+    return _pet_json(created)
+
+
+# Registered by hand: the motion upload needs its own, higher body ceiling,
+# and the decorator form cannot choose a route class per route.
+router.add_api_route(
+    "/motion",
+    create_motion_pet,
+    methods=["POST"],
+    status_code=201,
+    route_class_override=_MotionBodyLimitRoute,
+)
 
 
 @router.delete("/{pet_id}", openapi_extra={"x-jarvis-dangerous": True})

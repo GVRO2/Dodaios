@@ -9,10 +9,12 @@
 import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  createMotionPet,
   createPet,
   deletePet,
   fetchPets,
   selectPet,
+  type CreateMotionPetInput,
   type CreatePetInput,
   type Pet,
   type PetsState,
@@ -96,6 +98,14 @@ export function useCreatePet() {
   const invalidate = useInvalidatePets();
   return useMutation({
     mutationFn: (input: CreatePetInput) => createPet(input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useCreateMotionPet() {
+  const invalidate = useInvalidatePets();
+  return useMutation({
+    mutationFn: (input: CreateMotionPetInput) => createMotionPet(input),
     onSuccess: invalidate,
   });
 }

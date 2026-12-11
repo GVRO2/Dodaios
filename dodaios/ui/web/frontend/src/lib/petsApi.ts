@@ -12,10 +12,75 @@ export interface Pet {
   name: string;
   description: string;
   builtin: boolean;
+  /**
+   * `sprite` draws from `sheet_url`; `motion` from `motion` (a poster and
+   * video clips). Absent on an older backend, which only had sprites.
+   */
+  kind?: PetKind;
+  /** 0 for a motion pet. */
   frame_size: number;
-  /** Keyed by pet state; a custom pet may leave states out (see STATE_FALLBACKS). */
+  /** Keyed by pet state; a custom pet may leave states out (see STATE_FALLBACKS). Empty for a motion pet. */
   animations: Partial<Record<string, PetAnimation>>;
+  /** Empty for a motion pet. */
   sheet_url: string;
+  motion?: PetMotionPack;
+}
+
+export type PetKind = "sprite" | "motion";
+
+/** How a mark frames footage (`dodaios/ui/pets/motion.py`). */
+export type MotionFrame = "circle" | "rounded" | "square";
+
+/** One state's clip, already resolved through the fallback chain by the backend. */
+export interface PetMotionClip {
+  /** The clip's file name; equal names mean the same clip. */
+  clip: string;
+  url: string;
+  loop: boolean;
+  /** Cut-off of a one-shot clip; null for a loop. */
+  max_ms: number | null;
+  /** The state whose clip this is (differs from the key when it was borrowed). */
+  from: string;
+  /** Point kept in view, as fractions of width and height. */
+  focal: [number, number];
+  zoom: number;
+}
+
+/** A motion pet's media: a poster, framing, and a clip per state (`jarvis-motion/1`). */
+export interface PetMotionPack {
+  poster_url: string;
+  frame: MotionFrame;
+  /** Below this edge length a mark shows the poster instead of a clip. */
+  min_motion_px: number;
+  focal: [number, number];
+  zoom: number;
+  states: Partial<Record<string, PetMotionClip>>;
+}
+
+export type MotionPet = Pet & { kind: "motion"; motion: PetMotionPack };
+
+export function isMotionPet(pet: Pet | null | undefined): pet is MotionPet {
+  return !!pet && pet.kind === "motion" && !!pet.motion;
+}
+
+/** One state's choice in "Create from video": which uploaded clip plays, and how. */
+export interface MotionChoice {
+  clip: number;
+  loop?: boolean;
+  max_ms?: number;
+  focal?: [number, number];
+  zoom?: number;
+}
+
+export interface CreateMotionPetInput {
+  poster: Blob;
+  clips: File[];
+  motions: Partial<Record<string, MotionChoice>>;
+  name: string;
+  description: string;
+  frame?: MotionFrame;
+  focal?: [number, number];
+  zoom?: number;
 }
 
 export interface PetsState {
@@ -88,6 +153,21 @@ export function createPet(input: CreatePetInput): Promise<Pet> {
   if (input.manifest) form.append("manifest", input.manifest);
   // No content-type header: the browser writes the multipart boundary itself.
   return request<Pet>("/api/pets", { method: "POST", body: form });
+}
+
+/** Create a motion pet (`POST /api/pets/motion`): a poster, clips and the state table. */
+export function createMotionPet(input: CreateMotionPetInput): Promise<Pet> {
+  const form = new FormData();
+  form.append("poster", input.poster, "poster.png");
+  for (const clip of input.clips) form.append("clips", clip);
+  const table: Record<string, unknown> = { motions: input.motions };
+  if (input.frame) table.frame = input.frame;
+  if (input.focal) table.focal = input.focal;
+  if (input.zoom !== undefined) table.zoom = input.zoom;
+  form.append("motions", JSON.stringify(table));
+  form.append("name", input.name);
+  form.append("description", input.description);
+  return request<Pet>("/api/pets/motion", { method: "POST", body: form });
 }
 
 export function deletePet(petId: string): Promise<unknown> {
