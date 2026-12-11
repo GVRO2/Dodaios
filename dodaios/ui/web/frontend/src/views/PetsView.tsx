@@ -8,10 +8,11 @@ import { CreateMotionPetDialog } from "@/components/pets/CreateMotionPetDialog";
 import { CreatePetDialog } from "@/components/pets/CreatePetDialog";
 import { PetFigure } from "@/components/pets/PetFigure";
 import { Button } from "@/components/ui/button";
-import { pickActivePet, useDeletePet, usePets, useSelectPet } from "@/hooks/usePets";
+import { pickActivePet, useDeletePet, usePets, useSelectPet, useSetExpressiveness } from "@/hooks/usePets";
 import { useT } from "@/i18n";
 import { PET_STATES } from "@/lib/petStates";
 import { isMotionPet, type Pet, type MotionPet } from "@/lib/petsApi";
+import { EXPRESSIVENESS, isExpressiveness, type Expressiveness } from "@/lib/presence";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
 
@@ -55,6 +56,7 @@ export function PetsView() {
   const pets = usePets();
   const select = useSelectPet();
   const remove = useDeletePet();
+  const setLevel = useSetExpressiveness();
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createMotionOpen, setCreateMotionOpen] = useState(false);
@@ -64,6 +66,8 @@ export function PetsView() {
   const data = pets.data;
   // A pet that is gone (or the old "none") falls back the way the app's own marks do.
   const activePet = pickActivePet(data);
+  const savedLevel = data?.expressiveness;
+  const expressiveness: Expressiveness = isExpressiveness(savedLevel) ? savedLevel : "normal";
 
   const describe = (pet: Pet) => {
     const key = `pets.builtin.${pet.id}.description`;
@@ -123,6 +127,17 @@ export function PetsView() {
               pet={activePet}
               loading={!data}
               description={activePet ? describe(activePet) : ""}
+            />
+
+            <ExpressivenessControl
+              level={expressiveness}
+              pending={setLevel.isPending}
+              onChange={(level) =>
+                setLevel.mutate(level, {
+                  onError: (error) =>
+                    pushToast("error", t("pets.save_error").replace("{0}", (error as Error).message)),
+                })
+              }
             />
 
             <div className="mb-3 mt-8 flex items-center justify-between gap-4">
@@ -280,6 +295,51 @@ function ActivePetCard({
           {loading ? " " : pet ? pet.name : t("pets.none_name")}
         </p>
         <p className="mt-1 text-sm text-muted-foreground">{loading ? "" : description}</p>
+      </div>
+    </section>
+  );
+}
+
+/** How often the assistant's face plays gestures and idle variations (FR-16). */
+function ExpressivenessControl({
+  level,
+  pending,
+  onChange,
+}: {
+  level: Expressiveness;
+  pending: boolean;
+  onChange: (level: Expressiveness) => void;
+}) {
+  const t = useT();
+  return (
+    <section
+      data-testid="pets-expressiveness"
+      className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-border bg-card px-5 py-4"
+    >
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium text-foreground-strong">{t("pets.expressiveness.label")}</p>
+        <p className="text-sm text-muted-foreground">{t("pets.expressiveness.hint")}</p>
+      </div>
+      <div className="flex rounded-lg border border-border p-0.5" role="group" aria-label={t("pets.expressiveness.label")}>
+        {EXPRESSIVENESS.map((option) => (
+          <button
+            key={option}
+            type="button"
+            data-testid={`pets-expressiveness-${option}`}
+            aria-pressed={level === option}
+            disabled={pending}
+            onClick={() => onChange(option)}
+            className={cn(
+              "rounded-md px-3 py-1.5 text-sm transition-colors",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              level === option
+                ? "bg-accent/15 font-medium text-foreground"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {t(`pets.expressiveness.${option}`)}
+          </button>
+        ))}
       </div>
     </section>
   );

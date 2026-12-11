@@ -147,6 +147,13 @@ class ActiveBody(BaseModel):
     pet_id: str = Field(..., min_length=1, max_length=40)
 
 
+class ExpressivenessBody(BaseModel):
+    level: str = Field(..., min_length=1, max_length=16)
+
+
+EXPRESSIVENESS_LEVELS = ("calm", "normal", "lively")
+
+
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
@@ -159,6 +166,11 @@ def _ui(request: Request) -> Any | None:
 
 def _configured_pet_id(request: Request) -> str:
     return normalize_pet_id(getattr(_ui(request), "pet_id", None)) or DEFAULT_PET_ID
+
+
+def _expressiveness(request: Request) -> str:
+    level = getattr(_ui(request), "pet_expressiveness", "normal")
+    return level if level in EXPRESSIVENESS_LEVELS else "normal"
 
 
 def _config_path() -> Any:
@@ -248,22 +260,44 @@ def _media_url(pet_id: str, name: str) -> str:
 def _motion_pet_json(manifest: Any) -> dict[str, Any]:
     """A motion pet: the poster, framing, and the clip resolved for every state."""
     from dodaios.ui.pets import loader
+    from dodaios.ui.pets.motion import DEFAULT_ONE_SHOT_MAX_MS, MOTION_GESTURES
 
     found = loader.find_pet_dir(manifest.id)
     revision = (found[0] / loader.MANIFEST_NAME).stat().st_mtime_ns if found else 0
-    states: dict[str, dict[str, Any]] = {}
-    for state in PET_STATES:
-        resolved, spec = manifest.spec_for(state)
+
+    def clip_json(spec: Any, *, loop: bool, max_ms: int | None, from_state: str) -> dict[str, Any]:
         framing = spec.framing or manifest.framing
-        states[state] = {
+        return {
             "clip": spec.file,
             "label": manifest.label_for(spec.file),
             "url": f"{_media_url(manifest.id, spec.file)}?v={revision}",
-            "loop": spec.loop,
-            "max_ms": spec.max_ms,
-            "from": resolved,
+            "loop": loop,
+            "max_ms": max_ms,
+            "from": from_state,
             **framing.to_json(),
         }
+
+    states: dict[str, dict[str, Any]] = {}
+    for state in PET_STATES:
+        resolved, spec = manifest.spec_for(state)
+        states[state] = clip_json(spec, loop=spec.loop, max_ms=spec.max_ms, from_state=resolved)
+    gestures: dict[str, dict[str, Any]] = {}
+    for name in MOTION_GESTURES:
+        spec = manifest.gestures.get(name)
+        if spec is not None:
+            gestures[name] = clip_json(spec, loop=False, max_ms=spec.max_ms, from_state=name)
+    idle_variants = [
+        {
+            "clip": file,
+            "label": manifest.label_for(file),
+            "url": f"{_media_url(manifest.id, file)}?v={revision}",
+            "loop": False,
+            "max_ms": DEFAULT_ONE_SHOT_MAX_MS,
+            "from": "idle",
+            **manifest.framing.to_json(),
+        }
+        for file in manifest.idle_variants
+    ]
     return {
         "id": manifest.id,
         "name": manifest.name,
@@ -279,6 +313,8 @@ def _motion_pet_json(manifest: Any) -> dict[str, Any]:
             "min_motion_px": manifest.min_motion_px,
             **manifest.framing.to_json(),
             "states": states,
+            **({"gestures": gestures} if gestures else {}),
+            **({"idle_variants": idle_variants} if idle_variants else {}),
         },
     }
 
@@ -313,7 +349,11 @@ def list_pets(request: Request) -> dict[str, Any]:
     # An id whose folder is gone (a deleted or broken pet) and the old "none"
     # are drawn as the default pet, so the answer says the same.
     active = configured if configured in known else DEFAULT_PET_ID
-    return {"active": active, "pets": [_pet_json(m) for m in manifests]}
+    return {
+        "active": active,
+        "pets": [_pet_json(m) for m in manifests],
+        "expressiveness": _expressiveness(request),
+    }
 
 
 #: The blank sprite-sheet template "Create pet" offers for download: seven
@@ -425,6 +465,44 @@ async def put_active(body: ActiveBody, request: Request) -> dict[str, Any]:
 
     await _publish_changed(request, pet_id, source="settings")
     return {"ok": True, "active": pet_id, "persisted": persisted}
+
+
+@router.put("/expressiveness")
+async def put_expressiveness(body: ExpressivenessBody, request: Request) -> dict[str, Any]:
+    """Set how lively the assistant's face is (``[ui] pet_expressiveness``).
+
+    Every open window hears ``PetExpressivenessChanged`` and updates its
+    presence store live; the write only fixes the boot default.
+    """
+    level = body.level.strip().lower()
+    if level not in EXPRESSIVENESS_LEVELS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Unknown expressiveness {body.level!r} "
+                f"(allowed: {list(EXPRESSIVENESS_LEVELS)})"
+            ),
+        )
+
+    _set_ui_value(request, "pet_expressiveness", level)
+    persisted = False
+    try:
+        from dodaios.core import config_writer
+
+        await asyncio.to_thread(config_writer.set_pet_expressiveness, level, path=_config_path())
+        persisted = True
+    except Exception as exc:  # noqa: BLE001  # broad-except: the running app still uses the pick
+        log.warning("pet_expressiveness persist failed (kept for this run): %s", exc)
+
+    bus = getattr(request.app.state, "bus", None)
+    if bus is not None:
+        try:
+            from dodaios.core.events import PetExpressivenessChanged
+
+            await bus.publish(PetExpressivenessChanged(level=level))
+        except Exception as exc:  # noqa: BLE001  # broad-except: a bus hiccup must not fail the write
+            log.warning("PetExpressivenessChanged publish failed: %s", exc)
+    return {"ok": True, "expressiveness": level, "persisted": persisted}
 
 
 @router.post("", status_code=201)

@@ -9848,6 +9848,14 @@
       "searching": "搜索中",
       "held": "被拎着"
     },
+    "gestures": {
+      "greet": "问候",
+      "nod": "点头",
+      "celebrate": "庆祝",
+      "concern": "关切",
+      "curious": "好奇",
+      "perk": "振作"
+    },
     "builtin": {
       "gigi": {
         "description": "{name} 的幽灵，八比特高。"
@@ -9929,6 +9937,10 @@
       "poster_label": "静态图",
       "poster_hint": "在小位置和减少动态效果时显示。默认使用空闲片段的第一帧。",
       "poster_choose": "选择图片",
+      "gestures_label": "手势",
+      "gestures_hint": "可选的一次性片段，用于问候、点头和小反应。保留“借用”可复用现有动作行。",
+      "idle_variants_label": "空闲变化",
+      "idle_variants_hint": "空闲表情偶尔播放一次的片段，随后返回空闲循环。",
       "error_not_video": "请选择 MP4 或 WebM 视频。",
       "error_clip_too_big": "每个片段最大 8 MB。",
       "error_too_many": "一个宠物最多使用 10 个片段。",
@@ -9936,6 +9948,13 @@
       "error_no_idle": "请选择空闲时播放的片段。",
       "error_poster": "请选择不超过 8 MB 的 PNG、JPEG 或 WebP 图片。",
       "error_capture": "无法从空闲片段中截取静态图，请选择一张图片。"
+    },
+    "expressiveness": {
+      "label": "表现力",
+      "hint": "助手面部播放手势和空闲变化的频率。",
+      "calm": "平静",
+      "normal": "普通",
+      "lively": "活泼"
     },
     "none_name": "无"
   },

@@ -9848,6 +9848,14 @@
       "searching": "A procurar",
       "held": "A ser transportado"
     },
+    "gestures": {
+      "greet": "Saudação",
+      "nod": "Acenar",
+      "celebrate": "Celebração",
+      "concern": "Preocupação",
+      "curious": "Curiosidade",
+      "perk": "Animar"
+    },
     "builtin": {
       "gigi": {
         "description": "O fantasma de {name}, com oito bits de altura."
@@ -9929,6 +9937,10 @@
       "poster_label": "Imagem parada",
       "poster_hint": "Aparece em sítios pequenos e com movimento reduzido. Por omissão, o primeiro fotograma do clipe «Inativo».",
       "poster_choose": "Escolher imagem",
+      "gestures_label": "Gestos",
+      "gestures_hint": "Clipes opcionais de uso único para saudações, acenos e pequenas reações. Deixe um em «Emprestar» para reutilizar uma linha existente.",
+      "idle_variants_label": "Variações de inativo",
+      "idle_variants_hint": "Clipes que o rosto inativo pode tocar de vez em quando e depois voltar ao loop inativo.",
       "error_not_video": "Escolha vídeos MP4 ou WebM.",
       "error_clip_too_big": "Cada clipe pode ter no máximo 8 MB.",
       "error_too_many": "Um pet pode usar no máximo 10 clipes.",
@@ -9936,6 +9948,13 @@
       "error_no_idle": "Escolha o clipe que toca em «Inativo».",
       "error_poster": "Escolha uma imagem PNG, JPEG ou WebP de até 8 MB.",
       "error_capture": "Não foi possível tirar uma imagem do clipe «Inativo». Escolha uma imagem."
+    },
+    "expressiveness": {
+      "label": "Expressividade",
+      "hint": "Com que frequência o rosto do assistente toca gestos e variações de inativo.",
+      "calm": "Calmo",
+      "normal": "Normal",
+      "lively": "Animado"
     },
     "none_name": "Nenhum"
   },

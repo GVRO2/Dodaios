@@ -26,13 +26,15 @@ import { TasksCapturedCard } from "./reminders/TasksCapturedCard";
 import { foldReminderNotices, REMINDER_DUE_KIND, ReminderDueMessage } from "./reminders/ReminderDueMessage";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { effortLabel } from "./AgentComposer";
-import { livePetState, TurnTrace, type Decide, type TraceLook } from "./WorkTrace";
+import { liveRow, TurnTrace, type Decide, type TraceLook } from "./WorkTrace";
 import { LeadReply, OWN_BUBBLE, REPLY_PROSE } from "./LeadReply";
 import { AnswerCodingAgents } from "./AnswerCodingAgents";
 import { TypingBubble } from "./TypingBubble";
 import { PetMark } from "@/components/pets/PetMark";
 import { PetStageContext } from "@/components/pets/petStage";
+import { useTurnOutcome } from "@/components/presence/useTurnOutcome";
 import type { PetState } from "@/lib/petStates";
+import { usePresenceShown } from "@/store/presence";
 import { CallRecap } from "./CallRecap";
 import { SIDE_THREAD_STARTED, waitsInBackground, type TimelineItem, type TurnItem, type TextBlock, type UserAttachment } from "./reduce";
 import { TraceMessageLine } from "./TraceTimeline";
@@ -104,6 +106,7 @@ export function AgentTimeline({
   pictures?: PictureDisplay;
 }) {
   const t = useT();
+  const presence = usePresenceShown();
   // On the rail look an agent's answer to a working turn is a quiet line in
   // that turn's trace, so the reply stays the last thing in the chat.
   const { items: shown, messagesByTurn } = useMemo(() => {
@@ -202,10 +205,12 @@ export function AgentTimeline({
         <div className="lead-turn" data-testid="agent-turn-awaiting" data-look="lead">
           <div className="lead-face-lane" aria-hidden>
             {traceFace || traceCompanion ? (
-              <span className="lead-face" data-testid="lead-face" data-pet="working">
+              // The send is in and the turn has not started: the face works
+              // even while the presence store still reads rest.
+              <span className="lead-face" data-testid="lead-face" data-pet={presence.state === "idle" ? "working" : presence.state}>
                 {traceFace
-                  ? <PetStageContext.Provider value="working">{traceFace}</PetStageContext.Provider>
-                  : <PetMark size={32} state="working" />}
+                  ? <PetStageContext.Provider value={presence.state === "idle" ? "working" : presence.state}>{traceFace}</PetStageContext.Provider>
+                  : <PetMark size={32} reactive />}
               </span>
             ) : null}
           </div>
@@ -528,6 +533,8 @@ const Turn = memo(function Turn({ turn, assistantName, providerLabel, modelName,
   messages?: TraceMessage[];
 }) {
   const t = useT();
+  // A turn the person watched end flashes its outcome on the face once (FR-10).
+  const outcome = useTurnOutcome(turn.id, turn.status);
   const extras = useMemo(
     () => messages?.map((message) => ({ key: message.id, node: <TraceMessageLine message={message} /> })),
     [messages],
@@ -538,7 +545,7 @@ const Turn = memo(function Turn({ turn, assistantName, providerLabel, modelName,
     // person, or for an agent it sent out, is not working, so the pet waits too.
     const waiting = waitsInBackground(turn)
       || turn.blocks.some((block) => block.kind === "tool" && block.approval?.decision === null);
-    const pet: PetState = turn.status === "running" && !waiting ? livePetState(turn.blocks) : "idle";
+    const pet: PetState = outcome ?? (turn.status === "running" && !waiting ? liveRow(turn.blocks) : "idle");
     const face = traceFace
       ? <PetStageContext.Provider value={pet}>{traceFace}</PetStageContext.Provider>
       : traceCompanion ? <PetMark size={32} state={pet} /> : null;

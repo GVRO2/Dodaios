@@ -9848,6 +9848,14 @@
       "searching": "Buscando",
       "held": "En brazos"
     },
+    "gestures": {
+      "greet": "Saludo",
+      "nod": "Asentir",
+      "celebrate": "Celebración",
+      "concern": "Preocupación",
+      "curious": "Curiosidad",
+      "perk": "Espabilar"
+    },
     "builtin": {
       "gigi": {
         "description": "El fantasma de {name}, de ocho bits."
@@ -9929,6 +9937,10 @@
       "poster_label": "Imagen fija",
       "poster_hint": "Se muestra en lugares pequeños y con movimiento reducido. Por defecto, el primer fotograma del clip de «En reposo».",
       "poster_choose": "Elegir imagen",
+      "gestures_label": "Gestos",
+      "gestures_hint": "Clips opcionales de una sola vez para saludos, asentimientos y pequeñas reacciones. Deja uno en «Tomar prestado» para reutilizar una fila existente.",
+      "idle_variants_label": "Variaciones de reposo",
+      "idle_variants_hint": "Clips que el rostro de reposo puede reproducir de vez en cuando y luego volver al bucle de reposo.",
       "error_not_video": "Elige videos MP4 o WebM.",
       "error_clip_too_big": "Cada clip puede pesar como máximo 8 MB.",
       "error_too_many": "Una mascota puede usar como máximo 10 clips.",
@@ -9936,6 +9948,13 @@
       "error_no_idle": "Elige el clip que se reproduce en «En reposo».",
       "error_poster": "Elige una imagen PNG, JPEG o WebP de hasta 8 MB.",
       "error_capture": "No se pudo tomar una imagen del clip de «En reposo». Elige una imagen."
+    },
+    "expressiveness": {
+      "label": "Expresividad",
+      "hint": "Con qué frecuencia el rostro del asistente juega gestos y variaciones de reposo.",
+      "calm": "Tranquilo",
+      "normal": "Normal",
+      "lively": "Animado"
     },
     "none_name": "Ninguna"
   },

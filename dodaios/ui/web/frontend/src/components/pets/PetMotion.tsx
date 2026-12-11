@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { useReducedMotion } from "framer-motion";
 
 import { useOnScreen } from "@/components/pets/PetSprite";
-import { framingStyle, resolveMotionPlan } from "@/lib/petMotion";
+import { framingStyle, resolveGesturePlan, resolveMotionPlan } from "@/lib/petMotion";
 import type { PetState } from "@/lib/petStates";
+import type { Gesture } from "@/lib/presence";
 import type { MotionPet } from "@/lib/petsApi";
 import { cn } from "@/lib/utils";
 
@@ -27,6 +28,8 @@ const FRAME_CLASS = {
  *   load, so a stale clip never plays over the latest state.
  * - A one-shot clip stops at its end or its `max_ms` cut-off and hands over
  *   to the pack's `idle` clip until the state changes.
+ * - A gesture with its own clip plays that clip once instead of the state's;
+ *   when it ends (or the pet has no such clip) the state's plan shows.
  * - A poster that cannot load leaves the pet's initial in the frame, never a
  *   broken image.
  *
@@ -35,12 +38,16 @@ const FRAME_CLASS = {
 export function PetMotion({
   pet,
   state,
+  gesture = null,
+  gestureKey = 0,
   px,
   label,
   className,
 }: {
   pet: MotionPet;
   state: PetState;
+  gesture?: Gesture | null;
+  gestureKey?: number;
   /** Edge length in CSS pixels. */
   px: number;
   /** Accessible name; decorative without one. */
@@ -54,12 +61,16 @@ export function PetMotion({
   const [posterBroken, setPosterBroken] = useState(false);
   // The state whose one-shot clip already ran out (null while none has).
   const [spent, setSpent] = useState<PetState | null>(null);
+  // The gesture run (by key) whose clip already ran out.
+  const [gestureSpent, setGestureSpent] = useState(-1);
 
   const pack = pet.motion;
   const options = { px, reduced, failed };
-  let plan = resolveMotionPlan(pack, state, options);
-  const oneShotDone = plan.kind === "clip" && !plan.loop && spent === state;
+  const gesturePlan = gesture && gestureSpent !== gestureKey ? resolveGesturePlan(pack, gesture, gestureKey, options) : null;
+  let plan = gesturePlan ?? resolveMotionPlan(pack, state, options);
+  const oneShotDone = !gesturePlan && plan.kind === "clip" && !plan.loop && spent === state;
   if (oneShotDone) plan = resolveMotionPlan(pack, "idle", options);
+  const ending = () => (gesturePlan ? setGestureSpent(gestureKey) : setSpent(state));
 
   // Leaving the state forgets that its one-shot ran, so the next time the
   // state comes round the clip plays again.
@@ -79,11 +90,12 @@ export function PetMotion({
 
   // The one-shot cut-off: a clip longer than its declared maximum is ended
   // here even if the media never reports its end.
+  const playingGesture = gesturePlan !== null;
   useEffect(() => {
     if (!playing || maxMs === null) return;
-    const timer = window.setTimeout(() => setSpent(state), maxMs);
+    const timer = window.setTimeout(() => (playingGesture ? setGestureSpent(gestureKey) : setSpent(state)), maxMs);
     return () => window.clearTimeout(timer);
-  }, [playing, maxMs, state, clipUrl]);
+  }, [playing, maxMs, state, clipUrl, playingGesture, gestureKey]);
 
   const frameClass = FRAME_CLASS[pack.frame] ?? FRAME_CLASS.circle;
   const mediaClass = "absolute inset-0 h-full w-full object-cover";
@@ -98,6 +110,7 @@ export function PetMotion({
       data-testid="pet-motion"
       data-pet={pet.id}
       data-state={state}
+      data-gesture={gesturePlan ? gesture ?? undefined : undefined}
       data-plan={plan.kind}
       data-reason={plan.kind === "poster" ? plan.reason : undefined}
       className={cn("relative shrink-0 overflow-hidden bg-secondary", frameClass, className)}
@@ -128,7 +141,7 @@ export function PetMotion({
       {playing && plan.kind === "clip" && (
         <video
           // A new state or clip remounts the element, which aborts the old load.
-          key={`${state}:${plan.url}:${oneShotDone ? "after" : "now"}`}
+          key={gesturePlan ? `gesture:${gestureKey}:${plan.url}` : `${state}:${plan.url}:${oneShotDone ? "after" : "now"}`}
           src={plan.url}
           aria-hidden
           muted
@@ -143,7 +156,7 @@ export function PetMotion({
           className={mediaClass}
           style={framingStyle(plan.framing)}
           onEnded={() => {
-            if (!plan.loop) setSpent(state);
+            if (!plan.loop) ending();
           }}
           onError={() => {
             const url = plan.url;

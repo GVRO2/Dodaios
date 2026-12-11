@@ -9848,6 +9848,14 @@
       "searching": "Sucht",
       "held": "Wird getragen"
     },
+    "gestures": {
+      "greet": "Gruß",
+      "nod": "Nicken",
+      "celebrate": "Feier",
+      "concern": "Sorge",
+      "curious": "Neugier",
+      "perk": "Wachsam"
+    },
     "builtin": {
       "gigi": {
         "description": "Der Geist von {name}, acht Bit groß."
@@ -9929,6 +9937,10 @@
       "poster_label": "Standbild",
       "poster_hint": "Erscheint an kleinen Stellen und bei reduzierter Bewegung. Standardmäßig das erste Bild des Clips für „Wartet“.",
       "poster_choose": "Bild wählen",
+      "gestures_label": "Gesten",
+      "gestures_hint": "Optionale Einmal-Clips für Grüße, Nicken und kleine Reaktionen. Bei „Übernehmen“ bleibt die vorhandene Zeile.",
+      "idle_variants_label": "Idle-Varianten",
+      "idle_variants_hint": "Clips, die das Idle-Gesicht gelegentlich einmal abspielen kann, bevor es zum Idle-Loop zurückkehrt.",
       "error_not_video": "Wähle MP4- oder WebM-Videos.",
       "error_clip_too_big": "Jeder Clip darf höchstens 8 MB groß sein.",
       "error_too_many": "Ein Haustier kann höchstens 10 Clips nutzen.",
@@ -9936,6 +9948,13 @@
       "error_no_idle": "Wähle den Clip für „Wartet“.",
       "error_poster": "Wähle ein PNG-, JPEG- oder WebP-Bild bis 8 MB.",
       "error_capture": "Aus dem Clip für „Wartet“ konnte kein Standbild erstellt werden. Wähle stattdessen ein Bild."
+    },
+    "expressiveness": {
+      "label": "Lebhaftigkeit",
+      "hint": "Wie oft das Gesicht des Assistenten Gesten und Idle-Variationen spielt.",
+      "calm": "Ruhig",
+      "normal": "Normal",
+      "lively": "Lebhaft"
     },
     "none_name": "Keines"
   },
