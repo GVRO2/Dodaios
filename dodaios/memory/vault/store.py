@@ -24,6 +24,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from dodaios.memory.vault import export_hook
 from dodaios.memory.vault.models import (
     KINDS,
     ORIGINS,
@@ -888,6 +889,7 @@ class MemoryVault:
             "INSERT INTO audit(at, action, memory_id, detail) VALUES (?, ?, ?, ?)",
             (self.now(), action, memory_id, json.dumps(detail, ensure_ascii=False)),
         )
+        export_hook.notify_vault_changed(self.path)
 
     def _row_to_memory(self, row: sqlite3.Row) -> Memory:
         return memory_from_row(self._db, row)
