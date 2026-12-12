@@ -43,7 +43,7 @@ def _run_export(data_dir: Path) -> None:
         )
         if report.get("status") not in ("ok", "degraded"):
             log.warning("shared memory export finished degraded: %s", report.get("error"))
-    except Exception:
+    except Exception:  # broad-except: best-effort background export must never break the vault write path
         log.exception("shared memory export failed")
 
 
