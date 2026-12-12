@@ -1519,6 +1519,9 @@ class UIConfig(BaseModel):
     # How lively the assistant's face is (docs/features/assistant-presence/spec.md FR-16):
     # "calm" plays turn outcomes only, "normal" the default rhythm, "lively" more idle variants.
     pet_expressiveness: Literal["calm", "normal", "lively"] = "normal"
+    # Show the active pet's face as the running app's icon (taskbar/Dock, title bar, tray);
+    # read by dodaios/ui/app_icon.py (docs/pets.md, "The app icon").
+    pet_app_icon: bool = False
     # In-app look where the voice orb sits (docs/looks.md): "orb" or a look id; a missing look falls
     # back to the orb.
     look_id: str = ORB_LOOK_ID

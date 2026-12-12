@@ -5,10 +5,11 @@ import { Check, Clapperboard, Loader2, PawPrint, Plus, Pencil, Trash2 } from "lu
 
 import { PageHeader } from "@/components/layout/PageHeader";
 import { CreateMotionPetDialog } from "@/components/pets/CreateMotionPetDialog";
+import { AppIconControl } from "@/components/pets/AppIconControl";
 import { CreatePetDialog } from "@/components/pets/CreatePetDialog";
 import { PetFigure } from "@/components/pets/PetFigure";
 import { Button } from "@/components/ui/button";
-import { pickActivePet, useDeletePet, usePets, useSelectPet, useSetExpressiveness } from "@/hooks/usePets";
+import { pickActivePet, useDeletePet, usePets, useSelectPet, useSetExpressiveness, useSetPetAppIcon } from "@/hooks/usePets";
 import { useT } from "@/i18n";
 import { PET_STATES } from "@/lib/petStates";
 import { isMotionPet, type Pet, type MotionPet } from "@/lib/petsApi";
@@ -57,6 +58,7 @@ export function PetsView() {
   const select = useSelectPet();
   const remove = useDeletePet();
   const setLevel = useSetExpressiveness();
+  const setAppIcon = useSetPetAppIcon();
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createMotionOpen, setCreateMotionOpen] = useState(false);
@@ -134,6 +136,17 @@ export function PetsView() {
               pending={setLevel.isPending}
               onChange={(level) =>
                 setLevel.mutate(level, {
+                  onError: (error) =>
+                    pushToast("error", t("pets.save_error").replace("{0}", (error as Error).message)),
+                })
+              }
+            />
+
+            <AppIconControl
+              enabled={Boolean(data?.app_icon)}
+              pending={setAppIcon.isPending}
+              onChange={(enabled) =>
+                setAppIcon.mutate(enabled, {
                   onError: (error) =>
                     pushToast("error", t("pets.save_error").replace("{0}", (error as Error).message)),
                 })

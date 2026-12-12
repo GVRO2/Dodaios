@@ -9949,6 +9949,10 @@
       "error_poster": "Escolha uma imagem PNG, JPEG ou WebP de até 8 MB.",
       "error_capture": "Não foi possível tirar uma imagem do clipe «Inativo». Escolha uma imagem."
     },
+    "app_icon": {
+      "label": "Usar como ícone do app",
+      "hint": "Mostra o rosto do assistente na barra de tarefas ou no Dock, na barra de título e na bandeja."
+    },
     "expressiveness": {
       "label": "Expressividade",
       "hint": "Com que frequência o rosto do assistente toca gestos e variações de inativo.",

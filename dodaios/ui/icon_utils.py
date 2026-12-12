@@ -36,6 +36,7 @@ from dodaios.desktop_shell.icon_utils import (
     set_window_icon_for_pid,
     set_window_relaunch_properties,
 )
+from dodaios.ui.app_icon import window_icon_path
 
 __all__ = [
     "APP_DISPLAY_NAME",
@@ -66,4 +67,5 @@ __all__ = [
     "set_window_icon_by_title",
     "set_window_icon_for_pid",
     "set_window_relaunch_properties",
+    "window_icon_path",
 ]

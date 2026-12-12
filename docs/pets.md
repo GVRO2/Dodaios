@@ -226,6 +226,29 @@ as sent (the app has no video encoder), then only ever served with its
 fixed media type and `nosniff`; the poster is decoded (PNG, JPEG or WebP,
 EXIF-rotated) and re-encoded as PNG.
 
+## The app icon
+
+With **Use as app icon** on (My Pets, `[ui] pet_app_icon`), the running app
+shows the active pet's face where it would show the product icon: the
+taskbar or Dock button, the title bars and the tray at rest.
+
+- **The picture.** A motion pet gives its poster, cropped the way the marks
+  crop it (cover, then the pet's zoom around its focal point) and cut to its
+  frame; a sprite pet gives its first idle cell, enlarged with hard pixel
+  edges. `dodaios/ui/pets/app_icon.py` draws it once into
+  `<DATA_DIR>/app-icon/<id>-<digest>.ico` and `.png`; the digest covers
+  `pet.json` and the source image, so an edited pet gets a new file.
+- **Where it applies.** `dodaios/ui/app_icon.py` chooses between
+  the pet and the product icon. Changing the setting, the active pet or the
+  active pet's poster re-applies it at once: on Windows through each window's
+  relaunch icon (the taskbar button), on macOS through the Dock icon, and the
+  tray everywhere. A Linux window manager reads a window's icon when the
+  window is created, so the title bar there follows at the next start.
+- **What keeps the product icon.** The Start-Menu, desktop and `.desktop`
+  entries and the branded launcher belong to the installation, not to the
+  person's pet. A dev or other secondary instance keeps its own icon, since
+  that icon is how the two apps are told apart.
+
 ## Adding a pet
 
 - **From video:** Settings → My Pets → Create from video. Add clips, frame
@@ -254,6 +277,7 @@ EXIF-rotated) and re-encoded as PNG.
 | Key | Default | Meaning |
 |---|---|---|
 | `[ui] pet_id` | `gigi` | The active pet (built-in id or `u…` id) |
+| `[ui] pet_app_icon` | `false` | Show the active pet's face as the running app's icon (see "The app icon") |
 
 The removed desktop pet's keys (`[ui] pet_scale`, `pet_bubble`,
 `pet_strip_always`, `orb_mascot_path`, `[trigger] hotkey_pet_toggle`) still
@@ -268,6 +292,7 @@ load from an old `jarvis.toml` and are ignored.
 | `GET /api/pets/{id}/media/{name}` | A file the pet's manifest lists (a motion pet's poster and clips, a sprite's sheets); anything else is 404 |
 | `POST /api/pets/motion` | multipart: `poster` (image), `clips` (repeated, MP4/WebM), `motions` (JSON `{motions: {<state>: {clip: <index>, loop?, max_ms?, focal?, zoom?}}, frame?, focal?, zoom?, min_motion_px?}`), `name`, `description` → the new pet; body capped at 48 MB |
 | `GET /api/pets/template.png` | The empty sprite-sheet template (48 px cells, rows in state order) |
+| `PUT /api/pets/app-icon` | `{enabled}` → saves `[ui] pet_app_icon` and puts the icon on the open windows and the tray; 409 on a dev instance |
 | `PUT /api/pets/active` | `{pet_id}` → saves `[ui] pet_id`, publishes `PetChanged`; `"none"` is refused; 409 on a dev instance (both instances share one `jarvis.toml`) |
 | `POST /api/pets` | multipart: `sheet` (PNG), `name`, `description`, optional `manifest` (JSON), optional `frame_size` → the new pet |
 | `DELETE /api/pets/{id}` | user-created pets only; deleting the active pet makes the default pet active |

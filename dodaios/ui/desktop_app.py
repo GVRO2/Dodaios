@@ -4324,13 +4324,13 @@ class DesktopApp:
         self._register_native_drop(window)
         try:
             from dodaios.ui.icon_utils import (  # noqa: PLC0415
-                project_icon_path,
                 set_window_icon_by_title,
+                window_icon_path,
             )
 
             # By TITLE, never by PID: with two windows the PID heuristic
             # ("largest window of the process") is ambiguous.
-            set_window_icon_by_title(self._detached_title(view), project_icon_path())
+            set_window_icon_by_title(self._detached_title(view), window_icon_path())
         except Exception:  # noqa: BLE001, S110
             # Cosmetic and Win32-only — the window works with the default icon.
             pass
@@ -4507,11 +4507,11 @@ class DesktopApp:
             return
         try:
             from dodaios.ui.icon_utils import (  # noqa: PLC0415
-                project_icon_path,
                 set_window_icon_by_title,
+                window_icon_path,
             )
 
-            set_window_icon_by_title(WINDOW_TITLE, project_icon_path())
+            set_window_icon_by_title(WINDOW_TITLE, window_icon_path())
         except Exception:  # noqa: BLE001, S110
             # Cosmetic; see _inject_into_secondary.
             pass
@@ -4580,11 +4580,11 @@ class DesktopApp:
 
         try:
             from dodaios.ui.icon_utils import (
-                project_icon_path,
                 set_window_icon_by_title,
+                window_icon_path,
             )
 
-            set_window_icon_by_title(WINDOW_TITLE, project_icon_path())
+            set_window_icon_by_title(WINDOW_TITLE, window_icon_path())
         except Exception:  # noqa: BLE001, S110
             # Window-icon polish is cosmetic and Win32-only; the app works
             # identically with the default icon.
@@ -5215,9 +5215,9 @@ class DesktopApp:
         if sys.platform == "win32":
             return None
         try:
-            from dodaios.assets import bundled_app_icon_png
+            from dodaios.ui.app_icon import window_icon_png
 
-            png = bundled_app_icon_png()
+            png = window_icon_png()
         except Exception as exc:  # noqa: BLE001 — icon is cosmetic, never blocks the window
             from loguru import logger
 
@@ -5241,19 +5241,19 @@ class DesktopApp:
             return
 
         from dodaios.ui.icon_utils import (
-            project_icon_path,
             set_window_icon_by_title,
             set_window_icon_for_pid,
+            window_icon_path,
         )
-
-        ico = project_icon_path()
-        if not ico.is_file():
-            return
 
         own_pid = os.getpid()
 
         def _poll() -> None:
             from loguru import logger
+
+            ico = window_icon_path()  # here, off the boot path: a pet face may be drawn once
+            if not ico.is_file():
+                return
 
             # 30s window (was 5s): a voice-loaded boot delays the WebView2 host
             # window past the old 5s deadline, so the icon was never set and the

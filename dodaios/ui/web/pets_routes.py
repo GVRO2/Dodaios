@@ -14,6 +14,8 @@ Endpoints (mounted by the WebServer in ``_build_app()``):
                                          motion pet's poster and clips).
     PUT    /api/pets/active            → pick the active pet; saved to
                                          ``[ui] pet_id``.
+    PUT    /api/pets/app-icon          → show the active pet's face as the
+                                         app icon; saved to ``[ui] pet_app_icon``.
     POST   /api/pets                   → create a pet from an uploaded sheet.
     POST   /api/pets/motion            → create a motion pet from a poster,
                                          clips and a state-to-clip table.
@@ -151,6 +153,10 @@ class ExpressivenessBody(BaseModel):
     level: str = Field(..., min_length=1, max_length=16)
 
 
+class AppIconBody(BaseModel):
+    enabled: bool
+
+
 EXPRESSIVENESS_LEVELS = ("calm", "normal", "lively")
 
 
@@ -171,6 +177,22 @@ def _configured_pet_id(request: Request) -> str:
 def _expressiveness(request: Request) -> str:
     level = getattr(_ui(request), "pet_expressiveness", "normal")
     return level if level in EXPRESSIVENESS_LEVELS else "normal"
+
+
+def _app_icon_on(request: Request) -> bool:
+    return bool(getattr(_ui(request), "pet_app_icon", False))
+
+
+async def _refresh_app_icon(request: Request) -> None:
+    """Put the app icon the current choice asks for on the open windows."""
+    try:
+        from dodaios.ui.app_icon import refresh_app_icon
+
+        await asyncio.to_thread(
+            refresh_app_icon, enabled=_app_icon_on(request), pet_id=_configured_pet_id(request)
+        )
+    except Exception as exc:  # noqa: BLE001  # broad-except: the icon is cosmetic; logged
+        log.warning("App icon refresh failed: %s", exc)
 
 
 def _config_path() -> Any:
@@ -320,6 +342,8 @@ def _motion_pet_json(manifest: Any) -> dict[str, Any]:
 
 
 async def _publish_changed(request: Request, pet_id: str, *, source: str) -> None:
+    if _app_icon_on(request):
+        await _refresh_app_icon(request)
     bus = getattr(request.app.state, "bus", None)
     if bus is None:
         return
@@ -353,6 +377,7 @@ def list_pets(request: Request) -> dict[str, Any]:
         "active": active,
         "pets": [_pet_json(m) for m in manifests],
         "expressiveness": _expressiveness(request),
+        "app_icon": _app_icon_on(request),
     }
 
 
@@ -503,6 +528,27 @@ async def put_expressiveness(body: ExpressivenessBody, request: Request) -> dict
         except Exception as exc:  # noqa: BLE001  # broad-except: a bus hiccup must not fail the write
             log.warning("PetExpressivenessChanged publish failed: %s", exc)
     return {"ok": True, "expressiveness": level, "persisted": persisted}
+
+
+@router.put("/app-icon")
+async def put_app_icon(body: AppIconBody, request: Request) -> dict[str, Any]:
+    """Show the active pet's face as the app icon, or the product icon again.
+
+    Saved to ``[ui] pet_app_icon`` and applied to the open windows and the tray
+    at once. The setting is shared by both instances, so a dev instance refuses.
+    """
+    _refuse_on_secondary_instance()
+    _set_ui_value(request, "pet_app_icon", body.enabled)
+    persisted = False
+    try:
+        from dodaios.core import config_writer
+
+        await asyncio.to_thread(config_writer.set_pet_app_icon, body.enabled, path=_config_path())
+        persisted = True
+    except Exception as exc:  # noqa: BLE001  # broad-except: the running app still uses the pick
+        log.warning("pet_app_icon persist failed (kept for this run): %s", exc)
+    await _refresh_app_icon(request)
+    return {"ok": True, "app_icon": body.enabled, "persisted": persisted}
 
 
 @router.post("", status_code=201)

@@ -9949,6 +9949,10 @@
       "error_poster": "Wähle ein PNG-, JPEG- oder WebP-Bild bis 8 MB.",
       "error_capture": "Aus dem Clip für „Wartet“ konnte kein Standbild erstellt werden. Wähle stattdessen ein Bild."
     },
+    "app_icon": {
+      "label": "Als App-Symbol verwenden",
+      "hint": "Zeigt das Gesicht des Assistenten in der Taskleiste oder im Dock, in der Titelleiste und im Infobereich."
+    },
     "expressiveness": {
       "label": "Lebhaftigkeit",
       "hint": "Wie oft das Gesicht des Assistenten Gesten und Idle-Variationen spielt.",

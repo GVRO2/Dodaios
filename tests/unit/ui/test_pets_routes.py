@@ -119,9 +119,10 @@ def _upload(env: SimpleNamespace, **fields: str) -> Any:
 
 def test_list_returns_the_active_pet_and_every_pet(env) -> None:
     body = env.client.get("/api/pets").json()
-    assert set(body) == {"active", "pets", "expressiveness"}  # no desktop settings any more
+    assert set(body) == {"active", "pets", "expressiveness", "app_icon"}  # no desktop settings
     assert body["active"] == DEFAULT_PET_ID
     assert body["expressiveness"] == "normal"
+    assert body["app_icon"] is False
     ids = [p["id"] for p in body["pets"]]
     assert ids[0] == DEFAULT_PET_ID  # the default pet leads
     assert "miso" in ids
@@ -209,6 +210,48 @@ def test_a_dev_instance_does_not_change_the_shared_pet(env, monkeypatch) -> None
     monkeypatch.setenv("JARVIS_INSTANCE", "dev")
     assert env.client.put("/api/pets/active", json={"pet_id": "miso"}).status_code == 409
     assert "pet_id" not in _toml_ui(env)
+
+
+# ---------------------------------------------------------------------------
+# PUT /app-icon
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def icon_refreshes(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
+    """Record what the routes ask the desktop shell to show, instead of touching windows."""
+    from dodaios.ui import app_icon
+
+    calls: list[dict] = []
+    monkeypatch.setattr(app_icon, "refresh_app_icon", lambda **kw: calls.append(kw))
+    return calls
+
+
+def test_put_app_icon_saves_and_applies(env, icon_refreshes) -> None:
+    r = env.client.put("/api/pets/app-icon", json={"enabled": True})
+    assert r.status_code == 200
+    assert r.json() == {"ok": True, "app_icon": True, "persisted": True}
+    assert _toml_ui(env)["pet_app_icon"] is True
+    assert env.client.get("/api/pets").json()["app_icon"] is True
+    assert icon_refreshes == [{"enabled": True, "pet_id": DEFAULT_PET_ID}]
+
+
+def test_changing_the_pet_reapplies_the_icon_only_when_it_is_on(env, icon_refreshes) -> None:
+    env.client.put("/api/pets/active", json={"pet_id": "miso"})
+    assert icon_refreshes == []
+    env.client.put("/api/pets/app-icon", json={"enabled": True})
+    env.client.put("/api/pets/active", json={"pet_id": DEFAULT_PET_ID})
+    assert icon_refreshes[-1] == {"enabled": True, "pet_id": DEFAULT_PET_ID}
+    assert len(icon_refreshes) == 2
+
+
+def test_a_dev_instance_does_not_change_the_shared_app_icon(
+    env, monkeypatch, icon_refreshes
+) -> None:
+    monkeypatch.setenv("JARVIS_INSTANCE", "dev")
+    assert env.client.put("/api/pets/app-icon", json={"enabled": True}).status_code == 409
+    assert "pet_app_icon" not in _toml_ui(env)
+    assert icon_refreshes == []
 
 
 # ---------------------------------------------------------------------------

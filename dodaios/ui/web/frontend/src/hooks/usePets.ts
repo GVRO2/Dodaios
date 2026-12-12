@@ -14,6 +14,7 @@ import {
   deletePet,
   fetchPets,
   selectPet,
+  setPetAppIcon,
   setPetExpressiveness,
   updateMotionPet,
   type CreateMotionPetInput,
@@ -103,6 +104,16 @@ export function useSetExpressiveness() {
   return useMutation({
     mutationFn: setPetExpressiveness,
     onMutate: (level: string) => patch({ expressiveness: level }),
+    onSettled: invalidate,
+  });
+}
+
+export function useSetPetAppIcon() {
+  const invalidate = useInvalidatePets();
+  const patch = usePatchPets();
+  return useMutation({
+    mutationFn: setPetAppIcon,
+    onMutate: (enabled: boolean) => patch({ app_icon: enabled }),
     onSettled: invalidate,
   });
 }

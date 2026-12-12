@@ -33,6 +33,7 @@ function stubServer({ active = "gigi", expressiveness = "normal" }: { active?: s
   const state = {
     active,
     expressiveness,
+    app_icon: false,
     pets: [pet("gigi", "Gigi", true), pet("miso", "Miso", true), pet("u0123456789abcdef", "Pixel", false)],
   };
   const calls: Call[] = [];
@@ -59,6 +60,10 @@ function stubServer({ active = "gigi", expressiveness = "normal" }: { active?: s
       if (url === "/api/pets/expressiveness" && method === "PUT") {
         state.expressiveness = String((body as { level: string }).level);
         return json({ ok: true, expressiveness: state.expressiveness, persisted: true });
+      }
+      if (url === "/api/pets/app-icon" && method === "PUT") {
+        state.app_icon = Boolean((body as { enabled: boolean }).enabled);
+        return json({ ok: true, app_icon: state.app_icon, persisted: true });
       }
       if (url.startsWith("/api/pets/u") && method === "DELETE") {
         state.pets = state.pets.filter((p) => url !== `/api/pets/${p.id}`);
@@ -172,6 +177,23 @@ describe("PetsView", () => {
     );
     await waitFor(() =>
       expect(screen.getByTestId("pets-expressiveness-lively").getAttribute("aria-pressed")).toBe("true"),
+    );
+  });
+
+  it("turns the pet's face into the app icon through its own endpoint", async () => {
+    const { calls } = stubServer();
+    renderView();
+
+    await screen.findByTestId("pets-grid");
+    const toggle = await screen.findByTestId("pets-app-icon-switch");
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(toggle);
+
+    await waitFor(() =>
+      expect(calls).toContainEqual({ method: "PUT", url: "/api/pets/app-icon", body: { enabled: true } }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("pets-app-icon-switch").getAttribute("aria-checked")).toBe("true"),
     );
   });
 

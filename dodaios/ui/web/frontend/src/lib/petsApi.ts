@@ -123,6 +123,8 @@ export interface PetsState {
   pets: Pet[];
   /** How lively the assistant's face is (`lib/presence` Expressiveness); absent on an older backend. */
   expressiveness?: string;
+  /** The active pet's face is the app icon (`[ui] pet_app_icon`); absent on an older backend. */
+  app_icon?: boolean;
 }
 
 export interface CreatePetInput {
@@ -182,6 +184,10 @@ export function selectPet(petId: string): Promise<unknown> {
 
 export function setPetExpressiveness(level: string): Promise<unknown> {
   return putJson("/api/pets/expressiveness", { level });
+}
+
+export function setPetAppIcon(enabled: boolean): Promise<unknown> {
+  return putJson("/api/pets/app-icon", { enabled });
 }
 
 export function createPet(input: CreatePetInput): Promise<Pet> {

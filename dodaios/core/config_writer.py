@@ -3782,6 +3782,7 @@ def _set_user_env_var_winreg(name: str, value: str) -> None:
 # ratchet); re-exported so existing ``config_writer.set_*`` callers keep working.
 from dodaios.core.appearance_writer import (  # noqa: E402, F401
     set_look_id,
+    set_pet_app_icon,
     set_pet_expressiveness,
     set_pet_id,
 )

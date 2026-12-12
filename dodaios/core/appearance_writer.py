@@ -1,4 +1,4 @@
-"""Runtime writes for the ``[ui]`` appearance picks: pet, look, expressiveness.
+"""Runtime writes for the ``[ui]`` appearance picks: pet, look, expressiveness, app icon.
 
 Split out of ``config_writer`` along the appearance seam so that module stops
 growing (the file-size ratchet). ``config_writer`` re-exports these names, so
@@ -40,6 +40,17 @@ def set_pet_expressiveness(level: str, *, path: Path = DEFAULT_CONFIG_FILE) -> N
     from dodaios.core.config_writer import _patch_table  # noqa: PLC0415
 
     _patch_table(path, "ui", "pet_expressiveness", level)
+
+
+def set_pet_app_icon(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
+    """Persist ``[ui] pet_app_icon`` (the active pet's face as the app icon).
+
+    The open windows switch through ``dodaios.ui.app_icon``; this
+    write fixes the choice for the next start.
+    """
+    from dodaios.core.config_writer import _patch_table  # noqa: PLC0415
+
+    _patch_table(path, "ui", "pet_app_icon", bool(enabled))
 
 
 def set_look_id(look_id: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
