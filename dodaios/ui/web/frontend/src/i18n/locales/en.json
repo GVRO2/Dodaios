@@ -9949,6 +9949,10 @@
       "error_poster": "Choose a PNG, JPEG or WebP image up to 8 MB.",
       "error_capture": "Could not take a still from the idle clip. Choose an image instead."
     },
+    "app_icon": {
+      "label": "Use as app icon",
+      "hint": "Show the assistant's face on the taskbar or Dock, the title bar and the tray."
+    },
     "expressiveness": {
       "label": "Expressiveness",
       "hint": "How often the assistant's face plays gestures and idle variations.",

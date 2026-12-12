@@ -9949,6 +9949,10 @@
       "error_poster": "请选择不超过 8 MB 的 PNG、JPEG 或 WebP 图片。",
       "error_capture": "无法从空闲片段中截取静态图，请选择一张图片。"
     },
+    "app_icon": {
+      "label": "用作应用图标",
+      "hint": "在任务栏或程序坞、标题栏和托盘中显示助手的脸。"
+    },
     "expressiveness": {
       "label": "表现力",
       "hint": "助手面部播放手势和空闲变化的频率。",

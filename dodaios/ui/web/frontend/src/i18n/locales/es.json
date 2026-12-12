@@ -9949,6 +9949,10 @@
       "error_poster": "Elige una imagen PNG, JPEG o WebP de hasta 8 MB.",
       "error_capture": "No se pudo tomar una imagen del clip de «En reposo». Elige una imagen."
     },
+    "app_icon": {
+      "label": "Usar como icono de la app",
+      "hint": "Muestra la cara del asistente en la barra de tareas o el Dock, la barra de título y la bandeja."
+    },
     "expressiveness": {
       "label": "Expresividad",
       "hint": "Con qué frecuencia el rostro del asistente juega gestos y variaciones de reposo.",
