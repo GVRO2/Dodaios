@@ -103,7 +103,7 @@ to providers B and C
 **When** the limit card appears
 **Then** step 1 shows, in this order: provider A and its model marked as spent with the return time,
 and the "wait for it to come back" choice marked as recommended; for a Devin thread only, the
-auto-retry choice right under it ([devin-queue-auto-retry](../devin-queue-auto-retry/spec.md));
+auto-retry choice right under it (defined by the devin-queue-auto-retry spec);
 providers B and C; and "No, leave it stopped" last. No model is asked yet.
 
 ### AC-02 (US-02) — happy: allowance and return time per provider
