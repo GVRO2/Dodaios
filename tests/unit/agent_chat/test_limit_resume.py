@@ -447,3 +447,36 @@ def test_an_account_wide_limit_offers_no_same_provider_models(
     )
 
     assert [(a["provider"], a["model"]) for a in alts] == [("openai-codex", "gpt-6-sol")]
+
+
+def test_another_brand_is_offered_the_peer_model_not_its_top(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GPT Sol out of allowance: Claude's offer is Opus, its peer, not Fable,
+    though Fable heads Claude's chain."""
+    from types import SimpleNamespace
+
+    from dodaios.agent_chat import model_fallback as mf
+
+    own = _fake_row("openai-codex", "codex-cli", "codex")
+    claude = _fake_row("claude-cli", "claude-cli", "claude")
+    monkeypatch.setattr(limit_resume.catalog, "provider_row", lambda pid: own)
+    monkeypatch.setattr(limit_resume.catalog, "cli_rows", lambda: (claude,))
+    monkeypatch.setattr(limit_resume.catalog, "offers", lambda *a: True)
+    monkeypatch.setattr(sh, "get_seat_health", lambda: sh.SeatHealth())
+    monkeypatch.setattr(
+        limit_resume, "_offered_ids",
+        lambda session, row: ("claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"),
+    )
+    monkeypatch.setattr(
+        mf, "chain_for",
+        lambda runner: ("claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"),
+    )
+    monkeypatch.setattr(mf, "limited_until", lambda *a: None)
+
+    alts = limit_resume._alternatives(
+        SimpleNamespace(cwd="", account_id=""), "codex-cli", "openai-codex", "gpt-6-sol",  # type: ignore[arg-type]
+        mf.LimitHit(kind="usage"), "",
+    )
+
+    assert [(a["provider"], a["model"]) for a in alts] == [("claude-cli", "claude-opus-5-5")]
