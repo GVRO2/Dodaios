@@ -238,15 +238,23 @@ taskbar or Dock button, the title bars and the tray at rest.
   edges. `dodaios/ui/pets/app_icon.py` draws it once into
   `<DATA_DIR>/app-icon/<id>-<digest>.ico` and `.png`; the digest covers
   `pet.json` and the source image, so an edited pet gets a new file.
-- **Where it applies.** `dodaios/ui/app_icon.py` chooses between
-  the pet and the product icon. Changing the setting, the active pet or the
-  active pet's poster re-applies it at once: on Windows through each window's
-  relaunch icon (the taskbar button), on macOS through the Dock icon, and the
-  tray everywhere. A Linux window manager reads a window's icon when the
-  window is created, so the title bar there follows at the next start.
-- **What keeps the product icon.** The Start-Menu, desktop and `.desktop`
-  entries and the branded launcher belong to the installation, not to the
-  person's pet. A dev or other secondary instance keeps its own icon, since
+- **Where it applies.** `dodaios/ui/app_icon.py` chooses between the pet and
+  the product icon and, while the face is the icon, names its `.ico` in
+  `<DATA_DIR>/app-icon/active.json`. Every process that touches the shell
+  reads that record (`dodaios/desktop_shell/active_icon.py`): the Start-Menu
+  shortcut and taskbar pins, the per-window relaunch icon, title bars, tray
+  and Dock.
+- **Why the shortcut.** Windows draws a taskbar button with the icon of the
+  Start-Menu shortcut that carries the window's AppUserModelID, whatever the
+  window itself says, and reads it only when it creates the button. So a change
+  of the setting, the active pet or its poster rewrites the shortcut and then
+  moves the app's windows to a passing ID and back, which makes the taskbar
+  create the button again (it reappears at the end of the taskbar). macOS
+  switches the Dock icon at once; a Linux window manager reads a window's icon
+  when the window is created, so the title bar there follows at the next start.
+- **What keeps the product icon.** The desktop shortcut, the branded launcher
+  and the Linux `.desktop` entry, and a packaged build whose installer owns the
+  shell entries. A dev or other secondary instance keeps its own icon, since
   that icon is how the two apps are told apart.
 
 ## Adding a pet

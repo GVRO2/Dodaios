@@ -77,3 +77,69 @@ def test_refresh_tells_every_listener_and_survives_a_broken_one(
         remove_ok()
     app_icon.refresh_app_icon(enabled=False)
     assert heard == ["tray"]  # removed listeners are not called again
+
+
+# ---------------------------------------------------------------------------
+# active.json: the record the shell surfaces of every process read
+# ---------------------------------------------------------------------------
+
+
+def test_the_record_names_the_face_while_it_is_the_icon(env: Path) -> None:
+    from dodaios.desktop_shell.active_icon import app_icon_path, app_icon_png, recorded_pet_icon
+
+    env.write_text(f'[ui]\npet_id = "{PET_ID}"\npet_app_icon = true\n', encoding="utf-8")
+    ico = app_icon.window_icon_path()
+    assert recorded_pet_icon() == ico
+    assert app_icon_path() == ico
+    assert app_icon_png() == ico.with_suffix(".png")
+
+    env.write_text(f'[ui]\npet_id = "{PET_ID}"\npet_app_icon = false\n', encoding="utf-8")
+    assert app_icon.window_icon_path() == project_icon_path()
+    assert recorded_pet_icon() is None  # the record is gone with the setting
+    assert app_icon_path() == project_icon_path()
+
+
+def test_a_record_pointing_outside_its_folder_is_ignored(env: Path, tmp_path: Path) -> None:
+    from dodaios.desktop_shell.active_icon import active_record_path, app_icon_path
+
+    stray = tmp_path / "elsewhere.ico"
+    stray.write_bytes(b"\x00")
+    record = active_record_path()
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(json.dumps({"ico": str(stray), "png": str(stray)}), encoding="utf-8")
+    assert app_icon_path() == project_icon_path()
+    record.write_text("not json", encoding="utf-8")
+    assert app_icon_path() == project_icon_path()
+
+
+def test_a_dev_instance_writes_no_record(env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from dodaios.desktop_shell.active_icon import active_record_path
+
+    env.write_text(f'[ui]\npet_id = "{PET_ID}"\npet_app_icon = true\n', encoding="utf-8")
+    monkeypatch.setenv("JARVIS_INSTANCE", "dev")
+    app_icon.window_icon_path()
+    assert not active_record_path().exists()
+
+
+def test_the_taskbar_button_is_redrawn_only_when_the_icon_changes(
+    env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dodaios.desktop_shell import icon_utils
+
+    calls: list[str] = []
+    monkeypatch.setattr(icon_utils, "ensure_start_menu_shortcut", lambda **kw: calls.append("lnk"))
+    monkeypatch.setattr(icon_utils, "repair_taskbar_pins", lambda **kw: calls.append("pins"))
+    monkeypatch.setattr(icon_utils, "set_window_icon_by_hwnd", lambda hwnd, ico: True)
+    monkeypatch.setattr(app_icon, "_own_windows", lambda: [101, 102])
+    monkeypatch.setattr(app_icon, "_regroup", lambda hwnds: calls.append(f"regroup{hwnds}"))
+    monkeypatch.setattr(app_icon, "_shown_ico", [])
+    monkeypatch.setattr(app_icon.sys, "platform", "win32")
+
+    app_icon.refresh_app_icon(enabled=True, pet_id=PET_ID)
+    assert calls == ["lnk", "pins", "regroup[101, 102]"]  # shortcut first, then the button
+    calls.clear()
+    app_icon.refresh_app_icon(enabled=True, pet_id=PET_ID)
+    assert calls == ["lnk", "pins"]  # same icon: the button stays where it is
+    calls.clear()
+    app_icon.refresh_app_icon(enabled=False)
+    assert calls == ["lnk", "pins", "regroup[101, 102]"]
