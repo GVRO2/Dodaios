@@ -104,6 +104,7 @@ class AppSetupMixin(_HostBase):
         from ..deck_routes import router as deck_router
         from ..designs_routes import router as designs_router
         from ..desktop_routes import router as desktop_router
+        from ..devin_routes import router as devin_router
         from ..diagnostics_routes import router as diagnostics_router
         from ..dictation_routes import router as dictation_router
         from ..dictionary_routes import router as dictionary_router
@@ -115,7 +116,6 @@ class AppSetupMixin(_HostBase):
         from ..feedback_routes import router as feedback_router
         from ..friends_routes import router as friends_router
         from ..frontier_routes import router as frontier_router
-        from ..devin_routes import router as devin_router
         from ..grok_build_routes import router as grok_build_router
         from ..ide_browser_routes import router as ide_browser_router
         from ..ide_skills_routes import router as ide_skills_router
@@ -185,6 +185,7 @@ class AppSetupMixin(_HostBase):
         from ..update_routes import router as update_router
         from ..voice_call_routes import router as voice_call_router
         from ..wallpaper_routes import router as wallpaper_router
+        from ..work_resume_routes import router as work_resume_router
         from ..workflows_routes import router as workflows_router
         from ..workspace_clis_routes import router as workspace_clis_router
         from ..workspace_routes import router as workspace_router
@@ -446,6 +447,8 @@ class AppSetupMixin(_HostBase):
         app.include_router(slack_channel_router)
         # Trust & privacy: standing rules, undo, the "what it knows" overview.
         app.include_router(trust_router)
+        # Work summary: every open front grouped by front state (work-resume).
+        app.include_router(work_resume_router)
         # ConnectionManager singleton for the global event stream. Attached
         # to MissionBus.subscribe_all() in start().
         app.state.missions_ws_manager = _MissionsConnMgr()
