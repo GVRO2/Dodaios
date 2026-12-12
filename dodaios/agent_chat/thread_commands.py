@@ -682,7 +682,7 @@ async def _exec_usage(service: Any, session: Any, runner: str) -> CommandOutcome
     account_id = getattr(session, "account_id", "") or ""
     try:
         summary = await asyncio.to_thread(_read_account_usage_summary, platform, account_id)
-    except Exception as exc:  # noqa: BLE001 — slash command must report cleanly, never crash turn
+    except Exception as exc:  # broad-except: slash command must report cleanly, never crash turn  # noqa: BLE001
         log.debug("thread_commands: usage read failed for %s: %s", runner, exc)
         summary = f"Could not read {platform} usage: {exc}"
     await _emit_notice(service, session.session_id, summary)
