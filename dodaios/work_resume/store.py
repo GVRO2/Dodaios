@@ -20,6 +20,7 @@ real files, ``:memory:`` for tests.
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 from pathlib import Path
@@ -39,6 +40,7 @@ CREATE TABLE IF NOT EXISTS kv (
 KV_LAST_VISIT: Final = "last_visit_ms"
 KV_NOTICE_MARKER: Final = "notice_marker"
 KV_SETTINGS: Final = "settings"
+log = logging.getLogger(__name__)
 
 
 class WorkResumeStore:
@@ -101,6 +103,7 @@ class WorkResumeStore:
         try:
             return int(raw) if raw is not None else 0
         except (TypeError, ValueError):
+            log.warning("work resume store: invalid integer setting %s", key)
             return 0
 
     def set_int(self, key: str, value: int) -> None:
@@ -113,6 +116,7 @@ class WorkResumeStore:
         try:
             data = json.loads(raw)
         except (ValueError, TypeError):
+            log.warning("work resume store: invalid JSON setting %s", key)
             return {}
         return data if isinstance(data, dict) else {}
 

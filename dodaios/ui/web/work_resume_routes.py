@@ -39,7 +39,24 @@ def _service(request: Request) -> WorkResumeService:
     state = request.app.state
     service = getattr(state, "work_resume", None)
     if service is None:
-        service = WorkResumeService(lambda: state)
+        # The package stays below the web layer. Resolve the live chat and
+        # team services here, at the route boundary, only when a front needs
+        # one of those capabilities.
+        def chat_service(app_state: Any) -> Any:
+            from dodaios.ui.web.agent_chat_routes import _service_from_state
+
+            return _service_from_state(app_state)
+
+        def team_engine(app_state: Any) -> Any:
+            from dodaios.ui.web.team_thread_routes import _engine_if_used
+
+            return _engine_if_used(app_state)
+
+        service = WorkResumeService(
+            lambda: state,
+            chat_service_getter=chat_service,
+            team_engine_getter=team_engine,
+        )
         state.work_resume = service
     return service
 

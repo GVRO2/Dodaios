@@ -14,7 +14,6 @@ per-session state comes from ``ThreadStates``' incremental fold.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import sqlite3
 import time
@@ -153,7 +152,7 @@ class FrontSources:
 def _safe(call: Callable[[], Any], kind: str, unreadable: dict[str, str]) -> Any:
     try:
         return call()
-    except Exception:  # noqa: BLE001 - one unreadable kind never sinks the page
+    except Exception:  # broad-except: isolate unreadable front sources  # noqa: BLE001
         log.warning("work summary: %s fronts could not be read", kind, exc_info=True)
         unreadable[kind] = kind
         return []
@@ -174,18 +173,60 @@ def _session_front(
         return None  # a draft is not a front
     running = bool(sources.running(sid))
     state = sources.thread_state(session, running)
-    questions = list(sources.pending_questions(sid) or [])
-    approvals = list(sources.pending_approvals(sid) or [])
-    pending = sources.pending_resume(sid)
+    return _chat_front(
+        session,
+        sid=sid,
+        kind=kind,
+        team_id=team_id,
+        state=state,
+        questions=list(sources.pending_questions(sid) or []),
+        approvals=list(sources.pending_approvals(sid) or []),
+        pending=sources.pending_resume(sid),
+        running=running,
+        last_activity=int(
+            session.last_message_ms or session.updated_ms or session.created_ms
+        ),
+        concluded=marks.get(f"chat:{sid}", 0),
+        sources=sources,
+        now=now,
+    )
 
-    last_activity = int(session.last_message_ms or session.updated_ms or session.created_ms)
+
+def _finished_reason(
+    *, front_state: str, concluded: int, last_activity: int, now: int, base: str
+) -> str:
+    """Why a Finished chat front is Finished; other states keep their reason."""
+    if front_state != "finished":
+        return base
+    if concluded and concluded >= last_activity:
+        return "concluded"
+    if now - last_activity > IDLE_OUT_MS:
+        return "idle_out"
+    return "done"
+
+
+def _chat_front(
+    session: Any,
+    *,
+    sid: str,
+    kind: str,
+    team_id: str,
+    state: Any,
+    questions: list[str],
+    approvals: list[str],
+    pending: dict[str, Any] | None,
+    running: bool,
+    last_activity: int,
+    concluded: int,
+    sources: FrontSources,
+    now: int,
+) -> Front:
+    """Build the Front for one chat session from its gathered signals."""
     key = f"chat:{sid}"
-    concluded = marks.get(key, 0)
-
     needs = str(getattr(state, "needs", "") or "")
     outcome = str(getattr(state, "outcome", "") or "")
 
-    front_state, reason = _chat_state(
+    front_state, base_reason = _chat_state(
         running=running,
         needs=needs,
         outcome=outcome,
@@ -196,12 +237,13 @@ def _session_front(
         concluded=concluded,
         now=now,
     )
-    if front_state == "finished" and concluded and concluded >= last_activity:
-        reason = "concluded"
-    elif front_state == "finished" and now - last_activity > IDLE_OUT_MS:
-        reason = "idle_out"
-    elif front_state == "finished":
-        reason = "done"
+    reason = _finished_reason(
+        front_state=front_state,
+        concluded=concluded,
+        last_activity=last_activity,
+        now=now,
+        base=base_reason,
+    )
 
     waiting = pending.get("resets_at") if pending and pending.get("status") == "waiting" else None
     scheduled = float(waiting) if waiting else None
@@ -291,8 +333,8 @@ def _side_thread_front(
     return front
 
 
-def _pane_front(row: dict[str, Any], *, marks: dict[str, int], now: int) -> Front:
-    """One Agentic-IDE pane as a terminal front."""
+def _pane_read(row: dict[str, Any], *, marks: dict[str, int], now: int) -> dict[str, Any]:
+    """The pane's derived state, reason, timestamps and resume eligibility."""
     history_id = str(row.get("history_id") or row.get("key") or "")
     activity = str(row.get("activity") or "")
     state = _PANE_STATE.get(activity, "open")
@@ -311,30 +353,42 @@ def _pane_front(row: dict[str, Any], *, marks: dict[str, int], now: int) -> Fron
     elif state == "open" and now - last_activity > IDLE_OUT_MS:
         state, reason = "finished", "idle_out"
 
-    resumable = (
-        state == "interrupted"
-        and bool(row.get("has_resume"))
-        and bool(row.get("accepts_prompts", True))
-    )
+    return {
+        "history_id": history_id,
+        "state": state,
+        "reason": reason,
+        "last_activity": last_activity,
+        "concluded": concluded,
+        "resumable": (
+            state == "interrupted"
+            and bool(row.get("has_resume"))
+            and bool(row.get("accepts_prompts", True))
+        ),
+    }
+
+
+def _pane_front(row: dict[str, Any], *, marks: dict[str, int], now: int) -> Front:
+    """One Agentic-IDE pane as a terminal front."""
+    read = _pane_read(row, marks=marks, now=now)
     return Front(
-        key=key,
+        key=f"pane:{read['history_id']}",
         kind="terminal",
         title=str(row.get("recap") or row.get("last_prompt") or row.get("name") or "")[:120],
         project=str(row.get("workspace_name") or row.get("folder") or ""),
-        state=state,
-        reason=reason,
+        state=read["state"],
+        reason=read["reason"],
         line=str(row.get("recap") or row.get("last_prompt") or "")[:200],
-        last_activity_ms=last_activity,
+        last_activity_ms=read["last_activity"],
         open={
             "workspace_id": str(row.get("workspace_id") or ""),
-            "history_id": history_id,
+            "history_id": read["history_id"],
             "name": str(row.get("name") or ""),
         },
-        resumable=resumable,
-        resume_via="pane" if resumable else "",
+        resumable=read["resumable"],
+        resume_via="pane" if read["resumable"] else "",
         cost="unknown",
         provider=str(row.get("agent") or ""),
-        concluded_ms=concluded,
+        concluded_ms=read["concluded"],
     )
 
 
@@ -503,8 +557,19 @@ class WorkResumeService:
     service or registry is always the live one.
     """
 
-    def __init__(self, state_getter: Callable[[], Any]) -> None:
+    def __init__(
+        self,
+        state_getter: Callable[[], Any],
+        *,
+        chat_service_getter: Callable[[Any], Any] | None = None,
+        team_engine_getter: Callable[[Any], Any] | None = None,
+    ) -> None:
         self._state_getter = state_getter
+        #: ``state -> chat service``; supplied by the routes layer so this
+        #: package never imports ``dodaios.ui`` (layer gate).
+        self._chat_service_getter = chat_service_getter
+        #: ``state -> team engine | None``; same reason.
+        self._team_engine_getter = team_engine_getter
         self._states = ThreadStates()
         self._store: WorkResumeStore | None = None
         #: ``(boot marker, local day)`` the first-open notice was claimed for.
@@ -522,9 +587,14 @@ class WorkResumeService:
         return self._store
 
     def _chat_service(self) -> Any:
-        from dodaios.ui.web.agent_chat_routes import _service_from_state
+        if self._chat_service_getter is None:
+            return None
+        return self._chat_service_getter(self._state_getter())
 
-        return _service_from_state(self._state_getter())
+    def _team_engine(self) -> Any:
+        if self._team_engine_getter is None:
+            return None
+        return self._team_engine_getter(self._state_getter())
 
     def _sources(self) -> FrontSources:
         state = self._state_getter()
@@ -545,9 +615,7 @@ class WorkResumeService:
             return _read_missions(state)
 
         def teams() -> tuple[list[dict[str, Any]], dict[str, str]]:
-            from dodaios.ui.web.team_thread_routes import _engine_if_used
-
-            engine = _engine_if_used(state)
+            engine = self._team_engine()
             if engine is None:
                 return [], {}
             rows = engine.threads()
@@ -657,24 +725,25 @@ class WorkResumeService:
         if front.resume_via == "chat":
             svc = self._chat_service()
             sid = str(front.open.get("session_id") or "")
+            if svc is None:
+                return {"ok": False, "error": "chat_unavailable"}
             try:
                 await svc.send(sid, _CONTINUE_PROMPT)
-            except Exception as exc:  # noqa: BLE001 - the front stays Interrupted, said plainly
+            except Exception as exc:  # broad-except: refusal keeps Interrupted  # noqa: BLE001
                 log.info("work summary: resume of %s refused: %s", front.key, exc)
                 return {"ok": False, "error": "resume_refused", "detail": str(exc)[:200]}
             return {"ok": True}
         if front.resume_via == "team":
-            from dodaios.ui.web.team_thread_routes import _engine_from_state
+            # The first access may open a SQLite store and build the chat
+            # service, so keep that work off the web event loop.
+            import asyncio
 
-            engine = getattr(state, "team_threads", None)
-            if engine is None:
-                # Building opens a database and may build the chat service: off the loop.
-                engine = await asyncio.to_thread(_engine_from_state, state)
+            engine = await asyncio.to_thread(self._team_engine)
             if engine is None:
                 return {"ok": False, "error": "team_threads_unavailable"}
             try:
                 await engine.resume(str(front.open.get("team_id") or ""))
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:  # broad-except: refusal keeps Interrupted  # noqa: BLE001
                 log.info("work summary: team resume refused: %s", exc)
                 return {"ok": False, "error": "resume_refused", "detail": str(exc)[:200]}
             return {"ok": True}
@@ -849,7 +918,7 @@ def _cost_class(provider: str, account: str) -> str:
         from dodaios.agent_chat.catalog import provider_row
 
         row = provider_row(provider)
-    except Exception:  # noqa: BLE001 - an unknown provider is "unknown", not a crash
+    except Exception:  # broad-except: unknown provider means unknown cost  # noqa: BLE001
         return "unknown"
     if row is None:
         return "unknown"
@@ -889,7 +958,7 @@ async def _resume_pane(state: Any, front: Front) -> dict[str, Any]:
             _CONTINUE_PROMPT,
             workspace_id=str(target.get("workspace_id") or "") or None,
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:  # broad-except: keep failed panes resumable  # noqa: BLE001
         log.info("work summary: pane resume refused: %s", exc)
         return {"ok": False, "error": "resume_refused", "detail": str(exc)[:200]}
     return {"ok": True}
