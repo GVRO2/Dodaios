@@ -88,6 +88,26 @@ _FAMILY_LIMIT = re.compile(
     r"(?:\s+(?:weekly|daily|5-?hour|model))?\s+(?:limit|quota)\b",
     re.IGNORECASE,
 )
+#: Capability tier of each family across brands, 0 the strongest. A limited
+#: thread offered another brand's model is offered its peer, not that
+#: brand's top: GPT Sol matches Opus, not Fable (Fable sits above every
+#: brand's flagship). Most-specific token first, like :data:`_FAMILIES`.
+_TIERS: Final[tuple[tuple[str, int], ...]] = (
+    ("fable", 0),
+    ("opus", 1),
+    ("sol", 1),
+    ("neon", 1),
+    ("swe-2.1", 1),
+    ("swe-2-1", 1),
+    ("sonnet", 2),
+    ("terra", 2),
+    ("carbon", 2),
+    ("swe-2-flash", 3),
+    ("swe-2", 2),
+    ("haiku", 3),
+    ("luna", 3),
+    ("hydrogen", 3),
+)
 _DEVIN_MODEL_LABELS: Final[dict[str, str]] = {
     "swe-2.1": "SWE-2.1",
     "swe-2": "SWE-2",
@@ -298,6 +318,43 @@ def family_of(model: str) -> str:
         if token in low:
             return label
     return ""
+
+
+def tier_of(model: str) -> int | None:
+    """The cross-brand capability tier of ``model`` (0 strongest), ``None`` when unknown.
+
+    Tokens match whole id segments, so "sol" is found in "gpt-6-sol-pro" but
+    not inside an unrelated word.
+    """
+    low = (model or "").strip().lower()
+    if not low:
+        return None
+    for token, tier in _TIERS:
+        if re.search(rf"(?:^|[-_/.\s]){re.escape(token)}(?:$|[-_/.\s\[])", low):
+            return tier
+    return None
+
+
+def by_peer_tier(models: list[str], current: str) -> list[str]:
+    """``models`` reordered so the ones at ``current``'s tier come first.
+
+    Then the nearest weaker tiers (a limit is no reason to pay for a larger
+    model), then stronger ones, then models of no known tier; the given
+    order breaks ties. With ``current`` of no known tier the order stands.
+    """
+    here = tier_of(current)
+    if here is None:
+        return list(models)
+
+    def rank(model: str) -> tuple[int, int]:
+        tier = tier_of(model)
+        if tier is None:
+            return (3, 0)
+        if tier == here:
+            return (0, 0)
+        return (1, tier - here) if tier > here else (2, here - tier)
+
+    return sorted(models, key=rank)
 
 
 def _zone(name: str | None) -> Any:
@@ -746,6 +803,7 @@ __all__ = [
     "LimitHit",
     "LimitSignal",
     "Spent",
+    "by_peer_tier",
     "candidates",
     "chain_for",
     "detect",
@@ -768,4 +826,5 @@ __all__ = [
     "reset",
     "switch_helps",
     "switch_notice",
+    "tier_of",
 ]

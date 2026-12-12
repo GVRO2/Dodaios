@@ -437,7 +437,7 @@ def _alternatives(
         for candidate in pool:
             add(runner, provider, candidate, _provider_label(provider), "included")
 
-    _other_brands(session, runner, provider, add, out)
+    _other_brands(session, runner, provider, add, out, model)
     return out
 
 
@@ -447,8 +447,10 @@ def _other_brands(
     provider: str,
     add: Any,
     out: list[dict[str, Any]],
+    current: str = "",
 ) -> None:
-    """One candidate per other CLI: the first model of its chain that is in
+    """One candidate per other CLI: the peer of ``current`` (GPT Sol is
+    offered Opus, not Fable), else the first model of its chain, that is in
     the list the CLI itself published for this account and folder, not
     itself limited, on a seat with no live verdict against it."""
     health = sh.get_seat_health()
@@ -476,6 +478,7 @@ def _other_brands(
             row.default_model,
         ]
         ordered += [m for m in valid if m not in ordered]
+        ordered = mf.by_peer_tier(ordered, current)
         target = ""
         for candidate in ordered:
             if candidate in valid and mf.limited_until(row.runner, "", candidate) is None:

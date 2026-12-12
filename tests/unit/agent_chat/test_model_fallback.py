@@ -722,3 +722,26 @@ def test_account_wide_devin_and_agy_limits_do_not_switch_models() -> None:
     )
     assert hit is not None and hit.family == ""
     assert mf.switch_helps(hit) is False
+
+
+def test_tiers_match_peers_across_brands() -> None:
+    """Sol is Opus's peer; Fable stands above every brand's flagship."""
+    assert mf.tier_of("gpt-6-sol") == mf.tier_of("claude-opus-5-5")
+    assert mf.tier_of("gpt-6-sol-pro") == mf.tier_of("claude-opus-5-5")
+    assert mf.tier_of("claude-fable-5-2") < mf.tier_of("gpt-6-sol")  # type: ignore[operator]
+    assert mf.tier_of("gpt-5.6-terra") == mf.tier_of("claude-sonnet-5-5")
+    assert mf.tier_of("swe-2.1") == mf.tier_of("claude-opus-5-5")
+    assert mf.tier_of("swe-2-flash") == mf.tier_of("claude-haiku-5-5")
+    assert mf.tier_of("console-model") is None
+    assert mf.tier_of("adaptive") is None
+
+
+def test_by_peer_tier_puts_the_peer_first_then_weaker() -> None:
+    chain = ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "other"]
+    assert mf.by_peer_tier(chain, "gpt-6-sol") == [
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+        "claude-fable-5-2",
+        "other",
+    ]
+    assert mf.by_peer_tier(chain, "adaptive") == chain
