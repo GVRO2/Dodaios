@@ -4323,10 +4323,8 @@ class DesktopApp:
             pass
         self._register_native_drop(window)
         try:
-            from dodaios.ui.icon_utils import (  # noqa: PLC0415
-                set_window_icon_by_title,
-                window_icon_path,
-            )
+            from dodaios.ui.app_icon import window_icon_path  # noqa: PLC0415
+            from dodaios.ui.icon_utils import set_window_icon_by_title  # noqa: PLC0415
 
             # By TITLE, never by PID: with two windows the PID heuristic
             # ("largest window of the process") is ambiguous.
@@ -4506,10 +4504,8 @@ class DesktopApp:
             )
             return
         try:
-            from dodaios.ui.icon_utils import (  # noqa: PLC0415
-                set_window_icon_by_title,
-                window_icon_path,
-            )
+            from dodaios.ui.app_icon import window_icon_path  # noqa: PLC0415
+            from dodaios.ui.icon_utils import set_window_icon_by_title  # noqa: PLC0415
 
             set_window_icon_by_title(WINDOW_TITLE, window_icon_path())
         except Exception:  # noqa: BLE001, S110
@@ -4579,10 +4575,8 @@ class DesktopApp:
             pass
 
         try:
-            from dodaios.ui.icon_utils import (
-                set_window_icon_by_title,
-                window_icon_path,
-            )
+            from dodaios.ui.app_icon import window_icon_path
+            from dodaios.ui.icon_utils import set_window_icon_by_title
 
             set_window_icon_by_title(WINDOW_TITLE, window_icon_path())
         except Exception:  # noqa: BLE001, S110
@@ -5240,11 +5234,8 @@ class DesktopApp:
         if sys.platform != "win32":
             return
 
-        from dodaios.ui.icon_utils import (
-            set_window_icon_by_title,
-            set_window_icon_for_pid,
-            window_icon_path,
-        )
+        from dodaios.ui.app_icon import window_icon_path
+        from dodaios.ui.icon_utils import set_window_icon_by_title, set_window_icon_for_pid
 
         own_pid = os.getpid()
 
