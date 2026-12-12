@@ -123,6 +123,12 @@ to the spent model marked as suggested, with "Back" to step 1. Picking a model m
 conversation to B on that model and continues at once, without a new message from the person, on
 exactly the account whose allowance B's row showed.
 
+### AC-03b (US-03) — error: the model list is unavailable
+**Given** the person picked provider B but its model list is empty or cannot be read
+**When** step 2 would open
+**Then** the card stays on step 1, explains that B's models are unavailable right now, and offers
+the other choices; the pending wait on the original account remains live.
+
 ### AC-04 (US-04) — happy: wait and no keep their meaning
 **Given** step 1 is shown
 **When** the person picks "wait" or "No, leave it stopped"
@@ -138,12 +144,15 @@ picked. A half-done choice never moves the conversation and never stalls it.
 
 ### AC-06 (US-02, US-06) — error: usage unknown or old
 **Given** provider C publishes no usage this build can read, or its reading could not be fetched,
-or the reading is older than 1 hour
+or the reading is older than the 60 s usage cache window
 **When** step 1 is shown
-**Then** C's row still appears and can be picked, but says "usage not reported", "usage
-unavailable right now" or "as of <time>" instead of a number, never an invented or blank
-percentage. Rows are ordered live readings first, then cached readings (with their "as of"), then
-rows with no reading, so the order never suggests that an old or unknown allowance is a larger one.
+**Then** C's row still appears and can be picked, but says "usage not reported" when C publishes
+none, "usage unavailable right now" when no reading can be fetched, or shows its last known
+percentage with "as of <time>" when the reading is older than the 60 s usage cache window. It
+never invents a percentage. Among alternative providers, rows are ordered live readings first,
+then cached readings (with their "as of"), then rows with no reading. The spent provider and its
+recommended wait stay first, and "No" stays last. A last known reading that says C is spent keeps
+C unselectable until a fresh reading shows usable allowance (AC-08).
 
 ### AC-07 (US-01) — authorization: only runnable providers
 **Given** the person is signed out of provider D, or D cannot run on this computer
@@ -157,8 +166,8 @@ limited
 **When** step 1 is shown
 **Then** B's row is shown as spent with its return time and cannot be picked as a destination;
 picking a spent provider is not possible except the conversation's own provider through "wait". A
-weekly window restricted to one model family only marks those models as spent in step 2; the rest
-of B stays pickable.
+weekly window restricted to one model family marks those models as spent and unselectable in step
+2; the rest of B stays pickable.
 
 ### AC-09 (US-03) — domain invariant: billing honesty
 **Given** a provider row or model whose use is billed per use (an API key) instead of included in
@@ -179,8 +188,8 @@ not know the two-step form
 **When** one of them answers first, or the older client renders it
 **Then** the first completed answer (wait, no, the auto-retry, or a step-2 model) wins and the other
 card closes saying it was answered elsewhere; a provider picked in step 1 alone is not an answer. An
-older client still shows a one-step card with wait, no and up to two switches (four choices in
-total, the auto-retry included where it applies), and its answers mean the same.
+older client still shows a one-step card with wait, no and up to two switches; a Devin card also
+includes auto-retry, so it may have five choices in total. Its answers mean the same.
 
 ### AC-12 (US-01) — error: the chosen provider fails right away
 **Given** the person picked provider B and a model, and B fails before answering
@@ -194,23 +203,25 @@ pending resume exists for the conversation and nothing fires twice.
 **Given** the card was shown a while ago (for example it waited overnight) and the person now picks
 provider B in step 1
 **When** the pick is made
-**Then** B's allowance is read again before step 2 opens; if B is now spent, step 1 is shown again
-with the updated rows and a short note ("B ran out meanwhile"), and nothing is moved to B. If the
-conversation moved on meanwhile (the person wrote), nothing is sent and the card closes.
+**Then** B's selected account gets a fresh allowance read before step 2 opens, bypassing a cached
+reading. If that read fails or shows B is now spent, step 1 is shown again with a short note and
+nothing is moved to B. If the conversation moved on meanwhile (the person wrote), nothing is sent
+and the card closes.
 
 ### AC-14 — locale parity
 **Given** the supported phrase locales
 **When** the i18n parity suites run
-**Then** every new card string (row labels, "left", "back", "as of", "usage not reported", "billed
-per use", "+N accounts", "Back") exists in each locale with identical keys and placeholders.
+**Then** every new card string (row labels, "left", "back", "as of", "usage not reported", "usage
+unavailable right now", "models unavailable right now", "billed per use", "+N accounts", "Back")
+exists in each locale with identical keys and placeholders.
 
 ## 6. Non-functional requirements
 
 | Aspect | Target | Measurement |
 |---|---|---|
 | Card appears after the limit hits | ≤ 2 s p95 from the failed turn, even with a cold usage read | timeline event timestamps (turn finished → card) |
-| Usage reads on card creation | one read per provider, reusing the 60 s usage cache; no extra read per render | backend log count per card |
-| Step 2 opens | ≤ 300 ms p95 when the model list is cached; ≤ 3 s when it must be read | frontend timing in the card |
+| Usage reads on card creation | one read per signed-in account, reusing the 60 s usage cache; no extra read per render | backend log count per card |
+| Step 2 opens | ≤ 3 s p95 after provider choice, including the fresh usage read and model list | frontend timing in the card |
 | Stale reading shown as live | 0 occurrences | every row with a cached reading carries its "as of" time (tests) |
 | Unanswered card | 100% resume at reset as "wait" | existing limit-auto-resume scheduler tests extended to half-answered cards |
 | Platforms | Windows, macOS, Linux, headless server (card answerable from a remote viewer) | os-parity checklist |
