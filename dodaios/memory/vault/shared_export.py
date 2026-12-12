@@ -28,16 +28,12 @@ from typing import Any
 
 from dodaios.memory.vault.models import Memory
 from dodaios.memory.vault.portable import markdown_files
+from dodaios.memory.vault.store import memory_from_row
 
 AGENT = "nelson"
 PROJECT = "personal"
 POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
 
-_COLUMNS = (
-    "id, content_hash, kind, text, scope, valid_from, valid_to, recorded_at, "
-    "expired_at, supersedes_id, origin, source, confidence, sensitivity, pinned, "
-    "use_count, last_used_at, due_at"
-)
 _CURRENT = "m.expired_at IS NULL AND (m.valid_to IS NULL OR m.valid_to > ?)"
 
 #: Static documents that carry the assistant's own guidelines. Each is
@@ -123,73 +119,21 @@ class ReadOnlyVault:
         return utc_now()
 
     def list(self, *, include_closed: bool = False) -> list[Memory]:
-        sql = (
-            "SELECT m.*, (SELECT GROUP_CONCAT(e.name, char(10)) FROM memory_entity me "  # noqa: S608
-            "JOIN entity e ON e.id = me.entity_id WHERE me.memory_id = m.id) AS _ents "
-            "FROM memory m"
-        )
+        sql = "SELECT m.* FROM memory m"
         args: list[Any] = []
         if not include_closed:
             sql += f" WHERE {_CURRENT}"
             args.append(self.now())
         sql += " ORDER BY m.recorded_at DESC, m.id DESC"
-        memories = []
-        for row in self._db.execute(sql, args):
-            data = dict(row)
-            entities = tuple(
-                name for name in (data.pop("_ents") or "").split("\n") if name
-            )
-            memories.append(self._memory_from_row(data, entities))
-        return memories
-
-    def _memory_from_row(self, data: dict[str, Any], entities: tuple[str, ...]) -> Memory:
-        return Memory(
-            id=data["id"],
-            content_hash=data["content_hash"],
-            kind=data["kind"],
-            text=data["text"],
-            recorded_at=data["recorded_at"],
-            origin=data["origin"],
-            entities=entities,
-            scope=data["scope"],
-            valid_from=data["valid_from"],
-            valid_to=data["valid_to"],
-            expired_at=data["expired_at"],
-            supersedes_id=data["supersedes_id"],
-            source=json.loads(data["source"] or "{}"),
-            confidence=float(data["confidence"]),
-            sensitivity=data["sensitivity"],
-            pinned=bool(data["pinned"]),
-            use_count=int(data["use_count"]),
-            last_used_at=data["last_used_at"],
-            due_at=data.get("due_at"),
-        )
+        return [memory_from_row(self._db, row) for row in self._db.execute(sql, args)]
 
     def stats(self) -> dict[str, Any]:
         now = self.now()
-        by_kind = {
-            r["kind"]: r["n"]
-            for r in self._db.execute(
-                f"SELECT kind, COUNT(*) AS n FROM memory m WHERE {_CURRENT} GROUP BY kind",  # noqa: S608
-                (now,),
-            )
-        }
-        total = self._db.execute("SELECT COUNT(*) FROM memory").fetchone()[0]
-        forgotten = self._db.execute("SELECT COUNT(*) FROM tombstone").fetchone()[0]
-        return {
-            "current": sum(by_kind.values()),
-            "by_kind": by_kind,
-            "all_versions": total,
-            "forgotten": forgotten,
-            "entities": self._db.execute("SELECT COUNT(*) FROM entity").fetchone()[0],
-        }
-
-    def entities(self) -> list[dict[str, Any]]:
-        rows = self._db.execute(
-            "SELECT e.id, e.name, e.created_at, COUNT(me.memory_id) AS uses FROM entity e "
-            "LEFT JOIN memory_entity me ON me.entity_id = e.id GROUP BY e.id ORDER BY e.name"
-        )
-        return [dict(r) for r in rows]
+        current = self._db.execute(
+            f"SELECT COUNT(*) FROM memory m WHERE {_CURRENT}",  # noqa: S608
+            (now,),
+        ).fetchone()[0]
+        return {"current": current}
 
 
 @dataclass(frozen=True)
@@ -480,6 +424,8 @@ def _load_state(path: Path) -> dict[str, Any]:
         data = json.loads(path.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
     except (OSError, json.JSONDecodeError):
+        # A missing or corrupt state file only means "export everything again";
+        # the runtime deduplicates by content hash, so silence is safe here.
         return {}
 
 
@@ -490,4 +436,6 @@ def _append_log(export_dir: Path, report: dict[str, Any]) -> None:
         with (export_dir / "export-log.jsonl").open("a", encoding="utf-8") as fh:
             fh.write(line + "\n")
     except OSError:
+        # The log is best-effort telemetry; a read-only export dir must not
+        # fail an otherwise successful export, so the write is dropped.
         pass

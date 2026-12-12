@@ -890,35 +890,40 @@ class MemoryVault:
         )
 
     def _row_to_memory(self, row: sqlite3.Row) -> Memory:
-        names = [
-            r["name"]
-            for r in self._db.execute(
-                "SELECT e.name FROM memory_entity me JOIN entity e ON e.id = me.entity_id "
-                "WHERE me.memory_id=? ORDER BY e.name",
-                (row["id"],),
-            )
-        ]
-        return Memory(
-            id=row["id"],
-            content_hash=row["content_hash"],
-            kind=row["kind"],
-            text=row["text"],
-            recorded_at=row["recorded_at"],
-            origin=row["origin"],
-            entities=tuple(names),
-            scope=row["scope"],
-            valid_from=row["valid_from"],
-            valid_to=row["valid_to"],
-            expired_at=row["expired_at"],
-            supersedes_id=row["supersedes_id"],
-            source=json.loads(row["source"] or "{}"),
-            confidence=float(row["confidence"]),
-            sensitivity=row["sensitivity"],
-            pinned=bool(row["pinned"]),
-            use_count=int(row["use_count"]),
-            last_used_at=row["last_used_at"],
-            due_at=row["due_at"],
+        return memory_from_row(self._db, row)
+
+
+def memory_from_row(db: sqlite3.Connection, row: sqlite3.Row) -> Memory:
+    """Build a ``Memory`` from a ``memory`` table row, loading its entities."""
+    names = [
+        r["name"]
+        for r in db.execute(
+            "SELECT e.name FROM memory_entity me JOIN entity e ON e.id = me.entity_id "
+            "WHERE me.memory_id=? ORDER BY e.name",
+            (row["id"],),
         )
+    ]
+    return Memory(
+        id=row["id"],
+        content_hash=row["content_hash"],
+        kind=row["kind"],
+        text=row["text"],
+        recorded_at=row["recorded_at"],
+        origin=row["origin"],
+        entities=tuple(names),
+        scope=row["scope"],
+        valid_from=row["valid_from"],
+        valid_to=row["valid_to"],
+        expired_at=row["expired_at"],
+        supersedes_id=row["supersedes_id"],
+        source=json.loads(row["source"] or "{}"),
+        confidence=float(row["confidence"]),
+        sensitivity=row["sensitivity"],
+        pinned=bool(row["pinned"]),
+        use_count=int(row["use_count"]),
+        last_used_at=row["last_used_at"],
+        due_at=row["due_at"],
+    )
 
 
 def _prefixed() -> str:
