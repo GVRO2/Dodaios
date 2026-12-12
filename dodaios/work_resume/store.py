@@ -188,7 +188,7 @@ class WorkResumeStore:
                         result = "claimed"
                 self._conn.commit()
                 return result
-            except BaseException:
+            except BaseException:  # broad-except: rollback before re-raising every interruption
                 self._conn.rollback()
                 raise
 
