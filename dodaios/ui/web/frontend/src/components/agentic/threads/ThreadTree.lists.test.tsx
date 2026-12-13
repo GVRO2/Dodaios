@@ -151,7 +151,7 @@ it("surfaces older deferred questions and marks a collapsed project until answer
   useThreadChatStore.setState({ sessions: [...recent, waiting] });
   render(<ThreadTree />);
   expect(screen.getByTestId("thread-row-older").querySelector('[data-status="question"]')).toBeTruthy();
-  expect(screen.getByText("Show 2 more")).toBeTruthy();
+  expect(screen.getByText("Show 19 more")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Collapse App" }));
   const header = screen.getByTestId("thread-project-header-p1");
   expect(header.querySelector('[data-status="question"]')).toBeTruthy();

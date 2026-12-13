@@ -496,7 +496,7 @@ class SeatHealth:
         for listener in listeners:
             try:
                 listener(prov_key, acct_key, failure)
-            except Exception:  # noqa: BLE001 — observers never break failure recording
+            except Exception:  # noqa: BLE001  # broad-except: observers never break failure recording
                 log.debug("seat health: failure listener raised", exc_info=True)
         return failure
 

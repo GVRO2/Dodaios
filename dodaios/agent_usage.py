@@ -1805,7 +1805,7 @@ def _notify_usage_observers(account: AgentAccount, usage: AccountUsage) -> None:
     for observer in observers:
         try:
             observer(account, usage)
-        except Exception as exc:  # noqa: BLE001 — observers never break usage reads
+        except Exception as exc:  # noqa: BLE001  # broad-except: observers never break usage reads
             logger.debug("Agent usage: observer raised ({})", exc)
 
 

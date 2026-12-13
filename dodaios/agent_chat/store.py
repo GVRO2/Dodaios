@@ -1095,14 +1095,10 @@ class AgentChatStore(DevinStoreMixin, PendingResumeStoreMixin, RetentionStoreMix
             cur = self._conn.execute(
                 "DELETE FROM agent_chat_sessions WHERE session_id = ?", (session_id,)
             )
-            self._conn.execute("DELETE FROM agent_chat_events WHERE session_id = ?", (session_id,))
-            self._conn.execute(
-                "DELETE FROM agent_chat_permission_overrides WHERE session_id = ?", (session_id,)
-            )
-            self._conn.execute(
-                "DELETE FROM agent_chat_thread_owners WHERE session_id = ?", (session_id,)
-            )
             for table in (
+                "agent_chat_events",
+                "agent_chat_permission_overrides",
+                "agent_chat_thread_owners",
                 "agent_chat_approval_memory",
                 "agent_chat_parked_work",
                 "agent_chat_queued_messages",
