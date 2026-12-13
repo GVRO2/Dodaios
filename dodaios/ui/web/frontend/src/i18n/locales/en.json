@@ -8076,6 +8076,16 @@
       "turns_many": "{count} turns",
       "turns_partial": "{included} of {total} turns",
       "tokens": "~{tokens} tokens"
+    },
+    "thread_moved": {
+      "kept": "Now runs on {where}. The agent keeps its conversation.",
+      "fresh": "Now runs on {where}. The agent starts a new conversation there with this thread's context.",
+      "teleport": "Now runs on this computer. Your next message brings the cloud session here: its branch is checked out and its conversation goes on.",
+      "dropped": "The thread stays where it is: the place it was to move to is no longer available.",
+      "carry_failed": "The conversation could not be brought over from {where}, so the agent starts a new one with this thread's context.",
+      "here": "this computer",
+      "cloud": "the cloud",
+      "computer": "the other computer"
     }
   },
   "work_trace": {
@@ -11170,16 +11180,6 @@
       "banner_fresh": "Fresh context handover → {to}",
       "banner_hint": "Your next message carries this thread's context.",
       "continue_now": "Continue"
-    },
-    "thread_moved": {
-      "kept": "Now runs on {where}. The agent keeps its conversation.",
-      "fresh": "Now runs on {where}. The agent starts a new conversation there with this thread's context.",
-      "teleport": "Now runs on this computer. Your next message brings the cloud session here: its branch is checked out and its conversation goes on.",
-      "dropped": "The thread stays where it is: the place it was to move to is no longer available.",
-      "carry_failed": "The conversation could not be brought over from {where}, so the agent starts a new one with this thread's context.",
-      "here": "this computer",
-      "cloud": "the cloud",
-      "computer": "the other computer"
     },
     "move_waiting": "Moves to {target} when this answer is done",
     "move_waiting_hint": "after this answer",

@@ -345,7 +345,7 @@ class QuestionsMixin(_HostBase):
         for listener in list(getattr(self, "_question_touch_listeners", ())):
             try:
                 listener(session_id, question_id)
-            except Exception:  # noqa: BLE001 — observers never break touch_question
+            except Exception:  # noqa: BLE001  # broad-except: observers never break touch_question
                 _s.log.debug("agent chat: question touch listener failed", exc_info=True)
         open_q = self._open_card(session_id, question_id)
         if open_q is None:

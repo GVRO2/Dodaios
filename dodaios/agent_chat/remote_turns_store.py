@@ -34,6 +34,35 @@ class RemoteTurnsStoreMixin:
     _lock: threading.Lock
 
     def _migrate_move_columns(self, have: set[str]) -> None:
+        pc_cols = {
+            row["name"]
+            for row in self._conn.execute(
+                "PRAGMA table_info(agent_chat_provider_conversations)"
+            ).fetchall()
+        }
+        if pc_cols and "synced_seq" not in pc_cols:
+            # Upgrade older (session_id, provider) rows to the per-account
+            # registry keyed on (session_id, provider, account_id) + synced_seq.
+            self._conn.executescript(
+                """
+                CREATE TABLE agent_chat_provider_conversations_v2 (
+                    session_id      TEXT NOT NULL,
+                    provider        TEXT NOT NULL,
+                    account_id      TEXT NOT NULL DEFAULT '',
+                    vendor_session  TEXT NOT NULL,
+                    synced_seq      INTEGER NOT NULL DEFAULT 0,
+                    updated_ms      INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (session_id, provider, account_id)
+                );
+                INSERT OR REPLACE INTO agent_chat_provider_conversations_v2
+                    (session_id, provider, account_id, vendor_session, synced_seq, updated_ms)
+                SELECT session_id, provider, COALESCE(account_id, ''), vendor_session, 0, 0
+                FROM agent_chat_provider_conversations;
+                DROP TABLE agent_chat_provider_conversations;
+                ALTER TABLE agent_chat_provider_conversations_v2
+                    RENAME TO agent_chat_provider_conversations;
+                """
+            )
         if "pending_move" not in have:
             self._conn.execute(
                 "ALTER TABLE agent_chat_sessions ADD COLUMN pending_move TEXT NOT NULL DEFAULT ''"

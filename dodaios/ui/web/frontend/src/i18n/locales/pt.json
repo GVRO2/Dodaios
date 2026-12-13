@@ -8076,6 +8076,16 @@
       "turns_many": "{count} turnos",
       "turns_partial": "{included} de {total} turnos",
       "tokens": "~{tokens} tokens"
+    },
+    "thread_moved": {
+      "kept": "Mudou para {where}. O agente mantém a conversa.",
+      "fresh": "Mudou para {where}. O agente começa lá uma conversa nova com o contexto desta thread.",
+      "teleport": "Mudou para este computador. Sua próxima mensagem traz a sessão da nuvem para cá: o branch dela é feito checkout e a conversa continua.",
+      "dropped": "A thread fica onde está: o destino da mudança não está mais disponível.",
+      "carry_failed": "Não foi possível trazer a conversa (origem: {where}), então o agente começa uma nova com o contexto desta thread.",
+      "here": "este computador",
+      "cloud": "a nuvem",
+      "computer": "o outro computador"
     }
   },
   "work_trace": {
@@ -11170,16 +11180,6 @@
       "banner_fresh": "Nova sessão com contexto → {to}",
       "banner_hint": "A tua próxima mensagem leva o contexto deste tópico.",
       "continue_now": "Continuar"
-    },
-    "thread_moved": {
-      "kept": "Mudou para {where}. O agente mantém a conversa.",
-      "fresh": "Mudou para {where}. O agente começa lá uma conversa nova com o contexto desta thread.",
-      "teleport": "Mudou para este computador. Sua próxima mensagem traz a sessão da nuvem para cá: o branch dela é feito checkout e a conversa continua.",
-      "dropped": "A thread fica onde está: o destino da mudança não está mais disponível.",
-      "carry_failed": "Não foi possível trazer a conversa (origem: {where}), então o agente começa uma nova com o contexto desta thread.",
-      "here": "este computador",
-      "cloud": "a nuvem",
-      "computer": "o outro computador"
     },
     "move_waiting": "Muda para {target} quando esta resposta terminar",
     "move_waiting_hint": "após esta resposta",

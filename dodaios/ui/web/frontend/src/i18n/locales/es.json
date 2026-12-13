@@ -8076,6 +8076,16 @@
       "turns_many": "{count} turnos",
       "turns_partial": "{included} de {total} turnos",
       "tokens": "~{tokens} tokens"
+    },
+    "thread_moved": {
+      "kept": "Ahora se ejecuta en {where}. El agente conserva su conversación.",
+      "fresh": "Ahora se ejecuta en {where}. El agente empieza allí una conversación nueva con el contexto de este hilo.",
+      "teleport": "Ahora se ejecuta en este ordenador. Tu próximo mensaje trae aquí la sesión de la nube: se hace checkout de su rama y su conversación continúa.",
+      "dropped": "El hilo se queda donde está: el destino del traslado ya no está disponible.",
+      "carry_failed": "No se pudo traer la conversación desde {where}, así que el agente empieza una nueva con el contexto de este hilo.",
+      "here": "este ordenador",
+      "cloud": "la nube",
+      "computer": "el otro ordenador"
     }
   },
   "work_trace": {
@@ -11170,16 +11180,6 @@
       "banner_fresh": "Nueva sesión con contexto → {to}",
       "banner_hint": "Tu próximo mensaje llevará el contexto de este hilo.",
       "continue_now": "Continuar"
-    },
-    "thread_moved": {
-      "kept": "Ahora se ejecuta en {where}. El agente conserva su conversación.",
-      "fresh": "Ahora se ejecuta en {where}. El agente empieza allí una conversación nueva con el contexto de este hilo.",
-      "teleport": "Ahora se ejecuta en este ordenador. Tu próximo mensaje trae aquí la sesión de la nube: se hace checkout de su rama y su conversación continúa.",
-      "dropped": "El hilo se queda donde está: el destino del traslado ya no está disponible.",
-      "carry_failed": "No se pudo traer la conversación desde {where}, así que el agente empieza una nueva con el contexto de este hilo.",
-      "here": "este ordenador",
-      "cloud": "la nube",
-      "computer": "el otro ordenador"
     },
     "move_waiting": "Se mueve a {target} cuando termine esta respuesta",
     "move_waiting_hint": "tras esta respuesta",
