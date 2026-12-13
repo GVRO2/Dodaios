@@ -819,11 +819,41 @@ def _parse_devin_cloud_output(stdout: str, stderr: str) -> tuple[str, str]:
     return sid, cloud_session_url("devin-cli", sid)
 
 
+def _devin_cloud_env(model: str) -> dict[str, str]:
+    """Build subprocess env for Devin Cloud with optional model override."""
+    env = _rc._registry_env("devin", _rc._account_env("devin"))
+    if model:
+        return {**env, "DEVIN_MODEL": model}
+    return env
+
+
+def _format_devin_cloud_reply(
+    resume: str | None,
+    final_sid: str,
+    final_url: str,
+    cloud_repo: str,
+    clean_out: str,
+) -> list[str]:
+    lines = [
+        f"Sent your follow-up to **Devin Cloud** session `{final_sid}`."
+        if resume
+        else "Started a **Devin Cloud** session."
+    ]
+    if cloud_repo and not resume:
+        lines.append(f"- Repository: `{cloud_repo}`")
+    if final_url:
+        lines.append(f"- Web: [Open in Devin Cloud]({final_url})")
+    if clean_out and clean_out != final_url:
+        lines.append(f"\n{clean_out}")
+    return lines
+
+
 async def _run_devin_cloud_turn(
     handle: Any,
     *,
     prompt: str,
     cwd: Path,
+    model: str = "",
     resume: str | None,
     cloud_repo: str = "",
 ) -> tuple[str, str | None, str | None]:
@@ -843,7 +873,7 @@ async def _run_devin_cloud_turn(
     if resume:
         argv += ["-r", resume]
     argv += ["-p", prompt]
-    env = _rc._registry_env("devin", _rc._account_env("devin"))
+    env = _devin_cloud_env(model)
     code, stdout, stderr, cancelled = await _run_subproc(
         argv, cwd=work, env=env, cancel=getattr(handle, "cancel", None)
     )
@@ -856,18 +886,9 @@ async def _run_devin_cloud_turn(
     final_sid = sid or resume or ""
     final_url = url or cloud_session_url("devin-cli", final_sid)
     _persist_conversation(handle, final_sid)
-    clean_out = _strip_ansi(stdout).strip()
-    lines = [
-        f"Sent your follow-up to **Devin Cloud** session `{final_sid}`."
-        if resume
-        else "Started a **Devin Cloud** session."
-    ]
-    if cloud_repo and not resume:
-        lines.append(f"- Repository: `{cloud_repo}`")
-    if final_url:
-        lines.append(f"- Web: [Open in Devin Cloud]({final_url})")
-    if clean_out and clean_out != final_url:
-        lines.append(f"\n{clean_out}")
+    lines = _format_devin_cloud_reply(
+        resume, final_sid, final_url, cloud_repo, _strip_ansi(stdout).strip()
+    )
     await _emit_text(handle, "\n".join(lines))
     return "done", None, final_sid or None
 
@@ -913,6 +934,7 @@ async def run_async_cloud_turn(
                 handle,
                 prompt=prompt,
                 cwd=cwd,
+                model=model,
                 resume=resume,
                 cloud_repo=cloud_repo,
             )

@@ -1092,7 +1092,9 @@ export function createAgentChatStore(
             if (reconciledDraft) writeDraft(DRAFT_KEY, reconciledDraft);
           } catch (err) { // A refused pick goes back to what the thread runs.
             if (get().activeSessionId === sid && patchRevisions.get(sid) === revision) {
-              set((s) => ({ lastError: errorText(err), draft: s.activeSession ? draftFromSession(s.activeSession) : s.draft }));
+              const back = get().activeSession?.session_id === sid ? draftFromSession(get().activeSession!) : null;
+              set({ lastError: errorText(err), ...(back ? { draft: back } : {}) });
+              if (back) writeDraft(DRAFT_KEY, back);
             }
           } finally {
             if (patchRevisions.get(sid) === revision) {
@@ -1303,6 +1305,7 @@ export function createAgentChatStore(
             }
           }
           const sid = lane.sessionId;
+          await (patchQueues.get(sid) ?? Promise.resolve()).catch(() => undefined);
           // A message sent right after Stop waits for the stopped turn to unwind.
           await stopping.get(sid);
           await passDevinGates(get().sessions.find((row) => row.session_id === sid));
