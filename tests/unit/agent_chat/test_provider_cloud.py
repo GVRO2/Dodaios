@@ -1214,5 +1214,3 @@ def test_parse_wham_task_details_captures_model_version() -> None:
         },
     )
     assert details.model_version == "gpt-5.6-sol"
-
-

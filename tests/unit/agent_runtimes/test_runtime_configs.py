@@ -826,4 +826,3 @@ def test_hermes_config_snaps_ultra_and_ultracode_efforts(tmp_path):
     cfg_ultracode = rt.config_for(_turn(tmp_path, effort="ultracode"))
     assert cfg_ultra["agent"]["reasoning_effort"] == "max"
     assert cfg_ultracode["agent"]["reasoning_effort"] == "xhigh"
-
