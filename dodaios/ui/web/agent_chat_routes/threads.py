@@ -294,6 +294,9 @@ async def get_session(
         from dodaios.agent_chat.send_queue import close_orphans
 
         await close_orphans(svc, session_id)
+    ensure = getattr(svc, "ensure_remote_reattach", None)
+    if callable(ensure):
+        ensure(session_id)
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
     fetch_tail = tail + 1 if tail is not None else None

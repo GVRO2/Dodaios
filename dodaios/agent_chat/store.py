@@ -52,6 +52,7 @@ from dodaios.agent_chat.devin_store import (
 from dodaios.agent_chat.events import CLEARED_KIND, is_transient, now_ms, shown_text
 from dodaios.agent_chat.pending_resume_store import PendingResumeStoreMixin
 from dodaios.agent_chat.permissions import PLAN_MODES as _PLAN_MODES
+from dodaios.agent_chat.remote_turns_store import REMOTE_TURNS_SCHEMA, RemoteTurnsStoreMixin
 from dodaios.agent_chat.retention import RetentionStoreMixin
 
 log = logging.getLogger(__name__)
@@ -227,7 +228,7 @@ CREATE INDEX IF NOT EXISTS idx_agent_chat_pending_resumes_waiting
     ON agent_chat_pending_resumes(status, resets_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_chat_pending_resumes_one_waiting
     ON agent_chat_pending_resumes(session_id) WHERE status = 'waiting';
-"""
+""" + REMOTE_TURNS_SCHEMA
 
 _VOICE_DEDUP_KEEP_MS: Final[int] = 30 * 24 * 3600 * 1000
 #: SQL: a session that is a chat of its own, not a side thread of another one.
@@ -353,7 +354,9 @@ def _snippet(text: str, needle: str) -> str:
     return ("…" if start else "") + line[start:end].strip() + ("…" if end < len(line) else "")
 
 
-class AgentChatStore(DevinStoreMixin, PendingResumeStoreMixin, RetentionStoreMixin):
+class AgentChatStore(
+    DevinStoreMixin, PendingResumeStoreMixin, RemoteTurnsStoreMixin, RetentionStoreMixin
+):
     """Sessions + event log. ``db_path=":memory:"`` for tests."""
 
     def __init__(self, db_path: str | Path = ":memory:") -> None:
@@ -1095,14 +1098,10 @@ class AgentChatStore(DevinStoreMixin, PendingResumeStoreMixin, RetentionStoreMix
             cur = self._conn.execute(
                 "DELETE FROM agent_chat_sessions WHERE session_id = ?", (session_id,)
             )
-            self._conn.execute("DELETE FROM agent_chat_events WHERE session_id = ?", (session_id,))
-            self._conn.execute(
-                "DELETE FROM agent_chat_permission_overrides WHERE session_id = ?", (session_id,)
-            )
-            self._conn.execute(
-                "DELETE FROM agent_chat_thread_owners WHERE session_id = ?", (session_id,)
-            )
             for table in (
+                "agent_chat_events",
+                "agent_chat_permission_overrides",
+                "agent_chat_thread_owners",
                 "agent_chat_approval_memory",
                 "agent_chat_parked_work",
                 "agent_chat_queued_messages",
@@ -1110,6 +1109,7 @@ class AgentChatStore(DevinStoreMixin, PendingResumeStoreMixin, RetentionStoreMix
                 "agent_chat_provider_conversations",
                 "devin_thread_state",
                 "agent_chat_thread_prs",
+                "agent_chat_remote_turns",
             ):
                 self._conn.execute(
                     f"DELETE FROM {table} WHERE session_id = ?",  # noqa: S608 - fixed names
