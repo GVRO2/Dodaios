@@ -52,7 +52,7 @@ def report_voice_init_failure(
             play_voice_offline_alert(app.cfg.audio.output_device or None),
             name="voice-offline-alert",
         )
-    except Exception:  # noqa: BLE001 — the alert must never crash boot
+    except Exception:  # noqa: BLE001  # broad-except: startup alert must never crash boot
         logger.debug("could not schedule voice-offline alert", exc_info=True)
     # UI un-stick: release the startup banner with an honest "voice_unavailable"
     # detail so text input works immediately even when voice failed to boot.
@@ -64,7 +64,7 @@ def report_voice_init_failure(
                 bus.publish(_VBS(ready=True, detail="voice_unavailable")),
                 name="voice-offline-ready-signal",
             )
-    except Exception:  # noqa: BLE001 — the un-stick must never crash boot
+    except Exception:  # noqa: BLE001  # broad-except: UI un-stick must never crash boot
         logger.debug("could not publish voice-unavailable ready signal", exc_info=True)
 
 
