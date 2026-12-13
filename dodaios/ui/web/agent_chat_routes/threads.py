@@ -296,7 +296,7 @@ async def get_session(
         await close_orphans(svc, session_id)
     ensure = getattr(svc, "ensure_remote_reattach", None)
     if callable(ensure):
-        ensure(session_id)
+        await ensure(session_id)
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
     fetch_tail = tail + 1 if tail is not None else None
