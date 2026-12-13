@@ -413,6 +413,7 @@ export function ThreadTree() {
     const isPinned = session.session_id in pinned;
     const dayLine = day && <DayLine label={day} />;
     const status = threadStatus(session, seen, openSessionId);
+    const waiting = status === "question" || status === "approval";
     const mark = agentOf.get(session.provider);
     const worktree = threadWorktree(session.cwd, project.path);
     const menuOpen = menu?.sessionId === session.session_id && menu.list === list;
@@ -520,19 +521,18 @@ export function ThreadTree() {
         <ThreadPullRequests
           sessionId={session.session_id}
           running={Boolean(session.running)}
-          waiting={status === "question" || status === "approval"}
+          waiting={waiting}
           updatedMs={session.updated_ms}
         />
-        {/* The pull request and worktree marks stay in sight on hover; only
-            the status mark gives its place to the actions. */}
+        {/* Requests for input stay visible alongside row actions, including on touchscreens. */}
         {worktree && <span role="img" aria-label={fill(t("ide_threads.in_worktree"), { worktree })}
           title={fill(t("ide_threads.in_worktree"), { worktree })}
           data-testid={`thread-${tag}worktree-${session.session_id}`}
           className="flex shrink-0 items-center">
           <GitBranch aria-hidden className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
         </span>}
-        <span className={cn("flex w-3.5 shrink-0 items-center justify-center", menuOpen ? "hidden" : ROW_HOVER_HIDDEN)}>
-          {busy === session.session_id
+        <span className={cn("flex w-3.5 shrink-0 items-center justify-center", !waiting && (menuOpen ? "hidden" : ROW_HOVER_HIDDEN))}>
+          {!waiting && busy === session.session_id
             ? <Loader2 aria-hidden className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
             : <StatusMark status={status} />}
         </span>
@@ -579,9 +579,11 @@ export function ThreadTree() {
     const inFolder = threads.filter((thread) => !(thread.session_id in pinned));
     const stage = foldStage[project.id] ?? 0;
     const foldLimit = stage >= FOLD_STAGES.length ? inFolder.length : FOLD_STAGES[stage];
-    const shown = inFolder.slice(0, foldLimit);
+    const hasQuestion = (thread: AgentChatSession) => threadStatus(thread, seen, openSessionId) === "question";
+    // Keep requests visible even beyond the fold limit, without polling every older thread.
+    const shown = inFolder.filter((thread, index) => index < foldLimit || hasQuestion(thread));
     const hidden = inFolder.length - shown.length;
-    const running = threads.filter((thread) => thread.running).length;
+    const running = threads.filter((thread) => thread.running && !hasQuestion(thread)).length;
     const dropBefore = projectDrop?.id === project.id && projectDrop.before;
     const dropAfter = projectDrop?.id === project.id && !projectDrop.before;
     const menuOpenHere = projectMenu?.projectId === project.id;
@@ -659,6 +661,7 @@ export function ThreadTree() {
             ? <FolderOpen aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
             : <Folder aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />}
           <span className="min-w-0 flex-1 truncate">{project.name}</span>
+          {!open && inFolder.some(hasQuestion) && <StatusMark status="question" />}
           {projectBusy === project.id
             ? <Loader2 aria-hidden className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
             : !open && running > 0 && <Loader2 aria-label={fill(t("ide_threads.count_working"), { count: running })} className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />}
