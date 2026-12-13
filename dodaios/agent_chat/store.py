@@ -1,8 +1,7 @@
 """SQLite persistence for agent-chat sessions.
 
-Mirrors ``dodaios/state/chat_store.py``: one ``sqlite3`` connection in WAL
-mode behind a ``threading.Lock`` (route handlers and the runner share the
-asyncio loop; the lock keeps a future worker-thread caller safe). Three tables:
+One WAL connection behind a lock for writes and history reads. Short
+session lookups use a separate read-only connection for file databases.
 
 ``agent_chat_sessions``
     One row per session — title, the provider / model / effort the composer
@@ -40,12 +39,15 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from dodaios.agent_chat import session_reader
 from dodaios.agent_chat.devin_store import (
     DevinFolderTrust as DevinFolderTrust,
 )
+from dodaios.agent_chat import session_reader
 from dodaios.agent_chat.devin_store import (
     DevinStoreMixin,
 )
+from dodaios.agent_chat import session_reader
 from dodaios.agent_chat.devin_store import (
     DevinThreadState as DevinThreadState,
 )
@@ -383,6 +385,7 @@ class AgentChatStore(DevinStoreMixin, PendingResumeStoreMixin, RetentionStoreMix
                 (now_ms() - _VOICE_DEDUP_KEEP_MS,),
             )
             self._conn.commit()
+        self._sessions = session_reader.SessionReader(self._path, self._conn, self._lock)
 
     def _migrate(self) -> None:
         """Add columns a database from an older build lacks (same idiom as
@@ -508,6 +511,7 @@ class AgentChatStore(DevinStoreMixin, PendingResumeStoreMixin, RetentionStoreMix
         self._migrate_devin_schema()
 
     def close(self) -> None:
+        self._sessions.close()
         with self._lock:
             self._conn.close()
 
@@ -631,10 +635,7 @@ class AgentChatStore(DevinStoreMixin, PendingResumeStoreMixin, RetentionStoreMix
         return session
 
     def get_session(self, session_id: str) -> AgentChatSession | None:
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT * FROM agent_chat_sessions WHERE session_id = ?", (session_id,)
-            ).fetchone()
+        row = self._sessions.get(session_id)
         return self._row_to_session(row) if row else None
 
     def list_sessions(
@@ -1652,6 +1653,28 @@ class AgentChatStore(DevinStoreMixin, PendingResumeStoreMixin, RetentionStoreMix
                 (int(since_ms), exclude_session),
             ).fetchone()
         return int(row[0] or 0)
+
+    def latest_turn_event(self, session_id: str) -> dict[str, Any] | None:
+        """Read just the latest visible turn boundary when opening a chat."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT seq, ts_ms, kind, payload FROM agent_chat_events "
+                "WHERE session_id = ? AND seq >= ? AND kind IN ('turn_started', 'turn_finished') "
+                "ORDER BY seq DESC LIMIT 1",
+                (session_id, self._cleared_seq(session_id)),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            payload = json.loads(row["payload"])
+        except (TypeError, ValueError):
+            payload = {}
+        return {
+            "seq": int(row["seq"]),
+            "ts_ms": int(row["ts_ms"]),
+            "kind": row["kind"],
+            "payload": payload,
+        }
 
     def list_events(
         self,

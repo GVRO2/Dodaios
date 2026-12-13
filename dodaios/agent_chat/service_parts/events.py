@@ -90,6 +90,16 @@ class EventsMixin(_HostBase):
 
         await proactive_voice.desk().tell(self, session_id, payload, store)
 
+    async def _event_vault_owner(self, session_id: str) -> str | None:
+        """Only a cold, non-society chat needs to look up its session on disk."""
+        if session_id.startswith("society:"):
+            return self._vault_owner(session_id)
+        owners = getattr(self, "_vault_owners", {})
+        if session_id in owners:
+            return owners[session_id]
+        async with self._publish_lock(session_id):
+            return await asyncio.to_thread(self._vault_owner, session_id)
+
     def _is_lead_chat(self, session_id: str) -> bool:
         try:
             from dodaios.agent_chat.lead import SURFACE
@@ -125,9 +135,7 @@ class EventsMixin(_HostBase):
             from dodaios.society.surface import agent_id_of
 
             return agent_id_of(session_id)
-        owners: dict[str, str | None] | None = getattr(self, "_vault_owners", None)
-        if owners is None:
-            owners = self._vault_owners = {}
+        owners: dict[str, str | None] = self.__dict__.setdefault("_vault_owners", {})
         if session_id in owners:
             return owners[session_id]
         try:
@@ -143,14 +151,15 @@ class EventsMixin(_HostBase):
 
             owner = LEAD_AGENT_ID
         if len(owners) > 4096:
-            owners.clear()
+            # A worker may still be reading the old dictionary.
+            owners = self._vault_owners = {}
         owners[session_id] = owner
         return owner
 
     async def _emit(self, session_id: str, event: dict[str, Any]) -> None:
         # One delivery path for every runner. Normalize only finished receipts;
         # token deltas and voice-critical streaming never perform file I/O.
-        owner = self._vault_owner(session_id)
+        owner = await self._event_vault_owner(session_id)
         if owner is not None:
             event = await _s._redact_credentials(session_id, event, owner)
         payload = event.get("payload") or {}
@@ -173,7 +182,7 @@ class EventsMixin(_HostBase):
             )
             from dodaios.core.paths import repo_root, resolve_outputs_root
 
-            session = self.store.get_session(session_id)
+            session = await asyncio.to_thread(self.store.get_session, session_id)
             if session is not None:
                 try:
                     expanded = await asyncio.to_thread(
