@@ -39,6 +39,18 @@ API_TIMEOUT_S: Final[float] = 12.0
 #: Shown when an agent runs on its own default because no fast model is known.
 CLI_DEFAULT_MODEL: Final[str] = "default"
 
+_registry: Any = None
+
+
+def _brains() -> Any:
+    """The brain provider registry, built once: loading it imports every plugin."""
+    global _registry
+    if _registry is None:
+        from dodaios.brain.provider_registry import BrainProviderRegistry
+
+        _registry = BrainProviderRegistry()
+    return _registry
+
 
 def _billing_class(billing: str) -> str:
     """The provider card's billing mode as the disclosure's cost class."""
@@ -79,12 +91,11 @@ def _usable(config: Any, provider: str, billing: str) -> bool:
 
 def summary_agents(state: Any) -> list[dict[str, Any]]:
     """Every agent that can write a front line now, subscriptions first."""
-    from dodaios.brain.resolver import _get_registry
     from dodaios.providers.catalog import PROVIDERS, provider_billing
 
     config = getattr(state, "config", None)
     try:
-        available = set(_get_registry().available())
+        available = set(_brains().available())
     except Exception:  # broad-except: no registry means no agent to offer  # noqa: BLE001
         log.warning("work summary: brain registry unavailable", exc_info=True)
         return []
@@ -124,15 +135,13 @@ def summary_brain(provider: str, model: str) -> tuple[Any, float]:
     """
     wire_model = "" if model == CLI_DEFAULT_MODEL else model
     if _is_subscription(provider):
-        from dodaios.brain.resolver import _get_registry
-
         kwargs: dict[str, Any] = {
             "structured_prompts": True,
             "cli_timeout_s": SUBSCRIPTION_TIMEOUT_S,
         }
         if wire_model:
             kwargs["model"] = wire_model
-        return _get_registry().instantiate(provider, **kwargs), SUBSCRIPTION_TIMEOUT_S + 5.0
+        return _brains().instantiate(provider, **kwargs), SUBSCRIPTION_TIMEOUT_S + 5.0
     from dodaios.agent_chat.runner_brain import brain_manager
 
     manager = brain_manager()

@@ -93,9 +93,7 @@ def test_subscription_brain_is_built_in_structured_mode(monkeypatch):
             built.update(name=name, **kwargs)
             return "brain"
 
-    from dodaios.brain import resolver
-
-    monkeypatch.setattr(resolver, "_get_registry", lambda: FakeRegistry())
+    monkeypatch.setattr(ai_agents, "_brains", lambda: FakeRegistry())
     monkeypatch.setattr(ai_agents, "_is_subscription", lambda provider: True)
     brain, budget = ai_agents.summary_brain("claude-cli", "haiku")
     assert brain == "brain"
