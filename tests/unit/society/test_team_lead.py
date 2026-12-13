@@ -707,8 +707,8 @@ async def test_the_slow_start_drill_loses_the_start_and_the_sweep_recovers_it(
 
     rt, svc = team
     leads = rt.team_leads
-    monkeypatch.setattr(bus, "_HANDLER_TIMEOUT_S", 0.05)
-    (tmp_path / "society_drill.json").write_text('{"slow_start_s": 0.4}', encoding="utf-8")
+    monkeypatch.setattr(bus, "_HANDLER_TIMEOUT_S", 0.25)
+    (tmp_path / "society_drill.json").write_text('{"slow_start_s": 1.0}', encoding="utf-8")
     svc.replies[SCOUT] = "Found: three sources."
     seen: list[str] = []
 
