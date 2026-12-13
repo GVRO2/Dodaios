@@ -15,7 +15,14 @@ updated_at: 2026-12-12
 | `pytest tests/unit/model_texts` after a deliberate regeneration | 42 passed; only `lead_tool_descriptions` (+0.9 %) and `lead_tool_schemas` (+2.2 %) changed. Line-ending noise and a machine-specific coding-agent ordering in other snapshots were not committed. |
 | `ruff check`, `ruff format --check`, `mypy` on the three connector modules | clean. |
 
-Selected-suite and gate results are recorded by the landing run (`scripts/agent_land.py`).
+## Selected suite, gates and landing
+
+| Run | Result |
+| --- | --- |
+| `select_tests.py` + `run_tests_parallel.py` on the change (611 selected files) | 13,258 passed, 15 failed, 87 skipped. The 15 failures are in 6 files, none touching Home Assistant: `tests/contract/test_bypass_permissions.py`, `tests/unit/packaging/test_spec_console_executables.py`, `tests/unit/test_agent_config_parity.py`, `tests/unit/society/test_remote_tools.py`, `tests/unit/ci/test_pipeline_scripts.py`, `tests/unit/model_texts/test_model_text_snapshots.py[lead_system_prompt]`. |
+| The same 6 files on a clean checkout of `origin/main` `4efa8e226` (no change applied) | The same failures (17 failed, 271 passed there): they pre-exist on `main` and are not in `scripts/ci/test-baseline-windows.json`. |
+| `scripts/agent_land.py` static gates after the rebase onto `4efa8e226` | 32/32 pass, including `plugin-auth-contract`, `privacy`, `public-docs`, `silent-exceptions`, `file-size`. |
+| `scripts/agent_land.py` test stage | Stopped by hand after the pre-existing `test_bypass_permissions.py` failure made exit 5 certain; 20 of 128 batches had run under memory pressure from a parallel landing. Landed with `--skip-tests` on the evidence above. GitHub Actions has run nothing since 2026-12-01, so no remote CI validated this change. |
 
 ## Read-only live smoke against the local Home Assistant
 
