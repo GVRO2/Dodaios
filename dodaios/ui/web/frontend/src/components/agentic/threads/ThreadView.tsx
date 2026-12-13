@@ -26,7 +26,7 @@ import { MagicWords, SlashCommands, ThreadTimeline } from "./ThreadTimeline";
 import { MAGIC_WORD_RUNNERS } from "@/lib/magicWords";
 import { OpenSubagent, SubagentDock, SubagentHeader } from "./ThreadSubagents";
 import { useRecalledMessages, withoutRecalled } from "./recalledMessages";
-import { fetchDiscoveredAgents, listSubagents, mergeDiscovered, subagentPath, subagentTurn, type DiscoveredAgent } from "./subagents";
+import { fetchDiscoveredAgents, listSubagents, mergeDiscovered, subagentPath, subagentTimeline, type DiscoveredAgent } from "./subagents";
 import { projectIdFor, rememberedSeat, useThreadChat, useThreadChatStore } from "./threadModel";
 import { TeamThreadView } from "./team/TeamThreadView";
 
@@ -291,17 +291,29 @@ export function ThreadView({ onScreen, column }: {
       return;
     }
     let stopped = false;
+    let timer: number | undefined;
+    let controller: AbortController | null = null;
+    const schedule = () => {
+      if (stopped || !running) return;
+      timer = window.setTimeout(load, 4000);
+    };
     const load = () => {
-      fetchDiscoveredAgents(id)
+      controller?.abort();
+      controller = new AbortController();
+      fetchDiscoveredAgents(id, controller.signal)
         .then((agents) => { if (!stopped) setDiscovered({ sessionId: id, agents }); })
         // A failed read leaves the cards the stream reported; the next poll or visit tries again.
-        .catch((error: unknown) => console.debug("thread sub-agents unavailable", error));
+        .catch((error: unknown) => {
+          if (error instanceof DOMException && error.name === "AbortError") return;
+          console.debug("thread sub-agents unavailable", error);
+        })
+        .finally(schedule);
     };
     load();
-    const timer = running ? window.setInterval(load, 4000) : undefined;
     return () => {
       stopped = true;
-      if (timer !== undefined) window.clearInterval(timer);
+      controller?.abort();
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [discoversSubagents, selection.sessionId, running, onScreen]);
   // The store still holds the thread left behind until it opens the picked one: never show that.
@@ -315,7 +327,7 @@ export function ThreadView({ onScreen, column }: {
   const agents = useMemo(() => listSubagents(items), [items]);
   const agentPath = useMemo(() => (openAgent ? subagentPath(agents, openAgent) : []), [agents, openAgent]);
   const agent = agentPath.length ? agentPath[agentPath.length - 1] : null;
-  const agentItems = useMemo(() => (agent ? [subagentTurn(agent)] : []), [agent]);
+  const agentItems = useMemo(() => (agent ? subagentTimeline(agent) : []), [agent]);
   const userCount = timeline.items.filter((item) => item.type === "user").length;
 
   // The sidebar lists the open thread's sub-agents under it — the main
@@ -435,7 +447,8 @@ export function ThreadView({ onScreen, column }: {
     onCloudRepo={(repo) => void chatStore.getState().setDraft({ cloudRepo: repo, cloudBranch: "" })}
     cloudBranch={cloudBranch}
     onCloudBranch={(branch) => void chatStore.getState().setDraft({ cloudBranch: branch })}
-    draft={isDraft} checkout={checkout} onCheckout={setCheckout} base={base} onBase={setBase} locked={running} />;
+    draft={isDraft} checkout={checkout} onCheckout={setCheckout} base={base} onBase={setBase} locked={running}
+    pendingMove={session?.pending_move ?? ""} />;
 
   return <div ref={viewRoot} className="relative flex h-full min-h-0 flex-col" data-testid="thread-view">
     {memberOf && <BackToTeam teamId={memberOf} projectId={project.id} />}
@@ -472,7 +485,7 @@ export function ThreadView({ onScreen, column }: {
       : <MagicWords.Provider value={magicWords}><SlashCommands.Provider value={slashCommands}><OpenSubagent.Provider value={setOpenAgent}>
         {agent
           ? <ThreadTimeline items={agentItems} sessionId={`agent:${agent.id}`} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
-            lead={<SubagentHeader entry={agent} path={agentPath} onOpen={setOpenAgent} />} />
+            lead={<SubagentHeader entry={agent} path={agentPath} onOpen={setOpenAgent} canDiscover={discoversSubagents} />} />
           : <ThreadTimeline items={items} sessionId={selection.sessionId} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
             hasOlder={Boolean(timeline.hasOlder)} loadingOlder={loadingOlder}
             onLoadOlder={selection.sessionId ? () => void chatStore.getState().loadOlderEvents?.(selection.sessionId!) : undefined} />}
@@ -483,7 +496,8 @@ export function ThreadView({ onScreen, column }: {
           className="selection-text-only pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background from-[length:calc(100%-1.5rem)] to-transparent px-5 pb-4 pt-6">
           <div className="selection-text-only pointer-events-auto">
             {session && isCloud && activeProvider?.cloud && (
-              <ThreadCloudBar key={session.session_id} session={session} cloud={activeProvider.cloud} running={running} />
+              <ThreadCloudBar key={session.session_id} session={session} cloud={activeProvider.cloud} running={running}
+                onContinueHere={() => void chatStore.getState().setDraft({ computerId: "" })} />
             )}
             <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce} strip={strip} onScreen={onScreen}
               subagentModel={agent?.model ?? ""}

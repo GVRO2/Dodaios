@@ -8,9 +8,7 @@ import { isHtmlPath, ChatFileIcon, ChatLinkCwd, ChatPathOpener } from "@/compone
 import { CredentialCard } from "@/components/agentchat/CredentialCard";
 import { QuestionCard } from "@/components/agentchat/QuestionCard";
 import { ASIDE_ASKED, CONVERSATION_CLEARED, STEER_PREFIX, waitsOnCard, type NoticeItem, type SetupStep, type TextBlock, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserAttachment, type UserItem } from "@/components/agentchat/reduce";
-import { isContextHandover } from "@/components/agentchat/contextHandover";
-import { isModelFallback } from "@/components/agentchat/modelFallback";
-import { ClearedLine, ContextHandoverLine, ModelFallbackLine } from "./ThreadNoticeLines";
+import { ClearedLine, quietNoticeLine } from "./ThreadNoticeLines";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
 import { plural, readableOutput, tr, traceDuration, type Call } from "@/components/agentchat/traceEntries";
 import { fill, useI18nStore, useT } from "@/i18n";
@@ -31,7 +29,7 @@ import { turnErrorText } from "@/components/agentchat/turnError";
 import { useSideFileStore } from "@/store/sideFile";
 import { DiffStat, DiffView } from "./ThreadDiff";
 import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIcon";
-import { MagicWordText } from "./MagicWordText";
+import { MagicWordText, SentTextWithPullRequests } from "./MagicWordText";
 import { CodingAgentLink } from "./CodingAgentLink";
 import { splitThreadLinks } from "./threadMentions";
 import { projectPath, splitPath } from "./threadPaths";
@@ -596,18 +594,18 @@ export const MagicWords = createContext(false);
 /** Whether this thread's agent reads slash commands, so a sent `/goal` shows in the command blue. */
 export const SlashCommands = createContext(false);
 
-/** A sent message naming other threads: each as that thread's link, inside the sentence. */
+/** A sent message naming other threads or pull requests: each as an inline link. */
 function SentWithThreads({ text, magic }: { text: string; magic: boolean }) {
   return <>{splitThreadLinks(text).map((part, index) => "sessionId" in part
     ? <CodingAgentLink key={index} threadRef={part.sessionId} label={part.label} words={part.label} />
-    : <MagicWordText key={index} text={part.text} magic={magic} />)}</>;
+    : <SentTextWithPullRequests key={index} text={part.text} magic={magic} />)}</>;
 }
 
 function UserBubble({ item }: { item: UserItem }) {
   const t = useT();
   const magic = useContext(MagicWords);
   const command = useContext(SlashCommands) ? sentCommandSpan(item.text) : null;
-  const threadLinked = splitThreadLinks(item.text).some((part) => "sessionId" in part);
+  const threadLinked = splitThreadLinks(item.text).some((part) => "sessionId" in part) || /\]\(https:\/\/github\.com\/[^)\s]+\/pull\/[1-9]\d*\)/.test(item.text);
   const menuRef = useMessageMenu(item.text);
   return <div ref={menuRef} className="group flex flex-col items-end gap-1" data-testid="thread-user-message">
     {item.author && <div className="flex items-center gap-1.5 pr-1 text-xs text-muted-foreground" data-testid="thread-message-author">
@@ -1150,9 +1148,9 @@ function ItemView({ item, tone, plans }: { item: TimelineItem } & Pick<ThreadTur
   if (item.type === "turn") return <ThreadTurn turn={item} tone={tone} plans={plans} />;
   if (item.type === "error") return <ErrorLine text={item.text} />;
   if (item.type === "notice") {
-    if (isModelFallback(item)) return <ModelFallbackLine item={item} />;
     if (isDevinNotice(item.kind)) return <DevinNoticeLine item={item} />;
-    if (isContextHandover(item)) return <ContextHandoverLine item={item} />;
+    const quiet = quietNoticeLine(item);
+    if (quiet) return quiet;
     if (item.kind === ASIDE_ASKED) return <AsideCard item={item} />;
     if (item.kind === CONVERSATION_CLEARED) return <ClearedLine />;
     return <p data-testid={item.kind === "thread_command" && item.text.includes("\n") ? "thread-command-notice" : undefined} className={item.kind === "thread_command" && item.text.includes("\n") ? "overflow-x-auto whitespace-pre-wrap rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 font-mono text-xs leading-5 text-foreground/90" : "text-center text-xs text-muted-foreground"}>{item.agentName ? `${item.agentName}: ` : ""}{item.text}</p>;
