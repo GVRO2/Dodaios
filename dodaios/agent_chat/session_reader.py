@@ -2,10 +2,36 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import sqlite3
 import threading
 from _thread import LockType
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
+
+log = logging.getLogger(__name__)
+
+
+def decode_event_rows(rows: Sequence[sqlite3.Row]) -> list[dict[str, Any]]:
+    """Decode ``agent_chat_events`` rows into dicts, logging corrupt JSON."""
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        try:
+            payload = json.loads(r["payload"])
+        except (TypeError, ValueError):
+            log.warning("agent chat: corrupt event payload at seq %s", r["seq"], exc_info=True)
+            payload = {}
+        out.append(
+            {
+                "seq": int(r["seq"]),
+                "ts_ms": int(r["ts_ms"]),
+                "kind": r["kind"],
+                "payload": payload,
+            }
+        )
+    return out
 
 
 class SessionReader:

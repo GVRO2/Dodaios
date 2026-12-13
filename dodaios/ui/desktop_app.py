@@ -3795,49 +3795,10 @@ class DesktopApp:
                     _upgrade_wake_model_bg(), name="wake-model-turbo-upgrade"
                 )
         except Exception as exc:  # noqa: BLE001
-            from loguru import logger
+            from dodaios.ui.desktop_boot import report_voice_init_failure
 
             self._release_voice_boot_waiters()
-            # FAIL-LOUD (2026-05-28 "Hey Jarvis silently dead" incident): a
-            # fatal speech-pipeline init crash used to degrade to a SILENT
-            # warning, so voice went dead with no signal at all. Degrading is
-            # still allowed (cloud-first: the app must not die without a mic),
-            # but never silently — ERROR-level log PLUS an audible disconnect
-            # tone so a voice-first user notices immediately. AD-OE6 ("zero
-            # silent drops").
-            logger.opt(exception=exc).error(
-                "VOICE OFFLINE — Speech-Pipeline crashed at startup; "
-                "the wake word will not respond until restart."
-            )
-            try:
-                from dodaios.audio.alerts import play_voice_offline_alert
-
-                loop.create_task(
-                    play_voice_offline_alert(self.cfg.audio.output_device or None),
-                    name="voice-offline-alert",
-                )
-            except Exception:  # noqa: BLE001 — the alert must never crash boot
-                logger.debug("could not schedule voice-offline alert", exc_info=True)
-            # UI un-stick (permanent "Getting ready to listen" bug): the frontend's
-            # startup banner + top-left "STARTING…" status clear ONLY when a
-            # VoiceBootStatus(ready=True) is published. A crash in pipeline
-            # construction here would otherwise publish NO status at all (warm-up
-            # never runs), so the banner sticks forever even though the user can
-            # already type. Voice is genuinely offline, so emit ready=True with an
-            # honest "voice_unavailable" detail to release the UI — text works,
-            # voice does not until restart. Guarded so the un-stick never re-crashes
-            # boot. (A slower, pipeline-independent backstop also lives in the
-            # WebServer's voice-ready watchdog for the warm-up-hang case.)
-            try:
-                from dodaios.core.events import VoiceBootStatus as _VBS
-
-                if bus is not None:
-                    loop.create_task(
-                        bus.publish(_VBS(ready=True, detail="voice_unavailable")),
-                        name="voice-offline-ready-signal",
-                    )
-            except Exception:  # noqa: BLE001 — the un-stick must never crash boot
-                logger.debug("could not publish voice-unavailable ready signal", exc_info=True)
+            report_voice_init_failure(self, loop, bus, exc)
 
     def _install_focus_route(self, server: WebServer) -> None:
         """Replaces the placeholder ``/api/window/focus`` with a real call.

@@ -313,7 +313,7 @@ def test_desktop_voice_start_does_not_wait_for_brain_ready(monkeypatch, tmp_path
 
     app = DesktopApp.__new__(DesktopApp)
     app.cfg = _cfg(tmp_path)
-    app.session_token = "test-session-token"
+    app.session_token = "test-session-token"  # noqa: S105 - inert test fixture
     app._backend_loop = None
     app._server = None
     app._shutdown_done = False

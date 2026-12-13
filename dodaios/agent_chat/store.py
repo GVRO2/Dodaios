@@ -43,11 +43,9 @@ from dodaios.agent_chat import session_reader
 from dodaios.agent_chat.devin_store import (
     DevinFolderTrust as DevinFolderTrust,
 )
-from dodaios.agent_chat import session_reader
 from dodaios.agent_chat.devin_store import (
     DevinStoreMixin,
 )
-from dodaios.agent_chat import session_reader
 from dodaios.agent_chat.devin_store import (
     DevinThreadState as DevinThreadState,
 )
@@ -1663,18 +1661,7 @@ class AgentChatStore(DevinStoreMixin, PendingResumeStoreMixin, RetentionStoreMix
                 "ORDER BY seq DESC LIMIT 1",
                 (session_id, self._cleared_seq(session_id)),
             ).fetchone()
-        if row is None:
-            return None
-        try:
-            payload = json.loads(row["payload"])
-        except (TypeError, ValueError):
-            payload = {}
-        return {
-            "seq": int(row["seq"]),
-            "ts_ms": int(row["ts_ms"]),
-            "kind": row["kind"],
-            "payload": payload,
-        }
+        return session_reader.decode_event_rows([row])[0] if row is not None else None
 
     def list_events(
         self,
@@ -1713,21 +1700,7 @@ class AgentChatStore(DevinStoreMixin, PendingResumeStoreMixin, RetentionStoreMix
                     "WHERE session_id = ? AND seq > ? AND seq <= ? ORDER BY seq ASC",
                     (session_id, floor, ceiling),
                 ).fetchall()
-        out: list[dict[str, Any]] = []
-        for r in rows:
-            try:
-                payload = json.loads(r["payload"])
-            except (TypeError, ValueError):
-                payload = {}
-            out.append(
-                {
-                    "seq": int(r["seq"]),
-                    "ts_ms": int(r["ts_ms"]),
-                    "kind": r["kind"],
-                    "payload": payload,
-                }
-            )
-        return out
+        return session_reader.decode_event_rows(rows)
 
     def list_events_of(
         self, session_id: str, kinds: Sequence[str], *, after_seq: int = 0

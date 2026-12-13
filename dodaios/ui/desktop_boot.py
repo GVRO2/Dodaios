@@ -29,6 +29,45 @@ from typing import Any
 from dodaios.ui import desktop_app as _da
 
 
+def report_voice_init_failure(
+    app: Any,
+    loop: asyncio.AbstractEventLoop,
+    bus: Any,
+    exc: BaseException,
+) -> None:
+    """Log a fatal startup speech-pipeline crash, play an alert and release the UI."""
+    from loguru import logger
+
+    # FAIL-LOUD (2026-05-28 "Hey Jarvis silently dead" incident): degrading is
+    # allowed (cloud-first: the app must not die without a mic), but never
+    # silently — ERROR-level log PLUS an audible disconnect tone. AD-OE6.
+    logger.opt(exception=exc).error(
+        "VOICE OFFLINE — Speech-Pipeline crashed at startup; "
+        "the wake word will not respond until restart."
+    )
+    try:
+        from dodaios.audio.alerts import play_voice_offline_alert
+
+        loop.create_task(
+            play_voice_offline_alert(app.cfg.audio.output_device or None),
+            name="voice-offline-alert",
+        )
+    except Exception:  # noqa: BLE001 — the alert must never crash boot
+        logger.debug("could not schedule voice-offline alert", exc_info=True)
+    # UI un-stick: release the startup banner with an honest "voice_unavailable"
+    # detail so text input works immediately even when voice failed to boot.
+    try:
+        from dodaios.core.events import VoiceBootStatus as _VBS
+
+        if bus is not None:
+            loop.create_task(
+                bus.publish(_VBS(ready=True, detail="voice_unavailable")),
+                name="voice-offline-ready-signal",
+            )
+    except Exception:  # noqa: BLE001 — the un-stick must never crash boot
+        logger.debug("could not publish voice-unavailable ready signal", exc_info=True)
+
+
 class BackendBoot:
     """One backend boot: build it with the app, call the phases in order."""
 
