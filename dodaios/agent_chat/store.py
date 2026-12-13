@@ -81,7 +81,9 @@ CREATE TABLE IF NOT EXISTS agent_chat_sessions (
     build_mode       TEXT NOT NULL DEFAULT '',
     cleared_seq      INTEGER NOT NULL DEFAULT 0,
     cloud_repo       TEXT NOT NULL DEFAULT '',
-    cloud_branch     TEXT NOT NULL DEFAULT ''
+    cloud_branch     TEXT NOT NULL DEFAULT '',
+    pending_move     TEXT NOT NULL DEFAULT '',
+    conversation_on  TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS agent_chat_events (
     session_id  TEXT NOT NULL,
@@ -325,6 +327,10 @@ class AgentChatSession:
     #: Remote branch name targeted when running in a provider's cloud;
     #: empty = infer from the repository's default / pushed branch.
     cloud_branch: str = ""
+    #: Waiting move target (``here``, computer id, or cloud target); empty = none.
+    pending_move: str = ""
+    #: Where the CLI conversation file still lives after a move; empty = already here.
+    conversation_on: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -500,6 +506,7 @@ class AgentChatStore(
             self._conn.execute(
                 "ALTER TABLE agent_chat_sessions ADD COLUMN cloud_branch TEXT NOT NULL DEFAULT ''"
             )
+        self._migrate_move_columns(have)
         pr_cols = {r["name"] for r in self._conn.execute(
             "PRAGMA table_info(agent_chat_pending_resumes)").fetchall()}
         if pr_cols and "retry_state" not in pr_cols:
@@ -838,6 +845,8 @@ class AgentChatStore(
             "computer_id",
             "cloud_repo",
             "cloud_branch",
+            "pending_move",
+            "conversation_on",
         }
         updates = {k: v for k, v in fields.items() if k in allowed and v is not None}
         if not updates:
@@ -920,7 +929,8 @@ class AgentChatStore(
         ts = now_ms()
         with self._lock:
             cur = self._conn.execute(
-                "UPDATE agent_chat_sessions SET vendor_session = ?, updated_ms = ? "
+                "UPDATE agent_chat_sessions SET vendor_session = ?, conversation_on = '', "
+                "updated_ms = ? "
                 "WHERE session_id = ? AND provider = ? AND account_id = ? AND runtime = ? "
                 "AND cwd = ? AND computer_id = ? AND cloud_repo = ? AND cloud_branch = ?",
                 (
@@ -1995,4 +2005,6 @@ class AgentChatStore(
             cleared_seq=i("cleared_seq"),
             cloud_repo=s("cloud_repo"),
             cloud_branch=s("cloud_branch"),
+            pending_move=s("pending_move"),
+            conversation_on=s("conversation_on"),
         )

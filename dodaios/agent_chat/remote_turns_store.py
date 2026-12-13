@@ -33,6 +33,17 @@ class RemoteTurnsStoreMixin:
     _conn: sqlite3.Connection
     _lock: threading.Lock
 
+    def _migrate_move_columns(self, have: set[str]) -> None:
+        if "pending_move" not in have:
+            self._conn.execute(
+                "ALTER TABLE agent_chat_sessions ADD COLUMN pending_move TEXT NOT NULL DEFAULT ''"
+            )
+        if "conversation_on" not in have:
+            self._conn.execute(
+                "ALTER TABLE agent_chat_sessions ADD COLUMN conversation_on TEXT NOT NULL "
+                "DEFAULT ''"
+            )
+
     @staticmethod
     def _remote_turn_row(row: sqlite3.Row) -> dict[str, Any]:
         try:
