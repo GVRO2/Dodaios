@@ -74,7 +74,8 @@ Rules specific to media:
 
 - **Volume is the risky one.** Never raise the volume by more than the person asked, never set a high level late at night without an explicit request, and prefer steps or a stated percentage over guesses.
 - **Turning off interrupts whoever is watching.** Confirm even when the request is clear.
-- **`turn_on` often fails** on TVs in deep standby: a network-controlled TV can usually be turned off but only turned back on through Wake-on-LAN, SmartThings or an "IP remote"/"power on with mobile" setting on the TV. Report a non-response as unverified, not as success.
+- **`turn_on` often fails.** A TV in network standby still answers on the network but reports `off`; `media_player.turn_on` can then time out, and Wake-on-LAN sent from Home Assistant in a Docker container does not reach the LAN. Sending the power key through the remote (`remote.send_command` with `KEY_POWER`) usually wakes a Samsung TV from network standby. Read the state back and report a non-response as unverified, never as success.
+- **YouTube videos** on `samsungtv_smart`: `play_media` with `media_content_type: url`, a `youtube.com/watch?v=…` link and `enqueue: play` casts the video, but only when the YouTube app is in the integration's app list (options → advanced → app list, for example `YouTube: 111299001912`); otherwise the log says "Youtube app ID not available" and nothing plays. A channel page cannot be cast; play one of the channel's videos instead.
 - **Art mode** (`set_art_mode` in `samsungtv_smart`) only works on Samsung The Frame models.
 
 ## Diagnosing
