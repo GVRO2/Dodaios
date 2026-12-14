@@ -5,7 +5,9 @@ are open" and their de/es/pt phrasings here with zero LLM in the loop
 (roadmap Lote 13.3a). The tool answers from the Agentic-IDE registry's active
 workspace folder — the folder the person is actually looking at — never from
 a guessed directory, and its output is already in the turn's language because
-the DIRECT fast path speaks tool output verbatim.
+the DIRECT fast path speaks tool output verbatim. It lives in ``brain`` (not
+``plugins.tool``) because the workspace registry is an IDE-layer service the
+plugin layer may not import.
 
 Risk tier: ``safe`` — read-only ``git status``/registry reads, no mutation.
 """
@@ -18,8 +20,9 @@ from typing import Any
 
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.core.protocols import ExecutionContext, ToolResult
+from dodaios.core.turn_language import resolve_turn_language
 from dodaios.i18n import catalog as i18n_catalog
-from dodaios.voice.action_phrases import resolve_phrase_language
+from dodaios.i18n.locales import phrase_locale
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +36,7 @@ def _phrase(key: str, lang: str, **fields: object) -> str:
     template = _PHRASES.get(key, {}).get(lang) or _PHRASES.get(key, {}).get("en", key)
     try:
         return template.format(**fields)
-    except (KeyError, IndexError):
+    except (KeyError, IndexError):  # our own templates; a missing field shows the template
         return template
 
 
@@ -45,7 +48,7 @@ def _active_folder() -> Path | None:
         session = get_registry().session
         folder = str(getattr(session, "folder", "") or "") if session is not None else ""
         return Path(folder) if folder else None
-    except Exception:  # noqa: BLE001 — no IDE registry in this process: no folder
+    except Exception:  # broad-except: no IDE registry in this process means no folder
         log.debug("workspace_status: no active workspace folder", exc_info=True)
         return None
 
@@ -73,11 +76,10 @@ async def _git_status(folder: Path) -> tuple[str, dict[str, int]] | str:
             branch = line[3:].split("...")[0].strip()
         elif line.startswith("??"):
             untracked += 1
-        elif line[:1] in "MADRC" or line[1:2] in "MD":
-            if line[0] != " " and line[0] != "?":
-                staged += 1
-            else:
-                modified += 1
+        elif line[0] != " " and line[0] != "?":
+            staged += 1
+        else:
+            modified += 1
     return branch or "HEAD", {"staged": staged, "modified": modified, "untracked": untracked}
 
 
@@ -107,7 +109,8 @@ class WorkspaceStatusTool:
     }
 
     async def execute(self, args: dict[str, Any], ctx: ExecutionContext) -> ToolResult:
-        lang = resolve_phrase_language(None, str(getattr(ctx, "user_utterance", "") or ""))
+        utterance = str(getattr(ctx, "user_utterance", "") or "")
+        lang = phrase_locale(resolve_turn_language("unknown", utterance, default="en"))
         section = str((args or {}).get("section") or "git")
         if section == "workspaces":
             return await self._workspaces(lang)
@@ -118,7 +121,7 @@ class WorkspaceStatusTool:
             from dodaios.agentic_ide.session import get_registry  # noqa: PLC0415
 
             cards = get_registry().workspaces()
-        except Exception:  # noqa: BLE001 — registry unavailable: say so honestly
+        except Exception:  # broad-except: registry unavailable — answer honestly below
             log.debug("workspace_status: registry unavailable", exc_info=True)
             cards = []
         if not cards:

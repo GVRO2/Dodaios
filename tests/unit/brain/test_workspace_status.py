@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 
 from dodaios.core.protocols import ExecutionContext
-from dodaios.plugins.tool import workspace_status as ws
+from dodaios.brain import workspace_status as ws
 
 
 def _ctx(utterance: str = "git status") -> ExecutionContext:
@@ -101,5 +101,5 @@ async def test_workspaces_section_empty(monkeypatch: pytest.MonkeyPatch) -> None
 
 def test_german_output_when_asked_in_german(monkeypatch: pytest.MonkeyPatch) -> None:
     assert ws._phrase("ws_git_clean", "de", branch="main") == (
-        "Auf Branch main: der Workspace ist sauber."
+        "Auf Branch main: der Workspace ist sauber."  # i18n-allow
     )

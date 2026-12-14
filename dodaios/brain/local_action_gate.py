@@ -647,6 +647,13 @@ _WORKSPACES_LIST_RE = re.compile(
 )
 
 
+def _match_quick_direct_fast_path(normalized: str) -> LocalActionPlan | None:
+    """The cheap one-call plans tried before any GUI/vision routing."""
+    return _match_browser_url_fast_path(normalized) or _match_workspace_status_fast_path(
+        normalized
+    )
+
+
 def _match_workspace_status_fast_path(normalized: str) -> LocalActionPlan | None:
     """Deterministic git-status / workspace-list plan, or None to fall through."""
     if _GIT_STATUS_RE.match(normalized) or _REPO_STATE_RE.match(normalized):
@@ -1069,18 +1076,13 @@ def match_local_action(
     if direct is not None:
         return direct
 
-    # Browser+URL goals are a single argv launch — checked BEFORE the
-    # visual-target / desktop-control branches, which would otherwise send
-    # them into the multi-minute vision loop (2026-06-10 latency collapse).
-    browser_url = _match_browser_url_fast_path(normalized)
-    if browser_url is not None:
-        return browser_url
-
-    # Read-only workspace/git questions are one cheap call — no vision loop,
-    # no LLM (checked before the GUI branches that would claim them).
-    workspace_status = _match_workspace_status_fast_path(normalized)
-    if workspace_status is not None:
-        return workspace_status
+    # Single-call read-only goals (browser+URL launch, git/workspace status)
+    # are checked BEFORE the visual-target / desktop-control branches, which
+    # would otherwise send them into the multi-minute vision loop
+    # (2026-06-10 latency collapse; Lote 13.3a for the status questions).
+    quick_direct = _match_quick_direct_fast_path(normalized)
+    if quick_direct is not None:
+        return quick_direct
 
     if _matches_visual_target(normalized):
         return LocalActionPlan(

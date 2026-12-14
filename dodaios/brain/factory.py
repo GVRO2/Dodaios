@@ -618,19 +618,14 @@ def _load_tools_for_tier(
     return tools
 
 
-def _load_local_action_tools(
-    *,
-    bus: Any,
-    harness_manager: Any,
-    config: Any,
-) -> dict[str, Any]:
+def _load_local_action_tools(*, bus: Any, harness_manager: Any, config: Any) -> dict[str, Any]:
     """Load hidden tools for the deterministic local-action fast path."""
+    from dodaios.brain.workspace_status import WorkspaceStatusTool
     from dodaios.plugins.tool.dispatch_to_harness import DispatchToHarnessTool
     from dodaios.plugins.tool.hotkey import HotkeyTool
     from dodaios.plugins.tool.open_app import OpenAppTool
     from dodaios.plugins.tool.reset_orb_position import ResetOrbPositionTool
     from dodaios.plugins.tool.type_text import TypeTextTool
-    from dodaios.plugins.tool.workspace_status import WorkspaceStatusTool
 
     return {
         "open_app": OpenAppTool(),
