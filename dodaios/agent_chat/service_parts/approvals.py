@@ -63,18 +63,12 @@ class ApprovalsMixin(_HostBase):
             # The person approved exactly this call on a card they had set aside
             # (approval_defer.py): their click, given earlier, answers it.
             return "allow"
-        if self._saved_rules_may_answer(session_id, name, args):
-            # The same tool call asked again after a restart answers on the card
-            # the person already sees (_hold_unanswered_approvals).
-            if self._narrow_allows(session_id, name, args):
-                # The person's own narrow rule from an earlier card covers this call.
-                return "allow"
-            if name in self._tool_always.get(session_id, ()):
-                return "allow"
-            if self._timed_allows(session_id, name):
-                return "allow"
-            if self._standing_rule_allows(session_id, name, args):
-                return "allow"
+        if self._saved_rules_may_answer(session_id, name, args) and self._rule_allows(
+            session_id, name, args
+        ):
+            # A rule the person saved earlier answers instead of a new card:
+            # their own narrow rule, a standing "always", or a timed grant.
+            return "allow"
         held = self._unanswered.pop((session_id, turn_id, call_id), "") if call_id else ""
         approval_id = held if held and held not in self._approvals else uuid.uuid4().hex
         loop = asyncio.get_running_loop()
@@ -308,21 +302,10 @@ class ApprovalsMixin(_HostBase):
             raise ValueError(f"narrow must be one of {_s.RULE_NARROWS}")
         if narrow and scope != "chat":
             raise ValueError("a narrow rule lives in this chat")
-        if ttl_s:
-            if decision != "allow_always":
-                raise ValueError("a timed grant only rides on allow_always")
-            if not 0 < ttl_s <= _TIMED_ALWAYS_MAX_S:
-                raise ValueError(f"ttl_s must be between 1 and {int(_TIMED_ALWAYS_MAX_S)}")
         deferred = self.deferred_approvals.session_of(approval_id) == session_id
-        if ttl_s:
-            tool_name = self._timed_grant_tool(approval_id, session_id, deferred)
-            if tool_name:
-                self._grant_timed(session_id, tool_name, ttl_s)
-                if not deferred:
-                    self._approval_timed[approval_id] = ttl_s
-                # The grant, not a standing rule, answers the same tool until
-                # it expires: this card itself only runs once.
-                decision = "allow"
+        decision = self._apply_timed_grant(
+            approval_id, session_id, deferred, decision, ttl_s
+        )
         feedback_limit = 2000
         if review is not None:
             item = self.deferred_approvals.get(approval_id) if deferred else None
@@ -687,6 +670,47 @@ class ApprovalsMixin(_HostBase):
             return False
 
     # -------------------------------------------------------- timed grants
+
+    def _apply_timed_grant(
+        self,
+        approval_id: str,
+        session_id: str,
+        deferred: bool,
+        decision: str,
+        ttl_s: float,
+    ) -> str:
+        """Validate a timed "always" and record the grant; returns the decision.
+
+        The grant, not a standing rule, answers the same tool until it expires:
+        this card itself only runs once, so its decision becomes a plain allow.
+        """
+        if not ttl_s:
+            return decision
+        if decision != "allow_always":
+            raise ValueError("a timed grant only rides on allow_always")
+        if not 0 < ttl_s <= _TIMED_ALWAYS_MAX_S:
+            raise ValueError(f"ttl_s must be between 1 and {int(_TIMED_ALWAYS_MAX_S)}")
+        tool_name = self._timed_grant_tool(approval_id, session_id, deferred)
+        if tool_name:
+            self._grant_timed(session_id, tool_name, ttl_s)
+            if not deferred:
+                self._approval_timed[approval_id] = ttl_s
+            return "allow"
+        return decision
+
+    def _rule_allows(self, session_id: str, name: str, args: dict[str, Any]) -> bool:
+        """Any saved rule — narrow, standing or timed — that covers this call."""
+        return (
+            self._narrow_allows(session_id, name, args)
+            or name in self._tool_always.get(session_id, ())
+            or self._broad_rules_allow(session_id, name, args)
+        )
+
+    def _broad_rules_allow(self, session_id: str, name: str, args: dict[str, Any]) -> bool:
+        """Standing and timed "always" rules that answer without a new card."""
+        return self._timed_allows(session_id, name) or self._standing_rule_allows(
+            session_id, name, args
+        )
 
     def _timed_grant_tool(self, approval_id: str, session_id: str, deferred: bool) -> str:
         """The tool a timed grant covers, from the card's recorded call."""
