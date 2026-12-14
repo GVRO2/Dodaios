@@ -94,7 +94,7 @@ def _launch_analysis(folder: Path, readable: list[tuple[str, bytes, str]]) -> No
     async def run() -> None:
         try:
             analysed = await _analyze(readable)
-        except Exception:  # noqa: BLE001 — _analyze never raises; the task must not either
+        except Exception:  # broad-except: background vision task must never raise unhandled
             log.info("chat attach: background analysis failed", exc_info=True)
             analysed = []
         _remember(folder, readable, analysed)
@@ -369,11 +369,17 @@ async def ingest(
     if not attached:
         raise AttachmentError("That attachment carried nothing this chat could use.")
 
-    # Images go to a vision model in the background: the describe is a model
-    # call that can take a minute on a local brain, and the composer must not
-    # wait for it — the reading is picked up by reference when the message is
-    # sent (fill_from_pending). Documents keep the synchronous path: their
-    # extraction is CPU work, not a model call.
+    return await _analyze_and_build(folder, attached, readable, describe_images=describe_images)
+
+
+async def _analyze_and_build(
+    folder: Path,
+    attached: list[tuple[str, str]],
+    readable: list[tuple[str, bytes, str]],
+    *,
+    describe_images: bool,
+) -> list[Any]:
+    """Run synchronous document extraction and launch background vision analysis for images."""
     images: list[tuple[str, bytes, str]] = []
     others: list[tuple[str, bytes, str]] = []
     for row in readable:
@@ -383,16 +389,15 @@ async def ingest(
         _launch_analysis(folder, images)
 
     found = _one_per_file(attached, analysed)
-    if images:
-        # A pending image is not "too large or unreadable" — say what is true.
-        pending_refs = {row[2] for row in images}
-        found = [
-            replace(item, note="Still being read; it is attached as a file.")
-            if item.reference in pending_refs and not item.detail
-            else item
-            for item in found
-        ]
-    return found
+    if not images:
+        return found
+    pending_refs = {row[2] for row in images}
+    return [
+        replace(item, note="Still being read; it is attached as a file.")
+        if item.reference in pending_refs and not item.detail
+        else item
+        for item in found
+    ]
 
 
 def _one_per_file(attached: list[tuple[str, str]], analysed: list[Any]) -> list[Any]:

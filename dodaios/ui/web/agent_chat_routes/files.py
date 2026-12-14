@@ -126,7 +126,11 @@ async def attach_files(
     except chat_attachments.AttachmentError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    rows = []
+    return {"attachments": _attachment_rows(folder, found), "cwd": folder}
+
+
+def _attachment_rows(folder: str, found: list[Any]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
     for item in found:
         row = item.to_dict()
         # An image still being read in the background tells the composer to
@@ -135,7 +139,7 @@ async def attach_files(
         if status != "none":
             row["pending"] = True
         rows.append(row)
-    return {"attachments": rows, "cwd": folder}
+    return rows
 
 
 @router.get(
@@ -143,7 +147,7 @@ async def attach_files(
     summary="Poll one attachment's background reading",
     openapi_extra={"x-jarvis-readonly": True},
 )
-async def attachment_analysis(cwd: str, reference: str) -> dict[str, Any]:
+def attachment_analysis(cwd: str, reference: str) -> dict[str, Any]:
     """The vision reading of one attached image, once it finishes.
 
     ``POST /attachments`` answers as soon as the bytes are stored; the image
