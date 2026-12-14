@@ -8,8 +8,8 @@ from uuid import uuid4
 
 import pytest
 
-from dodaios.core.protocols import ExecutionContext
 from dodaios.brain import workspace_status as ws
+from dodaios.core.protocols import ExecutionContext
 
 
 def _ctx(utterance: str = "git status") -> ExecutionContext:
