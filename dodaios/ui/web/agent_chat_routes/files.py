@@ -125,7 +125,35 @@ async def attach_files(
     except chat_attachments.AttachmentError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    return {"attachments": [item.to_dict() for item in found], "cwd": folder}
+    rows = []
+    for item in found:
+        row = item.to_dict()
+        # An image still being read in the background tells the composer to
+        # poll /attachments/analysis for the finished description.
+        status, _reading = chat_attachments.pending_analysis(folder, item.reference)
+        if status != "none":
+            row["pending"] = True
+        rows.append(row)
+    return {"attachments": rows, "cwd": folder}
+
+
+@router.get(
+    "/attachments/analysis",
+    summary="Poll one attachment's background reading",
+    openapi_extra={"x-jarvis-readonly": True},
+)
+async def attachment_analysis(cwd: str, reference: str) -> dict[str, Any]:
+    """The vision reading of one attached image, once it finishes.
+
+    ``POST /attachments`` answers as soon as the bytes are stored; the image
+    describe keeps running and this route reports ``running`` until the row
+    is ``ready`` — or ``none`` when there is no reading to wait for.
+    """
+    folder = _r._validate_cwd(cwd)
+    status, row = chat_attachments.pending_analysis(folder, reference)
+    if status == "ready" and row is not None:
+        return {"status": "ready", "analysis": row.to_dict()}
+    return {"status": status}
 
 
 @router.get(
