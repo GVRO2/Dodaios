@@ -658,11 +658,8 @@ def _plan_claude_code(
 
     if thinking_summaries and claude_cli_thinking_display_known(prefix):
         argv += ["--thinking-display", "summarized"]
-    # Jarvis' own tools, and the identity that says when to use them. Both are
-    # skipped when the app cannot offer them (no control key, server not bound
-    # yet) — the session then behaves exactly as it did before. On the Jarvis
-    # surface the identity is Jarvis' whole head, in a FILE: argv cannot carry
-    # it on Windows (32 767 characters for the whole command line).
+    # Mount the assistant's identity file only with its tools. When the server
+    # is still starting, the conversation can travel separately over stdin.
     mcp_config = dodaios_harness.mcp_config_json(identity.session_id if identity else None)
     if mcp_config:
         argv += ["--mcp-config", _json_flag_value(prefix, mcp_config)]
@@ -677,11 +674,20 @@ def _plan_claude_code(
             argv += ["--append-system-prompt", dodaios_harness.CODING_PREAMBLE]
     from dodaios.agent_chat.thread_sessions import split_fork
 
-    # The lead's resumed conversation: what landed in the chat outside this CLI
-    # session goes in front of the message; the identity travels in the file.
-    prompt = _identity_message(ladder, prompt, identity, resume)
+    # The planner and replay use the same choice of transcript transport.
+    prompt = _identity_message(ladder, prompt, identity, resume, tools=bool(mcp_config))
+    from dodaios.agent_chat.thread_moves import teleport_session
+
+    teleport = teleport_session(resume)
     resume_id, fork_source = split_fork(resume)
-    if fork_source:
+    sid: str | None
+    if teleport:
+        # A cloud session comes to this computer: Claude Code checks out its
+        # branch here and goes on with its conversation. The id it continues
+        # under is the one its first stream line names.
+        argv += ["--teleport", teleport]
+        sid = None
+    elif fork_source:
         # A forked thread's first turn: Claude copies the source conversation
         # under the new id (the one combination that also takes --session-id).
         sid = str(uuid.uuid4())

@@ -286,14 +286,17 @@ async def get_session(
         None, ge=1, description="Only events before this sequence number (for paging backwards)."
     ),
 ) -> dict[str, Any]:
-    svc = _r._service(request)
-    session = svc.store.get_session(session_id)
+    svc = await _r._async_service(request)
+    session = await asyncio.to_thread(svc.store.get_session, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="session not found")
     if session.surface in ("jarvis", "society"):
         from dodaios.agent_chat.send_queue import close_orphans
 
         await close_orphans(svc, session_id)
+    ensure = getattr(svc, "ensure_remote_reattach", None)
+    if callable(ensure):
+        await ensure(session_id)
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
     fetch_tail = tail + 1 if tail is not None else None
@@ -314,17 +317,28 @@ async def get_session(
     return {"session": d, "events": events, "has_older": has_older}
 
 
+_SUBAGENT_DISCOVERY_INFLIGHT: dict[
+    tuple[str, str, str, bool, str], asyncio.Task[list[dict[str, Any]]]
+] = {}
+
+
 @router.get(
     "/sessions/{session_id}/subagents",
     summary="The sub-agents a coding agent spawned, read from the CLI's own session files",
     openapi_extra={"x-jarvis-readonly": True},
 )
-async def list_subagents(session_id: str, request: Request) -> dict[str, Any]:
+async def list_subagents(
+    session_id: str,
+    request: Request,
+    summary: bool = False,
+    thread_id: str | None = None,
+) -> dict[str, Any]:
     """A thread's sub-agents whose steps the CLI files on disk (Codex, Antigravity, OpenCode, Grok).
 
     CLIs that stream sub-agent steps inline (Claude Code) return an empty list;
     every runner registered in ``SUBAGENT_DISCOVERY_RUNNERS`` reads its own
-    sub-agent transcripts off the event loop.
+    sub-agent transcripts off the event loop. Concurrent polls for the same
+    session share one in-flight read so slow rollouts never stampede the pool.
     """
     from dodaios.agent_chat.subagent_transcripts import (
         discover_subagents,
@@ -332,18 +346,42 @@ async def list_subagents(session_id: str, request: Request) -> dict[str, Any]:
     )
 
     svc = await _r._async_service(request)
-    session = svc.store.get_session(session_id)
+    session = await asyncio.to_thread(svc.store.get_session, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="session not found")
     runner = _r.resolve_runner(session.provider, surface=session.surface, runtime=session.runtime)
     if not supports_subagent_discovery(runner) or not session.vendor_session:
         return {"agents": []}
-    parent, since, account = session.vendor_session, session.created_ms, session.account_id
-    # Reading session transcripts is file / SQLite work: off the event loop.
-    agents = await asyncio.to_thread(
-        lambda: discover_subagents(runner, parent, since_ms=since, account_id=account or None)
-    )
-    return {"agents": [agent.to_dict() for agent in agents]}
+    parent, since, account = session.vendor_session, session.created_ms, session.account_id or ""
+    target = (thread_id or "").strip()
+    key = (runner, parent, account, summary, target)
+    task = _SUBAGENT_DISCOVERY_INFLIGHT.get(key)
+    if task is None or task.done():
+
+        async def _run_discovery() -> list[dict[str, Any]]:
+            # Reading session transcripts is file / SQLite work: off the event loop.
+            discovered = await asyncio.to_thread(
+                lambda: discover_subagents(
+                    runner,
+                    parent,
+                    since_ms=since,
+                    account_id=account or None,
+                    include_events=not summary,
+                    thread_id=target or None,
+                )
+            )
+            return [agent.to_dict() for agent in discovered]
+
+        task = asyncio.create_task(_run_discovery())
+        _SUBAGENT_DISCOVERY_INFLIGHT[key] = task
+
+        def _cleanup(done_task: asyncio.Task[list[dict[str, Any]]]) -> None:
+            if _SUBAGENT_DISCOVERY_INFLIGHT.get(key) is done_task:
+                _SUBAGENT_DISCOVERY_INFLIGHT.pop(key, None)
+
+        task.add_done_callback(_cleanup)
+    agents = await asyncio.shield(task)
+    return {"agents": agents}
 
 
 @router.get(
@@ -367,7 +405,7 @@ async def get_context_window(
     from dodaios.agent_chat.thread_sessions import split_fork
 
     svc = await _r._async_service(request)
-    session = svc.store.get_session(session_id)
+    session = await asyncio.to_thread(svc.store.get_session, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="session not found")
     runner = _r.resolve_runner(session.provider, surface=session.surface, runtime=session.runtime)
@@ -463,14 +501,25 @@ def _apply_computer_patch(
     runner: str,
     fields: dict[str, Any],
 ) -> None:
-    """Validate and apply a thread's machine/cloud placement change."""
+    """Validate and apply a thread's machine/cloud placement change.
+
+    A move asked for while a turn runs waits for that turn's end
+    (``pending_move``); picking where the thread already is drops it.
+    """
     if computer_id is not None:
+        from dodaios.agent_chat import thread_moves
+
         new_computer = _r._validate_computer(computer_id, current.surface, runner=runner)
-        if new_computer != current.computer_id:
-            if svc.is_running(session_id):
-                raise HTTPException(409, "Stop the running turn before moving the thread")
-            fields["computer_id"] = new_computer
-            fields["vendor_session"] = ""
+        if svc.is_running(session_id):
+            waiting = (
+                thread_moves.place_of(new_computer)
+                if new_computer != current.computer_id
+                else ""
+            )
+            if waiting != current.pending_move:
+                fields["pending_move"] = waiting
+            return
+        fields.update(thread_moves.move_fields(current, new_computer, runner))
         return
     from dodaios.agent_chat.runner_cli.cloud import (
         CLOUD_TARGET,
@@ -529,6 +578,25 @@ def _reset_acp_vendor_on_model_change(
 
         if supports_acp_runner(runner):
             fields["vendor_session"] = ""
+
+
+async def _announce_move(
+    svc: Any, session_id: str, session: Any, current: Any, fields: dict[str, Any], runner: str
+) -> None:
+    """A thread that changed machine says so in its timeline (``thread_moved``)."""
+    if "computer_id" not in fields or fields["computer_id"] == current.computer_id:
+        return
+    from dodaios.agent_chat import thread_moves
+
+    await svc._emit(  # noqa: SLF001 — same package boundary
+        session_id,
+        thread_moves.moved_notice(
+            session,
+            to=session.computer_id,
+            conversation=thread_moves.conversation_after(fields, current),
+            runner=runner,
+        ),
+    )
 
 
 @router.patch("/sessions/{session_id}")
@@ -690,6 +758,7 @@ async def patch_session(
     changed = _session_updated_payload(session, fields)
     if changed:
         await svc._emit(session_id, make_event("session_updated", changed))  # noqa: SLF001 — same package boundary
+    await _announce_move(svc, session_id, session, current, fields, runner)
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
     return d
