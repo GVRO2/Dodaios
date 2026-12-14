@@ -75,7 +75,7 @@ async def test_service_set_wol_and_wake_enforces_invariants(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store = ComputerStore(tmp_path / "computers.json")
-    store.put(
+    store.add(
         Computer(
             id="c_lan",
             name="Studio PC",
@@ -90,7 +90,9 @@ async def test_service_set_wol_and_wake_enforces_invariants(
     assert unconfigured.value.status == 400
     assert unconfigured.value.kind == "wol_unconfigured"
 
-    updated = service.set_wol("c_lan", mac_address="aa-bb-cc-11-22-33", wol_broadcast="192.168.1.255")
+    updated = service.set_wol(
+        "c_lan", mac_address="aa-bb-cc-11-22-33", wol_broadcast="192.168.1.255"
+    )
     assert updated.mac_address == "AA:BB:CC:11:22:33"
     assert updated.wol_broadcast == "192.168.1.255"
 
@@ -118,7 +120,7 @@ async def test_service_set_wol_and_wake_enforces_invariants(
 
 def test_wol_routes_save_and_wake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     store = ComputerStore(tmp_path / "computers.json")
-    store.put(
+    store.add(
         Computer(
             id="c_box",
             name="Home Server",

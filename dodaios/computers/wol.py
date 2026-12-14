@@ -40,7 +40,9 @@ def normalize_broadcast(raw: str | None) -> str:
     try:
         addr = ipaddress.IPv4Address(text)
     except ValueError as exc:
-        raise ValueError("Enter a valid IPv4 broadcast address (for example 192.168.1.255).") from exc
+        raise ValueError(
+            "Enter a valid IPv4 broadcast address (for example 192.168.1.255)."
+        ) from exc
     return str(addr)
 
 
