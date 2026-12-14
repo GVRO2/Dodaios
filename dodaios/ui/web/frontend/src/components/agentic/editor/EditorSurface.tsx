@@ -379,7 +379,7 @@ export default function EditorSurface({
     return <Notice message={fill(t("code_editor.load_failed"), { error: file?.error ?? "" })} />;
   })();
 
-  const showCode = ready && tab.mode === "edit";
+  const showCode = ready && tab.mode === "edit" && !showRendered;
   return (
     <div className="relative h-full min-h-0 w-full" data-testid="code-editor-surface" data-language={languageFor(tab.path)}>
       <div
