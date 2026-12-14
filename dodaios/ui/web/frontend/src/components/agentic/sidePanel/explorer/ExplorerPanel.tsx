@@ -1,6 +1,7 @@
 import { isSectionOnScreen } from "@/store/tiling";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import {
+  BookOpen,
   ChevronRight,
   ChevronsDownUp,
   ClipboardPaste,
@@ -8,6 +9,7 @@ import {
   Copy,
   CopyPlus,
   ExternalLink,
+  Eye,
   FileDiff,
   FilePlus,
   Folder,
@@ -41,6 +43,7 @@ import {
 import { setWorkspaceDragPaths } from "@/components/agentic/paneDrop";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { TrashUnavailableError } from "@/components/agentic/editor/editorApi";
+import { renderKindOf } from "@/components/agentic/editor/fileKinds";
 import { forgetFileList } from "@/components/agentic/editor/QuickOpen";
 import { ThreadMenuItem, ThreadMenuSeparator, ThreadPopover } from "@/components/agentic/threads/ThreadPopover";
 import { useCodeEditorStore, isUnder } from "@/store/codeEditor";
@@ -1360,6 +1363,12 @@ function FileTree({
               <>
                 <ThreadMenuItem icon={<SquarePen className="h-4 w-4" />} label={t("ide_side_panel.explorer.open_editor")} onSelect={pick(() => editor.openFile(workspaceId, menu.path, { preview: false }))} />
                 <ThreadMenuItem icon={<Columns2 className="h-4 w-4" />} label={t("ide_side_panel.explorer.open_side")} hint="Ctrl+Enter" onSelect={pick(() => editor.openToSide(workspaceId, menu.path))} />
+                {renderKindOf(menu.path) && (
+                  <>
+                    <ThreadMenuItem icon={<Eye className="h-4 w-4" />} label={t("ide_side_panel.explorer.open_preview")} onSelect={pick(() => editor.openFile(workspaceId, menu.path, { mode: "rendered", preview: false }))} />
+                    <ThreadMenuItem icon={<BookOpen className="h-4 w-4" />} label={t("ide_side_panel.explorer.open_preview_side")} onSelect={pick(() => editor.openToSide(workspaceId, menu.path, { mode: "rendered", preview: false }))} />
+                  </>
+                )}
                 <ThreadMenuItem icon={<ExternalLink className="h-4 w-4" />} label={t("ide_side_panel.explorer.open_externally")} onSelect={pick(() => void openTerminalTarget(workspaceId, menu.path).catch(fail))} />
               </>
             )}

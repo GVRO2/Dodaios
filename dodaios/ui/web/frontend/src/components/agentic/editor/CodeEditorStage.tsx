@@ -3,6 +3,7 @@ import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState, type CS
 import { useShallow } from "zustand/react/shallow";
 import {
   AlertTriangle,
+  BookOpen,
   ChevronRight,
   Code2,
   Columns2,
@@ -42,6 +43,9 @@ const EditorSurface = lazy(() => import("./EditorSurface"));
 /** How often the open file is compared with the disk while the editor is on screen. */
 const DISK_POLL_MS = 3000;
 const DISK_JITTER_MS = 1500;
+
+/** How long after Ctrl+K the second key of a two-step shortcut (`Ctrl+K V`) still counts. */
+const CHORD_WINDOW_MS = 2000;
 
 /** How far the divider between two groups may be dragged, as a share of their joint width. */
 const SPLIT_MIN = 0.15;
@@ -140,6 +144,7 @@ export function CodeEditorStage({
   const [dropHint, setDropHint] = useState<DropHint | null>(null);
   // Tabs whose Markdown, HTML or SVG is shown rendered (Ctrl+Shift+V).
   const [rendered, setRendered] = useState<ReadonlySet<string>>(() => new Set());
+  const chordAt = useRef(0);
   const toggleRendered = (key: string) =>
     setRendered((current) => {
       const next = new Set(current);
@@ -147,8 +152,44 @@ export function CodeEditorStage({
       else next.add(key);
       return next;
     });
+  const unrenderTab = (key: string) =>
+    setRendered((current) => {
+      if (!current.has(key)) return current;
+      const next = new Set(current);
+      next.delete(key);
+      return next;
+    });
+  const openPreviewToSide = (tab: EditorTab) => {
+    if (!workspaceId || !renderKindOf(tab.path)) return;
+    // Keep the left pane on source when opening a live preview beside it.
+    if (tab.mode === "edit") unrenderTab(tab.key);
+    const state = useCodeEditorStore.getState();
+    state.focusGroup(workspaceId, tab.group ?? 0);
+    state.openToSide(workspaceId, tab.path, { mode: "rendered", preview: false });
+  };
+  const showSourceFor = (tab: EditorTab) => {
+    if (!workspaceId) return;
+    if (tab.mode === "edit") {
+      unrenderTab(tab.key);
+      return;
+    }
+    const state = useCodeEditorStore.getState();
+    const existingEdit = state.tabs.find((entry) => entry.fileKey === tab.fileKey && entry.mode === "edit");
+    if (existingEdit) state.activate(existingEdit.key);
+    else state.openFile(workspaceId, tab.path, { mode: "edit", group: tab.group, preview: false });
+  };
+  const jumpToSourceLine = (tabKey: string, line: number) => {
+    unrenderTab(tabKey);
+    const state = useCodeEditorStore.getState();
+    const target = state.tabs.find((entry) => entry.key === tabKey);
+    if (target) state.openFile(target.workspaceId, target.path, { mode: "edit", group: target.group, preview: false, line });
+  };
   const toggleRenderedRef = useRef(toggleRendered);
   toggleRenderedRef.current = toggleRendered;
+  const openPreviewToSideRef = useRef(openPreviewToSide);
+  openPreviewToSideRef.current = openPreviewToSide;
+  const showSourceForRef = useRef(showSourceFor);
+  showSourceForRef.current = showSourceFor;
   // Tabs read in follow mode: the file continues over several columns.
   const [following, setFollowing] = useState<ReadonlySet<string>>(() => new Set());
   const toggleFollowing = (key: string) =>
@@ -219,13 +260,33 @@ export function CodeEditorStage({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!workspaceId || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+      if (!workspaceId || event.altKey) return;
       if (!isSectionOnScreen("agentic-ide")) return;
       const target = event.target instanceof HTMLElement ? event.target : null;
       // A terminal keeps every Ctrl key for its shell (Ctrl+P, Ctrl+W, …).
       if (target?.closest(".xterm")) return;
+      const mod = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
       const state = useCodeEditorStore.getState();
+      const host = stage.current;
+
+      // Second half of `Ctrl+K V` (or `Ctrl+K Ctrl+V`): Open Preview to the Side.
+      if (chordAt.current && Date.now() - chordAt.current < CHORD_WINDOW_MS) {
+        if (key === "v" && !event.shiftKey && state.visible && host && (!target || target === document.body || host.contains(target))) {
+          const own = tabsOf(state, workspaceId);
+          const current = own.find((tab) => tab.key === state.active[workspaceId]) ?? own[own.length - 1];
+          if (current && renderKindOf(current.path)) {
+            chordAt.current = 0;
+            event.preventDefault();
+            event.stopPropagation();
+            openPreviewToSideRef.current(current);
+            return;
+          }
+        }
+        if (key !== "control" && key !== "meta" && key !== "shift") chordAt.current = 0;
+      }
+
+      if (!mod) return;
       if (key === "p" && !event.shiftKey) {
         // A text field outside the editor (a rename box, the chat composer)
         // keeps its keys; the editor's own text area does not count as one.
@@ -244,7 +305,6 @@ export function CodeEditorStage({
         window.setTimeout(() => window.dispatchEvent(new Event(SEARCH_FOCUS_EVENT)), 0);
         return;
       }
-      const host = stage.current;
       if (!state.visible || !host) return;
       if (target && target !== document.body && !host.contains(target)) return;
       const own = tabsOf(state, workspaceId);
@@ -255,6 +315,11 @@ export function CodeEditorStage({
         event.preventDefault();
         event.stopPropagation();
       };
+      if (key === "k" && !event.shiftKey && renderKindOf(current.path)) {
+        // First half of `Ctrl+K V`; keep Monaco free if another chord follows.
+        chordAt.current = Date.now();
+        return;
+      }
       if (key === "s") {
         handled();
         if (event.shiftKey) void saveAll(workspaceId);
@@ -268,9 +333,14 @@ export function CodeEditorStage({
       } else if (key === "t" && event.shiftKey) {
         handled();
         state.reopenClosed(workspaceId);
-      } else if (key === "v" && event.shiftKey && current.mode === "edit" && renderKindOf(current.path)) {
-        handled();
-        toggleRenderedRef.current(current.key);
+      } else if (key === "v" && event.shiftKey && renderKindOf(current.path)) {
+        if (current.mode === "edit") {
+          handled();
+          toggleRenderedRef.current(current.key);
+        } else if (current.mode === "rendered") {
+          handled();
+          showSourceForRef.current(current);
+        }
       }
     };
     window.addEventListener("keydown", onKey, true);
@@ -478,8 +548,16 @@ export function CodeEditorStage({
                 >
                   {active && <span className={cn("absolute inset-x-0 top-0 h-px", group.focused ? "bg-primary" : "bg-muted-foreground/50")} aria-hidden />}
                   {marker === position && <span className="pointer-events-none absolute inset-y-1 left-0 z-10 w-0.5 rounded bg-primary" aria-hidden />}
-                  {tab.mode === "diff" ? <FileDiff className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden /> : <FileTypeIcon path={tab.path} />}
-                  <span className={cn("truncate", tab.preview && "italic", file?.deleted && "line-through decoration-destructive/70")}>{name}</span>
+                  {tab.mode === "diff" ? (
+                    <FileDiff className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                  ) : tab.mode === "rendered" ? (
+                    <Eye className="h-3.5 w-3.5 shrink-0 text-primary/80" aria-hidden />
+                  ) : (
+                    <FileTypeIcon path={tab.path} />
+                  )}
+                  <span className={cn("truncate", tab.preview && "italic", file?.deleted && "line-through decoration-destructive/70")}>
+                    {tab.mode === "rendered" ? fill(t("code_editor.preview_tab_title"), { file: name }) : name}
+                  </span>
                   {(duplicateNames.get(name) ?? 0) > 1 && folder && <span className="shrink-0 truncate text-[11px] text-muted-foreground">{folder}</span>}
                   <button
                     type="button"
@@ -541,11 +619,31 @@ export function CodeEditorStage({
             {shownTab.mode === "diff" && <span className="ml-1.5 shrink-0 rounded bg-secondary px-1.5 py-px text-[11px]">{diffBases[shownTab.fileKey]?.label ?? t("code_editor.diff_badge")}</span>}
           </nav>
           {shownTab.mode === "edit" && shownFile?.status === "ready" && renderKindOf(shownTab.path) && (
+            <>
+              <ActionButton
+                onClick={() => toggleRendered(shownTab.key)}
+                icon={rendered.has(shownTab.key) ? <Code2 className="h-3.5 w-3.5" aria-hidden /> : <Eye className="h-3.5 w-3.5" aria-hidden />}
+                label={rendered.has(shownTab.key) ? t("code_editor.show_source") : t("code_editor.preview")}
+                hint="Ctrl+Shift+V"
+                testId="code-editor-preview-toggle"
+                wide
+              />
+              <ActionButton
+                onClick={() => openPreviewToSide(shownTab)}
+                icon={<BookOpen className="h-3.5 w-3.5" aria-hidden />}
+                label={t("code_editor.open_preview_side")}
+                hint="Ctrl+K V"
+                testId="code-editor-preview-side"
+              />
+            </>
+          )}
+          {shownTab.mode === "rendered" && shownFile?.status === "ready" && renderKindOf(shownTab.path) && (
             <ActionButton
-              onClick={() => toggleRendered(shownTab.key)}
-              icon={rendered.has(shownTab.key) ? <Code2 className="h-3.5 w-3.5" aria-hidden /> : <Eye className="h-3.5 w-3.5" aria-hidden />}
-              label={rendered.has(shownTab.key) ? t("code_editor.show_source") : t("code_editor.preview")}
+              onClick={() => showSourceFor(shownTab)}
+              icon={<Code2 className="h-3.5 w-3.5" aria-hidden />}
+              label={t("code_editor.show_source")}
               hint="Ctrl+Shift+V"
+              testId="code-editor-show-source"
               wide
             />
           )}
@@ -612,6 +710,7 @@ export function CodeEditorStage({
               focused={group.focused}
               secondary={groups.length > 1}
               onOpenExternally={openExternally}
+              onJumpToSource={jumpToSourceLine}
             />
           </Suspense>
           {/* While a tab is dragged, the text area takes the drop: its middle
@@ -744,6 +843,34 @@ export function CodeEditorStage({
             <ThreadMenuItem icon={<span aria-hidden />} label={t("code_editor.menu.close_saved")} onSelect={() => { setMenu(null); requestClose(tabs.filter((tab) => tab.group === menu.group && !files[tab.fileKey]?.dirty).map((tab) => tab.key)); }} />
             <ThreadMenuItem icon={<span aria-hidden />} label={t("code_editor.menu.close_all")} onSelect={() => { setMenu(null); requestClose(tabs.filter((tab) => tab.group === menu.group).map((tab) => tab.key)); }} />
             <ThreadMenuSeparator />
+            {renderKindOf(menu.path) && (
+              <>
+                <ThreadMenuItem
+                  icon={menu.mode === "rendered" || rendered.has(menu.key) ? <Code2 className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  label={menu.mode === "rendered" || rendered.has(menu.key) ? t("code_editor.show_source") : t("code_editor.preview")}
+                  hint="Ctrl+Shift+V"
+                  onSelect={() => {
+                    const picked = menu;
+                    setMenu(null);
+                    if (picked.mode === "rendered") showSourceFor(picked);
+                    else toggleRendered(picked.key);
+                  }}
+                />
+                {menu.mode !== "rendered" && (
+                  <ThreadMenuItem
+                    icon={<BookOpen className="h-4 w-4" />}
+                    label={t("code_editor.open_preview_side")}
+                    hint="Ctrl+K V"
+                    onSelect={() => {
+                      const picked = menu;
+                      setMenu(null);
+                      openPreviewToSide(picked);
+                    }}
+                  />
+                )}
+                <ThreadMenuSeparator />
+              </>
+            )}
             <ThreadMenuItem icon={<Columns2 className="h-4 w-4" />} label={t("code_editor.split_right")} onSelect={() => { setMenu(null); store.splitRight(menu.key); }} />
             <ThreadMenuSeparator />
             <ThreadMenuItem icon={<Copy className="h-4 w-4" />} label={t("code_editor.menu.copy_path")} onSelect={() => { setMenu(null); copyText(absolute(menu.path)); }} />
