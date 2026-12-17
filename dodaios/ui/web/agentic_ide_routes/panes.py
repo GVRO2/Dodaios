@@ -373,7 +373,7 @@ async def get_provider_failover() -> dict:
 )
 async def set_provider_failover(req: ProviderFailoverRequest) -> dict:
     """Persist ``[agentic_ide] provider_failover*`` settings and return updated state."""
-    from dodaios.core import config_writer
+    from dodaios.core import provider_failover_config
 
     if req.return_policy is not None and req.return_policy not in {"stay", "return_on_reset"}:
         raise _r.HTTPException(
@@ -381,7 +381,7 @@ async def set_provider_failover(req: ProviderFailoverRequest) -> dict:
             detail="return_policy must be 'stay' or 'return_on_reset'.",
         )
     await asyncio.to_thread(
-        lambda: config_writer.set_agentic_ide_provider_failover(
+        lambda: provider_failover_config.set_agentic_ide_provider_failover(
             enabled=req.enabled,
             order=req.order,
             thresholds=req.thresholds,

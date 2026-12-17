@@ -766,6 +766,49 @@ async def _continue_on_fallback_provider(
     return outcome, current_handle, current_runner
 
 
+async def _failover_before_turn(
+    handle: TurnHandle, runner: str, resume: str | None, *, identity: bool
+) -> tuple[TurnHandle, str, str | None]:
+    """Clear a finished stop mark and apply a preemptive cross-provider switch."""
+    from dodaios.agent_chat import provider_failover as pf
+
+    if not handle.continuation:
+        pf.clear_user_stopped(handle.session.session_id)
+    if identity or handle.cancel.is_set():
+        return handle, runner, resume
+    return await _preemptive_provider_failover(handle, runner, resume)
+
+
+async def _failover_after_error(
+    handle: TurnHandle,
+    outcome: _Outcome,
+    runner: str,
+    *,
+    identity: bool,
+    **recover: Any,
+) -> tuple[_Outcome, TurnHandle, str]:
+    """Continue an errored coding turn on another provider when failover allows."""
+    if outcome.status != "error" or identity or handle.cancel.is_set():
+        return outcome, handle, runner
+    return await _continue_on_fallback_provider(handle, outcome, runner, **recover)
+
+
+def _note_user_stop(handle: TurnHandle) -> None:
+    """Remember that the person stopped this turn so failover never revives it."""
+    from dodaios.agent_chat import provider_failover as pf
+
+    if handle.cancel.is_set():
+        pf.mark_user_stopped(handle.session.session_id)
+
+
+def _is_assistant_output(event: dict[str, Any]) -> bool:
+    return event.get("kind") in {"text_delta", "assistant_message", "assistant_text"}
+
+
+def _started_work(recovery: Any, output_seen: list[bool]) -> bool:
+    return bool(recovery.had_tool_calls or output_seen[0])
+
+
 async def _surface_identity(session: Any) -> str | None:
     """A surface whose identity is per session (an agent-society member's
     briefing) hands that text over; ``None`` keeps Jarvis' own layers."""
@@ -937,7 +980,7 @@ async def run_cli_turn(
     from dodaios.agent_chat.task_recovery import ToolRecovery, blocks_automatic_recovery
 
     recovery = ToolRecovery()
-    saw_assistant_output = False
+    output_seen = [False]
     original_emit = handle.emit
     original_ask = handle.request_approval
     # Capture the clean user query before lead framing, language notes, or
@@ -948,9 +991,7 @@ async def run_cli_turn(
     lead_record = _rc._lead_record(handle, user_text) if identity else None
 
     async def observe(event: dict[str, Any]) -> None:
-        nonlocal saw_assistant_output
-        if event.get("kind") in {"text_delta", "assistant_message", "assistant_text"}:
-            saw_assistant_output = True
+        output_seen[0] |= _is_assistant_output(event)
         recovery.observe(event)
         if lead_record is not None:
             lead_record.observe(event)
@@ -1038,14 +1079,12 @@ async def run_cli_turn(
                 ),
             )
     raw_prompt = user_text
-    from dodaios.agent_chat import provider_failover as _pf
     from dodaios.agent_chat import thread_moves
 
-    if not handle.continuation:
-        _pf.clear_user_stopped(session.session_id)
-    if not identity and not handle.cancel.is_set():
-        handle, runner, resume = await _preemptive_provider_failover(handle, runner, resume)
-        session = handle.session
+    handle, runner, resume = await _failover_before_turn(
+        handle, runner, resume, identity=identity
+    )
+    session = handle.session
 
     # When the thread moved between machines since its last turn, its CLI's
     # conversation comes along, or the handover below starts a new one.
@@ -1159,21 +1198,20 @@ async def run_cli_turn(
                 user_text=user_text,
                 resume=resume,
             )
-        if outcome.status == "error" and not identity and not handle.cancel.is_set():
-            outcome, handle, runner = await _continue_on_fallback_provider(
-                handle,
-                outcome,
-                runner,
-                started_work=lambda: recovery.had_tool_calls or saw_assistant_output,
-                run_on_runner=lambda moved, prompt, target_runner, conversation: _rc._run_cli_once(
-                    moved, prompt, target_runner, conversation, identity=None, bridge=bridge
-                ),
-                raw_prompt=raw_prompt,
-                resume=resume,
-            )
+        outcome, handle, runner = await _failover_after_error(
+            handle,
+            outcome,
+            runner,
+            identity=identity,
+            started_work=lambda: _started_work(recovery, output_seen),
+            run_on_runner=lambda moved, prompt, target_runner, conversation: _rc._run_cli_once(
+                moved, prompt, target_runner, conversation, identity=None, bridge=bridge
+            ),
+            raw_prompt=raw_prompt,
+            resume=resume,
+        )
     finally:
-        if handle.cancel.is_set():
-            _pf.mark_user_stopped(session.session_id)
+        _note_user_stop(handle)
         _rc._LEAD_RECORD.reset(record_token)
         _TURN_SEATS.reset(seats_token)
         unregister_turn(session.session_id, tool_context)

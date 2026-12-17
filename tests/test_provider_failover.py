@@ -399,7 +399,7 @@ async def test_turn_continue_on_fallback_provider_switches_and_resumes(
 
 @pytest.mark.asyncio
 async def test_provider_failover_http_routes(monkeypatch: pytest.MonkeyPatch) -> None:
-    from dodaios.core import config_writer
+    from dodaios.core import provider_failover_config as config_writer
     from dodaios.ui.web.agentic_ide_routes import (
         ProviderFailoverRequest,
         get_provider_failover,
@@ -435,7 +435,7 @@ async def test_provider_failover_http_routes(monkeypatch: pytest.MonkeyPatch) ->
 def test_config_writer_persists_provider_failover_toml(tmp_path: Any) -> None:
     import tomllib
 
-    from dodaios.core import config_writer
+    from dodaios.core import provider_failover_config as config_writer
 
     cfg_path = tmp_path / "jarvis.toml"
     cfg_path.write_text("[agentic_ide]\nmodel_fallback = true\n", encoding="utf-8")
