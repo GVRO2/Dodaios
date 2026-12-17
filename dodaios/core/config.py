@@ -37,6 +37,7 @@ from .instance import current_instance, data_dir_source, resolve_data_dir
 from .live_config import LiveConfig
 from .pet_defaults import DEFAULT_PET_ID
 from .protocols import RiskTier
+from .provider_failover_config import ProviderFailoverConfigMixin
 
 # Pure stdlib: the wake-engine enum + the default phrase (single source of truth).
 from .wake_constants import DEFAULT_WAKE_PHRASE, WAKE_ENGINES
@@ -2693,7 +2694,7 @@ class GlmCodingPlanConfig(BaseModel):
     )
 
 
-class AgenticIdeConfig(CodingThreadConfig):
+class AgenticIdeConfig(ProviderFailoverConfigMixin, CodingThreadConfig):
     """Agentic IDE behaviour that is not per-workspace state."""
 
     # AP-16: a key written by a NEWER install must not fail this one's boot.
