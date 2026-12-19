@@ -1375,12 +1375,22 @@ export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, 
 
   // A file or folder the answers name opens beside the conversation, at the line they name.
   // An HTML file named without a line is a page to look at, not code to read.
+  // A folder opens in the Explorer's tree — the File tab's flat listing is
+  // for files — and only what no workspace holds keeps the File tab.
   const openPath = useCallback((path: string, line?: number) => {
     if (!line && isHtmlPath(path)) {
       void import("./openHtmlLink").then((module) => module.openHtmlLink(path, folder));
       return;
     }
-    void import("./openPathBeside").then((module) => module.openPathBeside(path, folder, line));
+    void import("./openPathBeside").then(async (module) => {
+      const located = await module.locatePath(path, folder);
+      if (located.kind === "folder") {
+        const explorer = await import("./openChatPathInExplorer");
+        await explorer.openChatPathInExplorer(path, folder);
+        return;
+      }
+      module.openPathBeside(path, folder, line);
+    });
   }, [folder]);
 
   const win = computeWindow(shown, heightsRef.current, scrollMetrics.top, scrollMetrics.height, pinned.current);
