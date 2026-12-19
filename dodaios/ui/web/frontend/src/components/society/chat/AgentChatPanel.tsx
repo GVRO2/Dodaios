@@ -44,9 +44,7 @@ import { AudioLines, Plus, RotateCcw, Send, Square } from "lucide-react";
 import { useVoiceCall } from "@/components/agentic/useVoiceCall";
 import { transcriptFromTimeline } from "@/components/home/assistantStatus";
 import { ChatMarkdown, MediaPreview, mediaKind } from "@/components/agentchat/ChatMarkdown";
-import { ChatPathOpener } from "@/components/agentchat/chatPaths";
-import { openChatPathInExplorer } from "@/components/agentic/threads/openChatPathInExplorer";
-
+import { ExplorerPathScope } from "@/components/agentic/threads/ExplorerPathScope";
 import { AgentChatStoreProvider, useAgentChat, useAgentChatApi } from "@/components/agentchat/AgentChatStoreContext";
 import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip";
 import { ScrollToEndButton } from "@/components/ui/scroll-to-end-button";
@@ -428,13 +426,6 @@ function JarvisChat({ agent, roster }: AgentChatPanelProps) {
   const mode = useJarvisCardMode();
   const { active: callActive, connecting: callConnecting, busy: callBusy, toggleCall } = useVoiceCall();
 
-  // A file or folder an answer names opens in the coding view's Explorer —
-  // this panel has no thread beside it, so the path would otherwise leave
-  // the app entirely.
-  const openChatPath = useCallback((path: string) => {
-    void openChatPathInExplorer(path, draft.cwd);
-  }, [draft.cwd]);
-
   // A fresh page: no chat, no spoken thread — the composer below starts it.
   const startFresh = useCallback(() => {
     setActiveConversation("text", null);
@@ -495,11 +486,8 @@ function JarvisChat({ agent, roster }: AgentChatPanelProps) {
           <AgentConversationsBar agentId={agent.agentId} agentName={displayName(agent.agentId, agent.name)} displayName={displayName} />
         </div>
       </ChatTopChrome>
-      {/* A file or folder an answer names opens in the coding view's Explorer. */}
-      <ChatPathOpener.Provider value={openChatPath}>
-        <Transcript key={`${activeSessionId ?? ""}:${view.boundaryId}`} items={shownItems} agent={agent} roster={roster} onDecide={decide}
-          onRetry={busy ? undefined : (text) => void send(text)} />
-      </ChatPathOpener.Provider>
+      <ExplorerPathScope cwd={draft.cwd}><Transcript key={`${activeSessionId ?? ""}:${view.boundaryId}`} items={shownItems} agent={agent} roster={roster} onDecide={decide}
+        onRetry={busy ? undefined : (text) => void send(text)} /></ExplorerPathScope>
       {activeSessionId && socketState !== "open" && socketState !== "idle" ? (
         <p role="status" className="px-4 pb-1 text-xs text-muted-foreground">
           {t(socketState === "closed" ? "society.chat.reconnecting" : "society.chat.connecting")}

@@ -671,13 +671,11 @@ function FileTree({
     } else expand(path);
   };
 
-  // "Reveal in Explorer": open every folder above the path and scroll to it;
-  // a folder asked to show its own row opens itself too.
+  // "Reveal in Explorer": open every folder above the path (and the folder itself when asked) and scroll to it.
   useEffect(() => {
     if (!revealed || revealed.workspaceId !== workspaceId) return;
     const parts = revealed.path.split("/");
-    for (let index = 1; index < parts.length; index += 1) expand(parts.slice(0, index).join("/"));
-    if (revealed.expandSelf) expand(revealed.path);
+    for (let index = 1; index < parts.length + (revealed.expandSelf ? 1 : 0); index += 1) expand(parts.slice(0, index).join("/"));
     setFocused(revealed.path);
   }, [revealed, workspaceId, expand]);
 

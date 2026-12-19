@@ -5,7 +5,7 @@ import { revealInExplorer } from "@/store/ideExplorer";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { absoluteFilePath, useSideFileStore } from "@/store/sideFile";
 import { showCodingThreads } from "./openCodingThread";
-import { isRelative, resolveChatPath } from "./openPathBeside";
+import { isRelative, locatePath, openPathBeside, resolveChatPath } from "./openPathBeside";
 
 /**
  * A file or folder path a chat answer names, opened the way the Explorer
@@ -126,4 +126,15 @@ export async function openChatPathInExplorer(path: string, cwd = ""): Promise<vo
   // listing can, so the click still stays inside the app.
   useIdeProjectsStore.getState().activateWorkspace(contextId);
   useSideFileStore.getState().show({ path: opened.target.path, folder: "", diff: null, fromChat: true });
+}
+
+/**
+ * A path a thread's answer names: a folder opens in the Explorer's tree (the
+ * File tab's flat listing is for files); a file, or a path no workspace holds,
+ * keeps opening beside the conversation at the line the answer names.
+ */
+export async function openNamedPath(path: string, folder: string, line?: number): Promise<void> {
+  const located = await locatePath(path, folder);
+  if (located.kind === "folder") await openChatPathInExplorer(path, folder);
+  else openPathBeside(path, folder, line);
 }
