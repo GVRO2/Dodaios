@@ -217,25 +217,89 @@ class BackendBoot:
         loop.set_exception_handler(_log_unhandled_async)
         self.bootstrap = bootstrap
 
-    def wait_for_shell_paint(self) -> None:
-        """Hold the heavy imports until the window has painted (12 s backstop)."""
-        app = self.app
-        loop = self.loop
-        if app._bootstrap is not None:
-            shell_painted = loop.run_until_complete(app._bootstrap.wait_shell_painted(timeout=12.0))
+    def _window_runs_in_own_process(self) -> bool:
+        """Whether the window is drawn by another process (the Electron shell).
+
+        Asked the same way the launcher decides which shell to start, so both
+        agree. A failed Electron start falls back to the in-process window
+        after this was answered; that start is then as slow to paint as it
+        was before the paint gate existed, and nothing more.
+        """
+        try:
+            from dodaios.core.config import DATA_DIR
+            from dodaios.ui.electron_runtime import resolve_desktop_shell
+
+            return resolve_desktop_shell(DATA_DIR) == "electron"
+        except (ImportError, OSError, ValueError):  # unknown shell: keep the proven order
             from loguru import logger as _boot_logger
 
-            if shell_painted:
-                _boot_logger.info("Desktop boot shell painted; heavy initialization released.")
-            else:
-                _boot_logger.warning(
-                    "Desktop boot shell paint was not acknowledged in time; "
-                    "releasing heavy initialization through the bounded fallback."
-                )
+            _boot_logger.opt(exception=True).debug(
+                "Desktop shell kind unknown; waiting for the window's first paint."
+            )
+            return False
 
-    def start_prefetch(self) -> None:
-        """Start the wake/TTS import prefetch, audio device settle and wake-model prefetch."""
-        if os.environ.get("JARVIS_VOICE", "").strip().lower() in ("0", "off", "false"):
+    def _note_shell_paint(self, shell_painted: bool, *, releases: str) -> None:
+        from loguru import logger as _boot_logger
+
+        if shell_painted:
+            from dodaios.core import startup_log
+
+            startup_log.mark("window_painted")
+            _boot_logger.info("Desktop boot shell painted; {} released.", releases)
+        else:
+            _boot_logger.warning(
+                "Desktop boot shell paint was not acknowledged in time; "
+                "releasing {} through the bounded fallback.",
+                releases,
+            )
+
+    def wait_for_shell_paint(self) -> None:
+        """Let the window paint first, where the build would hold it up.
+
+        An in-process window (pywebview) draws on a thread of this interpreter:
+        the import storm of ``build_server`` holds the lock that thread needs,
+        so the build waits for the first paint (12 s backstop).
+
+        The Electron shell is another process. Its start, the page load and
+        the paint need nothing from this interpreter but a few file answers,
+        while the build is one to several seconds of work this process would
+        otherwise leave undone until the window drew. Measured 2026-12-15:
+        the app answered its first data request as many milliseconds later as
+        the paint report took to arrive, one for one, and 12 s later when it
+        never arrived (a window created hidden gets no animation frames). So
+        there the build starts at once; only the voice prefetch, which is not
+        needed for the window, still follows the paint.
+        """
+        app = self.app
+        loop = self.loop
+        self._prefetch_follows_paint = False
+        if app._bootstrap is None:
+            return
+        if not self._window_runs_in_own_process():
+            self._note_shell_paint(
+                loop.run_until_complete(app._bootstrap.wait_shell_painted(timeout=12.0)),
+                releases="heavy initialization",
+            )
+            return
+
+        self._prefetch_follows_paint = True
+
+        async def _after_paint() -> None:
+            self._note_shell_paint(
+                await app._bootstrap.wait_shell_painted(timeout=12.0),
+                releases="the voice prefetch",
+            )
+            await asyncio.to_thread(self._kick_voice_prefetch)
+
+        self._paint_watch_task = loop.create_task(_after_paint(), name="shell-paint-watch")
+
+    @staticmethod
+    def _voice_prefetch_wanted() -> bool:
+        return os.environ.get("JARVIS_VOICE", "").strip().lower() not in ("0", "off", "false")
+
+    def _kick_voice_prefetch(self) -> None:
+        """Start the fork's voice warm-up workers; never runs on the event loop."""
+        if not self._voice_prefetch_wanted():
             return
         app = self.app
         from dodaios.speech.warmup_prefetch import (
@@ -271,6 +335,12 @@ class BackendBoot:
             start_wake_model_prefetch(app.cfg.stt, app_cfg=app.cfg)
         except Exception:  # noqa: BLE001, S110 — prefetch never blocks boot
             pass
+
+    def start_prefetch(self) -> None:
+        """Warm voice inputs/outputs off the event loop only when voice is enabled."""
+        if getattr(self, "_prefetch_follows_paint", False) or not self._voice_prefetch_wanted():
+            return
+        self.loop.run_until_complete(asyncio.to_thread(self._kick_voice_prefetch))
 
     def build_server(self) -> None:
         """Import the heavy modules and build the WebServer in a worker thread."""
