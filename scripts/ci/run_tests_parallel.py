@@ -212,7 +212,16 @@ def is_ci(env: Mapping[str, str] = os.environ) -> bool:
 def default_workers(cpus: int | None = None, env: Mapping[str, str] = os.environ) -> int:
     """One process per processor thread in CI; half of them on a person's computer."""
     count = cpus or os.cpu_count() or 2
-    return count if is_ci(env) else max(2, count // 2)
+    if is_ci(env):
+        return count
+    workers = max(2, count // 2)
+    local_limit = env.get("DODAIOS_LOCAL_TEST_WORKERS", "")
+    if local_limit:
+        try:
+            workers = min(workers, max(1, int(local_limit)))
+        except ValueError:
+            pass
+    return workers
 
 
 def _try_lock(handle: BinaryIO) -> bool:
