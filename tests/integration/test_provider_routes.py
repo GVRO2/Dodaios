@@ -21,6 +21,27 @@ from dodaios.core.config import JarvisConfig
 from dodaios.core.events import SecretConfigured
 from dodaios.ui.web.server import WebServer
 
+@pytest.fixture(autouse=True)
+def _loopback_test_clients(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run every client here as a direct loopback browser request.
+
+    ``/api/secrets`` is an administration surface under ADR-0045: both the
+    peer and the Host must be loopback. Starlette's default ``testserver``
+    host is intentionally not one, while these tests exercise the local UI,
+    not a proxied edge.
+    """
+    original_init = TestClient.__init__
+
+    def loopback_init(client: Any, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("base_url", "http://127.0.0.1")
+        headers = dict(kwargs.get("headers") or {})
+        headers["origin"] = "http://127.0.0.1"
+        kwargs["headers"] = headers
+        original_init(client, *args, **kwargs)
+
+    monkeypatch.setattr(TestClient, "__init__", loopback_init)
+
+
 # ----------------------------------------------------------------------
 # Fakes
 # ----------------------------------------------------------------------
