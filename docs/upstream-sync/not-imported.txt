@@ -235,7 +235,6 @@ tests/unit/agent_chat/test_remote_follower.py
 tests/unit/agent_chat/test_reply_context.py
 tests/unit/agent_chat/test_session_handoff.py
 tests/unit/agent_chat/test_speed_access.py
-tests/unit/agent_chat/test_store_read_pool.py
 tests/unit/agent_chat/test_thread_loop.py
 tests/unit/agent_chat/test_title_pending.py
 tests/unit/agent_chat/test_title_responsiveness.py

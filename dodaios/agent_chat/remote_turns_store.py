@@ -8,6 +8,7 @@ import sqlite3
 import threading
 from typing import Any
 
+from dodaios.agent_chat import session_reader
 from dodaios.agent_chat.events import now_ms
 
 log = logging.getLogger(__name__)
@@ -32,6 +33,7 @@ class RemoteTurnsStoreMixin:
 
     _conn: sqlite3.Connection
     _lock: threading.Lock
+    _sessions: session_reader.SessionReader
 
     def _migrate_move_columns(self, have: set[str]) -> None:
         pc_cols = {
@@ -137,8 +139,8 @@ class RemoteTurnsStoreMixin:
 
     def get_remote_turn(self, session_id: str, turn_id: str) -> dict[str, Any] | None:
         """Return durable remote-turn metadata for ``(session_id, turn_id)`` or ``None``."""
-        with self._lock:
-            row = self._conn.execute(
+        with self._sessions.read() as conn:
+            row = conn.execute(
                 "SELECT * FROM agent_chat_remote_turns WHERE session_id = ? AND turn_id = ?",
                 (session_id, turn_id),
             ).fetchone()
@@ -146,8 +148,8 @@ class RemoteTurnsStoreMixin:
 
     def list_remote_turns(self) -> list[dict[str, Any]]:
         """Every tracked remote/cloud turn still awaiting completion, oldest first."""
-        with self._lock:
-            rows = self._conn.execute(
+        with self._sessions.read() as conn:
+            rows = conn.execute(
                 "SELECT * FROM agent_chat_remote_turns ORDER BY started_ms ASC"
             ).fetchall()
         return [self._remote_turn_row(r) for r in rows]
@@ -196,4 +198,5 @@ class RemoteTurnsStoreMixin:
                 (session_id, int(fin["seq"])),
             )
             self._conn.commit()
+            self._forget_counters(session_id)
         return True

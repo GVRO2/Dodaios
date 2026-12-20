@@ -408,6 +408,9 @@ class AgentChatStore(
             self._conn.commit()
         self._sessions = session_reader.SessionReader(self._path, self._conn, self._lock)
         self._scans = session_reader.ReadConnection(self._path, self._conn, self._lock)
+        self._history = session_reader.HistoryReader(self._path, self._conn, self._lock)
+        self._next_seq: dict[str, int] = {}
+        self._has_user_message: set[str] = set()
 
     def _migrate(self) -> None:
         """Add columns a database from an older build lacks (same idiom as
@@ -507,6 +510,7 @@ class AgentChatStore(
     def close(self) -> None:
         self._sessions.close()
         self._scans.close()
+        self._history.close()
         with self._lock:
             self._conn.close()
 
@@ -698,30 +702,52 @@ class AgentChatStore(
         yet has nothing to compare and counts as automatic. In a cleared
         conversation the first message is the first one since the clear.
         """
-        with self._lock:
-            given = self._opening_titles(session.session_id)
+        generation = self._sessions.generation
+        with self._sessions.read() as conn:
+            given = self._opening_titles(
+                conn,
+                session.session_id,
+                session_reader.cleared_seq(conn, session.session_id),
+                generation=generation,
+            )
         return given is None or session.title in given
 
-    def _opening_titles(self, session_id: str) -> tuple[str, str] | None:
-        """The titles the conversation's first message gives it (lock held by the caller).
 
-        ``None`` when there is no message yet, or it cannot be read.
+    def _opening_titles(
+        self,
+        conn: sqlite3.Connection,
+        session_id: str,
+        seq_floor: int,
+        *,
+        generation: int | None = None,
+    ) -> tuple[str, str] | None:
+        """Only the committed session reader uses the cache. A clear reads its own transaction.
+
+        ``generation`` is the session reader's, taken before its read began.
         """
-        row = self._conn.execute(
+        key = (session_id, seq_floor)
+        if conn is not self._conn:
+            cached = self._sessions.cached(key)
+            if cached is not None:
+                return cached
+        row = conn.execute(
             "SELECT payload FROM agent_chat_events WHERE session_id = ? AND seq >= ? "
             "AND kind IN ('user_message', 'agent_message') ORDER BY seq ASC LIMIT 1",
-            (session_id, self._cleared_seq(session_id)),
+            (session_id, seq_floor),
         ).fetchone()
         if row is None:
             return None
         try:
             payload = json.loads(row["payload"]) or {}
-            text = str(payload.get("text") or "")
-            shown = shown_text(payload)
+            text, shown = str(payload.get("text") or ""), shown_text(payload)
         except (TypeError, ValueError, AttributeError):  # unreadable: keep auto-titling
             return None
         # A title given before 2026-11-12 came from the composed prompt.
-        return _title_from(shown), _title_from(text)
+        titles = (_title_from(shown), _title_from(text))
+        if conn is not self._conn and generation is not None:
+            self._sessions.remember(key, titles, generation)
+        return titles
+
 
     def _cleared_seq(self, session_id: str) -> int:
         """The seq the session's conversation starts at, 0 = its first event (lock held)."""
@@ -859,8 +885,8 @@ class AgentChatStore(
 
     def permission_override(self, session_id: str) -> str:
         """The user's explicit stance, separate from a Society roster ceiling."""
-        with self._lock:
-            row = self._conn.execute(
+        with self._sessions.read() as conn:
+            row = conn.execute(
                 "SELECT mode FROM agent_chat_permission_overrides WHERE session_id = ?",
                 (session_id,),
             ).fetchone()
@@ -903,8 +929,8 @@ class AgentChatStore(
 
     def sessions_on(self, surface: str, provider: str) -> list[AgentChatSession]:
         """Every session of ``surface`` currently seated on ``provider``."""
-        with self._lock:
-            rows = self._conn.execute(
+        with self._sessions.read() as conn:
+            rows = conn.execute(
                 "SELECT * FROM agent_chat_sessions WHERE surface = ? AND provider = ?",
                 (surface, provider),
             ).fetchall()
@@ -1124,6 +1150,8 @@ class AgentChatStore(
                     (session_id,),
                 )
             self._conn.commit()
+            self._forget_counters(session_id)
+            self._sessions.forget(session_id)
         if freed:  # file work stays off the caller's thread, which may be the loop's
             threading.Thread(
                 target=blob_offload.sweep, args=(self, freed), name="chat-blob-sweep", daemon=True
@@ -1163,21 +1191,21 @@ class AgentChatStore(
 
     def thread_owner(self, session_id: str) -> dict[str, Any] | None:
         """The owner row of a thread a chat started, or None for an ordinary one."""
-        with self._lock:
-            row = self._conn.execute(
+        with self._sessions.read() as conn:
+            row = conn.execute(
                 "SELECT * FROM agent_chat_thread_owners WHERE session_id = ?", (session_id,)
             ).fetchone()
         return self._owner_row(row) if row else None
 
     def thread_owners(self, owner_session: str | None = None) -> list[dict[str, Any]]:
         """Every owned thread (newest first), or only those of ``owner_session``."""
-        with self._lock:
+        with self._sessions.read() as conn:
             if owner_session is None:
-                rows = self._conn.execute(
+                rows = conn.execute(
                     "SELECT * FROM agent_chat_thread_owners ORDER BY created_ms DESC"
                 ).fetchall()
             else:
-                rows = self._conn.execute(
+                rows = conn.execute(
                     "SELECT * FROM agent_chat_thread_owners WHERE owner_session = ? "
                     "ORDER BY created_ms DESC",
                     (owner_session,),
@@ -1238,11 +1266,53 @@ class AgentChatStore(
         elif kind == "assistant_text":
             text = " ".join(str(payload.get("text") or "").split())
         with self._lock:
-            seq = self._write_event(session_id, ts_ms, kind, encoded, payload, text, kept)
+            try:
+                seq = self._write_event(session_id, ts_ms, kind, encoded, payload, text, kept)
+            except BaseException:  # broad-except: resets the seq cache, then re-raises
+                # The counters may now be ahead of what the log holds.
+                self._forget_counters(session_id)
+                raise
         out = dict(event)
         out["seq"] = seq
         out["ts_ms"] = ts_ms
         return out
+
+    def _next_event_seq(self, session_id: str) -> int:
+        """The seq the next event of a session gets (lock held by the caller).
+
+        Read once per session from the log, then counted in memory: a
+        ``MAX(seq)`` per streamed event was a second statement under the lock
+        that twenty streaming chats share. Every write and delete of an event
+        goes through this store, which keeps the counter in step
+        (:meth:`_forget_counters`).
+        """
+        known = self._next_seq.get(session_id)
+        if known is not None:
+            return known
+        row = self._conn.execute(
+            "SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM agent_chat_events "
+            "WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()
+        return int(row["next"]) if row else 1
+
+    def _forget_counters(self, session_id: str) -> None:
+        """Read a session's counters from the log again (lock held by the caller)."""
+        self._next_seq.pop(session_id, None)
+        self._has_user_message.discard(session_id)
+
+    def _is_first_user_message(self, session_id: str, seq: int) -> bool:
+        """Whether no ``user_message`` precedes ``seq`` (lock held by the caller)."""
+        if session_id in self._has_user_message:
+            return False
+        return (
+            self._conn.execute(
+                "SELECT 1 FROM agent_chat_events WHERE session_id = ? "
+                "AND kind = 'user_message' AND seq < ? LIMIT 1",
+                (session_id, seq),
+            ).fetchone()
+            is None
+        )
 
     def _write_event(
         self,
@@ -1255,12 +1325,7 @@ class AgentChatStore(
         kept: dict[str, str],
     ) -> int:
         """Insert one event, update its session and commit (lock held by the caller)."""
-        row = self._conn.execute(
-            "SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM agent_chat_events "
-            "WHERE session_id = ?",
-            (session_id,),
-        ).fetchone()
-        seq = int(row["next"]) if row else 1
+        seq = self._next_event_seq(session_id)
         if kept and self.blobs is not None:
             blob_offload.record(self._conn, session_id, seq, kept, self.blobs)
         self._conn.execute(
@@ -1281,7 +1346,7 @@ class AgentChatStore(
                 # agent that wrote it, or the person (no author).
                 author = payload.get("author")
                 starter = author.get("agent_id") if isinstance(author, dict) else ""
-                if starter and seq == self._first_message_seq(session_id):
+                if starter and self._is_first_user_message(session_id, seq):
                     self._conn.execute(
                         "UPDATE agent_chat_sessions SET started_by = ? WHERE session_id = ?",
                         (str(starter), session_id),
@@ -1299,7 +1364,7 @@ class AgentChatStore(
             held = self._conn.execute(
                 "SELECT title FROM agent_chat_sessions WHERE session_id = ?", (session_id,)
             ).fetchone()
-            given = self._opening_titles(session_id)
+            given = self._opening_titles(self._conn, session_id, self._cleared_seq(session_id))
             from_message = held is not None and given is not None and held[0] in given
             self._conn.execute(
                 "UPDATE agent_chat_sessions SET cleared_seq = ?, vendor_session = '', "
@@ -1325,17 +1390,12 @@ class AgentChatStore(
                 "UPDATE agent_chat_sessions SET updated_ms = ? WHERE session_id = ?",
                 (ts_ms, session_id),
             )
+        # One commit per event, as before: the event is durable when this returns.
         self._conn.commit()
+        self._next_seq[session_id] = seq + 1
+        if kind == "user_message":
+            self._has_user_message.add(session_id)
         return seq
-
-    def _first_message_seq(self, session_id: str) -> int:
-        """The seq of the session's first ``user_message`` (lock held by the caller)."""
-        row = self._conn.execute(
-            "SELECT MIN(seq) AS first FROM agent_chat_events "
-            "WHERE session_id = ? AND kind = 'user_message'",
-            (session_id,),
-        ).fetchone()
-        return int(row["first"]) if row and row["first"] is not None else 0
 
     def incoming_message(self, session_id: str, message_id: str) -> dict[str, Any] | None:
         """Fold a receipt and its status updates; old user messages stay untouched."""
@@ -1378,8 +1438,8 @@ class AgentChatStore(
 
     def turn_terminal(self, session_id: str, turn_id: str) -> dict[str, Any] | None:
         """Read the first durable completion; stale readers cannot revise its outcome."""
-        with self._lock:
-            row = self._conn.execute(
+        with self._history.read() as conn:
+            row = conn.execute(
                 "SELECT seq, ts_ms, kind, payload FROM agent_chat_events "
                 "WHERE session_id = ? AND kind = 'turn_finished' "
                 "AND json_extract(payload, '$.turn_id') = ? ORDER BY seq ASC LIMIT 1",
@@ -1413,8 +1473,8 @@ class AgentChatStore(
 
     def turn_has_text_before(self, session_id: str, turn_id: str, before_seq: int) -> bool:
         """Whether this exact turn wrote a nonblank answer before its terminal."""
-        with self._lock:
-            row = self._conn.execute(
+        with self._history.read() as conn:
+            row = conn.execute(
                 "SELECT 1 FROM agent_chat_events WHERE session_id = ? AND seq < ? "
                 "AND kind = 'assistant_text' AND json_extract(payload, '$.turn_id') = ? "
                 "AND trim(coalesce(json_extract(payload, '$.text'), '')) <> '' LIMIT 1",
@@ -1451,8 +1511,8 @@ class AgentChatStore(
 
     def queued_message(self, queue_id: str) -> dict[str, Any] | None:
         """The saved payload of a waiting message, with ``queued_ms``; ``None`` if unknown."""
-        with self._lock:
-            row = self._conn.execute(
+        with self._sessions.read() as conn:
+            row = conn.execute(
                 "SELECT payload, queued_ms FROM agent_chat_queued_messages WHERE queue_id = ?",
                 (queue_id,),
             ).fetchone()
@@ -1476,8 +1536,8 @@ class AgentChatStore(
 
     def approval_memory(self) -> list[tuple[str, str, str]]:
         """Every saved ``(session_id, bag, entry)`` of "Always allow" and narrow rules."""
-        with self._lock:
-            rows = self._conn.execute(
+        with self._sessions.read() as conn:
+            rows = conn.execute(
                 "SELECT session_id, bag, entry FROM agent_chat_approval_memory"
             ).fetchall()
         return [(str(r["session_id"]), str(r["bag"]), str(r["entry"])) for r in rows]
@@ -1553,8 +1613,8 @@ class AgentChatStore(
 
     def parked_work(self) -> list[dict[str, Any]]:
         """Every parked request a previous process left, oldest first."""
-        with self._lock:
-            rows = self._conn.execute(
+        with self._sessions.read() as conn:
+            rows = conn.execute(
                 "SELECT * FROM agent_chat_parked_work ORDER BY created_ms, rowid"
             ).fetchall()
         out: list[dict[str, Any]] = []
@@ -1623,8 +1683,8 @@ class AgentChatStore(
         if running:
             clauses.append("status = 'running'")
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
-        with self._lock:
-            rows = self._conn.execute(
+        with self._sessions.read() as conn:
+            rows = conn.execute(
                 f"SELECT * FROM agent_chat_side_threads{where} ORDER BY created_ms, rowid",  # noqa: S608
                 args,
             ).fetchall()
@@ -1681,8 +1741,8 @@ class AgentChatStore(
         A busy coding thread holds thousands of tool events after the
         person's last words; a tail of the event list would miss them.
         """
-        with self._lock:
-            rows = self._conn.execute(
+        with self._history.read() as conn:
+            rows = conn.execute(
                 "SELECT kind, payload FROM agent_chat_events WHERE session_id = ? "
                 "AND kind = 'user_message' ORDER BY seq DESC LIMIT ?",
                 (session_id, int(limit)),
@@ -1701,12 +1761,12 @@ class AgentChatStore(
 
     def latest_turn_event(self, session_id: str) -> dict[str, Any] | None:
         """Read just the latest visible turn boundary when opening a chat."""
-        with self._lock:
-            row = self._conn.execute(
+        with self._history.read() as conn:
+            row = conn.execute(
                 "SELECT seq, ts_ms, kind, payload FROM agent_chat_events "
                 "WHERE session_id = ? AND seq >= ? AND kind IN ('turn_started', 'turn_finished') "
                 "ORDER BY seq DESC LIMIT 1",
-                (session_id, self._cleared_seq(session_id)),
+                (session_id, session_reader.cleared_seq(conn, session_id)),
             ).fetchone()
         return self._decode_event_rows([row])[0] if row is not None else None
 
@@ -1728,13 +1788,13 @@ class AgentChatStore(
         clear still gets the event itself and drops them. ``include_cleared``
         returns the stored rows from the first one on.
         """
-        with self._lock:
+        with self._history.read() as conn:
             floor = int(after_seq)
             ceiling = through_seq if through_seq is not None else 2**63 - 1
             if not include_cleared:
-                floor = max(floor, self._cleared_seq(session_id) - 1)
+                floor = max(floor, session_reader.cleared_seq(conn, session_id) - 1)
             if tail is not None:
-                rows = self._conn.execute(
+                rows = conn.execute(
                     "SELECT seq, ts_ms, kind, payload FROM ("
                     "SELECT seq, ts_ms, kind, payload FROM agent_chat_events "
                     "WHERE session_id = ? AND seq > ? AND seq <= ? ORDER BY seq DESC LIMIT ?"
@@ -1742,7 +1802,7 @@ class AgentChatStore(
                     (session_id, floor, ceiling, max(0, int(tail))),
                 ).fetchall()
             else:
-                rows = self._conn.execute(
+                rows = conn.execute(
                     "SELECT seq, ts_ms, kind, payload FROM agent_chat_events "
                     "WHERE session_id = ? AND seq > ? AND seq <= ? ORDER BY seq ASC",
                     (session_id, floor, ceiling),
@@ -1761,9 +1821,9 @@ class AgentChatStore(
         """
         # Only "?" marks go into the text; the kinds are bound like every value.
         marks = ",".join("?" * len(kinds))
-        with self._lock:
-            floor = max(int(after_seq), self._cleared_seq(session_id) - 1)
-            rows = self._conn.execute(
+        with self._history.read() as conn:
+            floor = max(int(after_seq), session_reader.cleared_seq(conn, session_id) - 1)
+            rows = conn.execute(
                 "SELECT seq, ts_ms, kind, "  # noqa: S608
                 "CASE WHEN kind = 'tool_result' THEN json_object("
                 "'call_id', json_extract(payload, '$.call_id'), "
@@ -1772,15 +1832,42 @@ class AgentChatStore(
                 f"AND kind IN ({marks}) ORDER BY seq ASC",
                 (session_id, floor, *kinds),
             ).fetchall()
-        return [
-            {
-                "seq": int(r["seq"]),
-                "ts_ms": int(r["ts_ms"]),
-                "kind": r["kind"],
-                "payload": json.loads(r["payload"]),
-            }
-            for r in rows
-        ]
+        return self._decode_event_rows(rows)
+
+    def list_events_matching(
+        self,
+        session_id: str,
+        kinds: Sequence[str],
+        *,
+        field: str,
+        value: str,
+        every: Sequence[str] = (),
+    ) -> list[dict[str, Any]]:
+        """The events :meth:`list_events` returns, narrowed in SQL.
+
+        Kept are the events of ``kinds`` whose payload holds ``value`` at the
+        top-level key ``field``, plus every event of ``every``. In order, from
+        the same cleared floor. For a reader that folds one card or message out
+        of a whole history: the other rows, and their payloads, never leave
+        the database.
+        """
+        if not field.isidentifier():
+            raise ValueError(f"not a payload key: {field!r}")
+        # Only "?" marks go into the text; the kinds are bound like every value.
+        marks = ",".join("?" * len(kinds)) or "NULL"
+        all_marks = ",".join("?" * len(every)) or "NULL"
+        with self._history.read() as conn:
+            floor = session_reader.cleared_seq(conn, session_id) - 1
+            rows = conn.execute(
+                "SELECT seq, ts_ms, kind, payload FROM agent_chat_events "  # noqa: S608
+                "WHERE session_id = ? AND seq > ? AND ("
+                # A damaged row, or a key that holds no string, never matches.
+                f"(kind IN ({marks}) AND CASE WHEN json_valid(payload) THEN CASE "
+                "WHEN json_type(payload, ?) = 'text' THEN json_extract(payload, ?) END END = ?) "
+                f"OR kind IN ({all_marks})) ORDER BY seq ASC",
+                (session_id, max(0, floor), *kinds, "$." + field, "$." + field, value, *every),
+            ).fetchall()
+        return self._decode_event_rows(rows)
 
     def commit_events(self, session_id: str) -> list[dict[str, Any]]:
         """The tool calls that may have committed and the results that may name commits.
@@ -1806,8 +1893,8 @@ class AgentChatStore(
         Whoever keeps something worked out from :meth:`list_events` asks this
         first: while it stays the same, the events are the same too.
         """
-        with self._lock:
-            row = self._conn.execute(
+        with self._history.read() as conn:
+            row = conn.execute(
                 "SELECT MAX(seq) AS seq FROM agent_chat_events WHERE session_id = ?",
                 (session_id,),
             ).fetchone()
