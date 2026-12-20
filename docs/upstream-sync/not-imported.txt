@@ -314,7 +314,6 @@ tests/unit/speech/test_live_words.py
 tests/unit/speech/test_wake_russian.py
 tests/unit/test_agent_accounts_store_cache.py
 tests/unit/test_single_dodaios_pet.py
-tests/unit/ui/test_desktop_boot_paint_gate.py
 tests/unit/ui/test_desktop_boot_restore_order.py
 tests/unit/ui/test_electron_host.py
 tests/unit/ui/test_electron_parallel_boot.py

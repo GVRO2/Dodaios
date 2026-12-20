@@ -111,7 +111,7 @@ Features still open, grouped by the reason they were held back:
   reviews and selection stores.
 - **Voice:** single-engine wake word, live call card, `google_call_*`, the dictation
   responsiveness changes.
-- **Boot:** lazy feature routes, the non-blocking bar writer, after-paint prefetch.
+- **Boot:** lazy feature routes and the non-blocking bar writer.
 - **Other:** code-review routes, QA harness, the file-access roots restriction on local
   paths, and the frontend views the fork rewrote.
 

@@ -405,6 +405,35 @@ def test_desktop_voice_start_does_not_wait_for_brain_ready(monkeypatch, tmp_path
     assert phases == _BOOT_PHASES
 
 
+def test_voice_prefetch_keeps_the_fork_wake_warmups(monkeypatch):
+    started = []
+    _install_fake_module(
+        monkeypatch,
+        "dodaios.speech.warmup_prefetch",
+        start_wake_import_prefetch=lambda: started.append("wake_import"),
+        start_tts_import_prefetch=lambda: started.append("tts"),
+    )
+    _install_fake_module(
+        monkeypatch,
+        "dodaios.audio.device_init",
+        start_audio_device_prefetch=lambda: started.append("audio"),
+    )
+    _install_fake_module(
+        monkeypatch,
+        "dodaios.plugins.stt",
+        start_wake_model_prefetch=lambda stt, app_cfg: started.append(
+            ("wake_model", stt, app_cfg is cfg)
+        ),
+    )
+    monkeypatch.setenv("JARVIS_VOICE", "1")
+    cfg = SimpleNamespace(stt="stt-config")
+
+    from dodaios.ui.desktop_boot import BackendBoot
+
+    BackendBoot(SimpleNamespace(cfg=cfg))._kick_voice_prefetch()
+
+    assert started == ["wake_import", "tts", "audio", ("wake_model", "stt-config", True)]
+
 async def test_disabled_voice_releases_both_boot_waiters(monkeypatch):
     from dodaios.core import runtime_refs
 
