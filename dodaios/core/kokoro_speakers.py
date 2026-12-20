@@ -46,4 +46,18 @@ KOKORO_SPEAKERS: dict[str, KokoroSpeaker] = {
     "af_sarah": KokoroSpeaker(9, "Sarah — American English, feminine", "feminine", "us"),
 }
 
-__all__ = ["KOKORO_DEFAULT_SPEAKER", "KOKORO_SPEAKERS", "KokoroSpeaker"]
+KOKORO_TTS_DEFAULTS = {
+    "model": "",
+    "voice_de": KOKORO_DEFAULT_SPEAKER,
+    "voice_en": KOKORO_DEFAULT_SPEAKER,
+    "language_code": "auto",
+}
+KOKORO_VOICE_IDS = frozenset(KOKORO_SPEAKERS)
+
+__all__ = [
+    "KOKORO_DEFAULT_SPEAKER",
+    "KOKORO_SPEAKERS",
+    "KOKORO_TTS_DEFAULTS",
+    "KOKORO_VOICE_IDS",
+    "KokoroSpeaker",
+]

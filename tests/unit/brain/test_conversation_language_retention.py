@@ -140,7 +140,8 @@ def test_system_phrases_for_turkish_are_turkish_and_for_untranslated_languages_e
     for text in _TURKISH:
         assert resolve_output_language("auto", "unknown", text) == "tr"
     assert resolve_output_language("auto", None, "tamam", conversation_language="tr") == "tr"
-    assert resolve_output_language("auto", None, "ok", conversation_language="ja") == "en"
+    assert resolve_output_language("auto", None, "ok", conversation_language="ja") == "ja"
+    assert resolve_output_language("auto", None, "ok", conversation_language="ko") == "en"
 
 
 def test_turkish_conversation_survives_short_turns_and_stays_turkish() -> None:
@@ -220,6 +221,6 @@ def test_a_forced_language_without_translations_is_pinned() -> None:
     assert "Turkish" in m._reply_language_directive()
 
 
-@pytest.mark.parametrize("lang", ["auto", "", "ja", "xx"])
+@pytest.mark.parametrize("lang", ["auto", "", "ko", "xx"])
 def test_provider_down_phrase_falls_back_to_english(lang: str) -> None:
     assert _provider_down_phrase(lang, 0) == _PROVIDER_DOWN_PHRASES["en"][0]

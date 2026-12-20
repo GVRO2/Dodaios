@@ -305,6 +305,7 @@ _TAG_TO_CODE: dict[str, str] = {
     "fr": "fr", "fra": "fr", "fre": "fr", "french": "fr", "français": "fr",  # i18n-allow
     "francais": "fr", "französisch": "fr",  # i18n-allow
     "it": "it", "ita": "it", "italian": "it", "italiano": "it", "italienisch": "it",
+    "ja": "ja", "jpn": "ja", "japanese": "ja", "日本語": "ja", "japanisch": "ja",  # i18n-allow
     "ru": "ru", "rus": "ru", "russian": "ru", "русский": "ru", "russisch": "ru",
     "tr": "tr", "tur": "tr", "turkish": "tr", "türkçe": "tr", "turkce": "tr",  # i18n-allow
     "türkisch": "tr",  # i18n-allow
@@ -756,29 +757,28 @@ def validate_output_language(
     if not prose:
         return OutputLanguageValidation("indeterminate", target, "unknown")
 
-    if _detect_gross_han_output(prose):
+    non_latin = _detect_gross_non_latin_output(prose)
+    if non_latin:
+        detected = non_latin
+    elif _detect_gross_han_output(prose):
         detected = "zh"
     else:
-        non_latin = _detect_gross_non_latin_output(prose)
-        if non_latin:
-            detected = non_latin
+        tokens = _extract_tokens(prose)
+        if _detect_gross_vietnamese_output(prose, tokens):
+            detected = "vi"
         else:
-            tokens = _extract_tokens(prose)
-            if _detect_gross_vietnamese_output(prose, tokens):
-                detected = "vi"
+            other, evidence = _detect_other_language(prose)
+            if (
+                other
+                and other != "vi"
+                and other not in _SCRIPT_MARKERS
+                and evidence >= 3
+                and len(tokens) >= 4
+                and len(set(tokens)) >= 3
+            ):
+                detected = other
             else:
-                other, evidence = _detect_other_language(prose)
-                if (
-                    other
-                    and other != "vi"
-                    and other not in _SCRIPT_MARKERS
-                    and evidence >= 3
-                    and len(tokens) >= 4
-                    and len(set(tokens)) >= 3
-                ):
-                    detected = other
-                else:
-                    detected = _detect_strong_supported_output(prose, tokens)
+                detected = _detect_strong_supported_output(prose, tokens)
 
     if detected == "unknown":
         status: OutputLanguageStatus = "indeterminate"

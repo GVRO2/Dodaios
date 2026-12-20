@@ -665,7 +665,8 @@ def test_unsupported_response_lang_en_in_plan() -> None:
     [
         ("pt", "Ainda não consigo fazer isso."),  # i18n-allow: PT TTS
         ("es", "Eso todavía no lo sé hacer."),  # i18n-allow: Spanish TTS
-        ("ja", "I can't do that yet."),
+        ("ja", "それはまだ実行できません。"),  # i18n-allow: JA TTS
+        ("ko", "I can't do that yet."),
     ],
 )
 def test_unsupported_response_speaks_the_turn_language(lang: str, opening: str) -> None:

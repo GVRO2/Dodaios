@@ -32,6 +32,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("quels rituels ai-je",),  # i18n-allow: input vocab
                 "ru": ("какие у меня ритуалы",),  # i18n-allow: input vocab
                 "tr": ("hangi ritüellerim var",),  # i18n-allow: input vocab
+                "ja": ("どんなリチュアルがある？",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -56,6 +57,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("crée un rituel pour le bonjour",),  # i18n-allow: input vocab
                 "ru": ("создай ритуал для доброго утра",),  # i18n-allow: input vocab
                 "tr": ("günaydın için bir ritüel oluştur",),  # i18n-allow: input vocab
+                "ja": ("おはようのリチュアルを作って",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -81,6 +83,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("enlève les infos de mon rituel du matin",),  # i18n-allow: input vocab
                 "ru": ("убери новости из моего утреннего ритуала",),  # i18n-allow: input vocab
                 "tr": ("sabah ritüelimden haberleri çıkar",),  # i18n-allow: input vocab
+                "ja": ("朝のリチュアルからニュースを外して",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -100,6 +103,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("supprime mon rituel du matin",),  # i18n-allow: input vocab
                 "ru": ("удали мой утренний ритуал",),  # i18n-allow: input vocab
                 "tr": ("sabah ritüelimi sil",),  # i18n-allow: input vocab
+                "ja": ("朝のリチュアルを削除して",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -123,6 +127,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("démarre mon rituel du matin",),  # i18n-allow: input vocab
                 "ru": ("запусти мой утренний ритуал",),  # i18n-allow: input vocab
                 "tr": ("sabah ritüelimi başlat",),  # i18n-allow: input vocab
+                "ja": ("朝のリチュアルを開始して",),  # i18n-allow: input vocab
             },
         ),
     )

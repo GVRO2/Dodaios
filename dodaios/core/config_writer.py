@@ -38,7 +38,8 @@ from .config import (
     OllamaModelOptions,
     clear_config_cache,
 )
-from .kokoro_speakers import KOKORO_DEFAULT_SPEAKER, KOKORO_SPEAKERS
+from .config_table import patch_table as patch_table
+from .kokoro_speakers import KOKORO_TTS_DEFAULTS, KOKORO_VOICE_IDS
 
 log = logging.getLogger(__name__)
 
@@ -2154,17 +2155,7 @@ _TTS_DEFAULTS: dict[str, dict[str, str]] = {
         "voice_en": "vits-piper-en_US-ryan-medium",
         "language_code": "auto",
     },
-    "kokoro-local": {
-        # One multi-speaker bundle: both voice keys name the Kokoro speaker, so
-        # the settings screen never shows a cloud voice Kokoro cannot speak
-        # with. "auto" for the same reason as Piper: a non-English turn is
-        # handed to the Piper voice of its language, which needs the per-turn
-        # language.
-        "model": "",
-        "voice_de": KOKORO_DEFAULT_SPEAKER,
-        "voice_en": KOKORO_DEFAULT_SPEAKER,
-        "language_code": "auto",
-    },
+    "kokoro-local": dict(KOKORO_TTS_DEFAULTS),
 }
 
 # Per-provider voice allowlist — when the existing voice does not match the
@@ -2187,8 +2178,7 @@ _VOICES_FOR_PROVIDER: dict[str, frozenset[str]] = {
             "vits-piper-pt_PT-tugao-medium",
         }
     ),
-    # Every English Kokoro speaker (dodaios/core/kokoro_speakers.py).
-    "kokoro-local": frozenset(KOKORO_SPEAKERS),
+    "kokoro-local": KOKORO_VOICE_IDS,
     "gemini-flash-tts": frozenset(
         {
             "Charon",
@@ -3911,15 +3901,3 @@ def set_read_only_plugins(plugins: list[str], *, path: Path = DEFAULT_CONFIG_FIL
     from .safety_config_writer import write_read_only_plugins
 
     return write_read_only_plugins(_patch_table, plugins, path=path)
-
-
-def patch_table(
-    path: Path,
-    table: str,
-    key: str,
-    value: str | bool | int | float | list[str],
-    *,
-    extra: dict[str, str | bool | int | float | list[str]] | None = None,
-) -> None:
-    """Public atomic wrapper for setting ``[table] key = value`` in ``jarvis.toml``."""
-    _patch_table(path, table, key, value, extra=extra)

@@ -34,6 +34,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("quels designs ai-je",),  # i18n-allow: input vocab
                 "ru": ("какие у меня дизайны",),  # i18n-allow: input vocab
                 "tr": ("hangi tasarımlarım var",),  # i18n-allow: input vocab
+                "ja": ("どんなデザインがある？",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -113,6 +114,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("fais-moi un design bleu foncé", "mets l'app en vert"),  # i18n-allow: input vocab
                 "ru": ("сделай мне тёмно-синий дизайн", "сделай приложение зелёным"),  # i18n-allow: input vocab
                 "tr": ("bana koyu mavi bir tasarım yap", "uygulamayı yeşil yap"),  # i18n-allow: input vocab
+                "ja": ("ダークブルーのデザインを作って", "アプリを緑にして"),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -144,6 +146,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("passe au design deep sea",),  # i18n-allow: input vocab
                 "ru": ("переключись на дизайн deep sea",),  # i18n-allow: input vocab
                 "tr": ("deep sea tasarımına geç",),  # i18n-allow: input vocab
+                "ja": ("deep sea のデザインに切り替えて",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -165,6 +168,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("réinitialise le design",),  # i18n-allow: input vocab
                 "ru": ("сбрось дизайн",),  # i18n-allow: input vocab
                 "tr": ("tasarımı sıfırla",),  # i18n-allow: input vocab
+                "ja": ("デザインをリセットして",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -198,6 +202,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("supprime mon design",),  # i18n-allow: input vocab
                 "ru": ("удали мой дизайн",),  # i18n-allow: input vocab
                 "tr": ("tasarımımı sil",),  # i18n-allow: input vocab
+                "ja": ("デザインを削除して",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -217,6 +222,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("liste mes périphériques audio",),  # i18n-allow: input vocab
                 "ru": ("покажи мои аудиоустройства",),  # i18n-allow: input vocab
                 "tr": ("ses cihazlarımı listele",),  # i18n-allow: input vocab
+                "ja": ("オーディオデバイスを一覧表示して",),  # i18n-allow: input vocab
             },
         ),
     )

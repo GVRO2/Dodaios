@@ -45,6 +45,7 @@ def _part1() -> tuple[AppCommand, ...]:
                 "fr": ("qu'est-ce qui tourne dans l'agentic ide",),  # i18n-allow: input vocab
                 "ru": ("что запущено в agentic ide",),  # i18n-allow: input vocab
                 "tr": ("agentic ide'de ne çalışıyor",),  # i18n-allow: input vocab
+                "ja": ("agentic ide で何が動いている？",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -89,6 +90,7 @@ def _part1() -> tuple[AppCommand, ...]:
                 "fr": ("que fait mika",),  # i18n-allow: input vocab
                 "ru": ("что делает mika",),  # i18n-allow: input vocab
                 "tr": ("mika ne yapıyor",),  # i18n-allow: input vocab
+                "ja": ("mika は何をしている？",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -166,6 +168,7 @@ def _part1() -> tuple[AppCommand, ...]:
                 "fr": ("dis à mika de lancer les tests",),  # i18n-allow: input vocab
                 "ru": ("скажи mika запустить тесты",),  # i18n-allow: input vocab
                 "tr": ("mika'ya testleri çalıştırmasını söyle",),  # i18n-allow: input vocab
+                "ja": ("mika にテストを実行するよう伝えて",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -273,6 +276,7 @@ def _part1() -> tuple[AppCommand, ...]:
                 "fr": ("ouvre un terminal et fais-lui corriger les tests",),  # i18n-allow: input vocab
                 "ru": ("открой терминал и пусть он починит тесты",),  # i18n-allow: input vocab
                 "tr": ("bir terminal aç ve testleri düzeltmesini sağla",),  # i18n-allow: input vocab
+                "ja": ("ターミナルを開いてテストを修正させて",),  # i18n-allow: input vocab
             },
         ),
     )
@@ -323,6 +327,7 @@ def _part2() -> tuple[AppCommand, ...]:
                 "fr": ("lance cinq nouveaux terminaux claude code",),  # i18n-allow: input vocab
                 "ru": ("создай пять новых терминалов claude code",),  # i18n-allow: input vocab
                 "tr": ("beş yeni claude code terminali aç",),  # i18n-allow: input vocab
+                "ja": ("claude code の新しいターミナルを5つ開いて",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -360,6 +365,7 @@ def _part2() -> tuple[AppCommand, ...]:
                 "fr": ("renomme t1 en frontend",),  # i18n-allow: input vocab
                 "ru": ("переименуй t1 в frontend",),  # i18n-allow: input vocab
                 "tr": ("t1'i frontend yap",),  # i18n-allow: input vocab
+                "ja": ("t1 の名前を frontend に変更して",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -402,6 +408,7 @@ def _part2() -> tuple[AppCommand, ...]:
                 "fr": ("inverse mika et nova",),  # i18n-allow: input vocab
                 "ru": ("поменяй mika и nova местами",),  # i18n-allow: input vocab
                 "tr": ("mika ile nova'yı değiştir",),  # i18n-allow: input vocab
+                "ja": ("mika と nova を入れ替えて",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -437,6 +444,7 @@ def _part2() -> tuple[AppCommand, ...]:
                 "fr": ("ferme tous les terminaux codex",),  # i18n-allow: input vocab
                 "ru": ("закрой все терминалы codex",),  # i18n-allow: input vocab
                 "tr": ("tüm codex terminallerini kapat",),  # i18n-allow: input vocab
+                "ja": ("codex のターミナルをすべて閉じて",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -469,6 +477,7 @@ def _part2() -> tuple[AppCommand, ...]:
                 "fr": ("passe en mode coding",),  # i18n-allow: input vocab
                 "ru": ("переключись в режим кода",),  # i18n-allow: input vocab
                 "tr": ("kodlama moduna geç",),  # i18n-allow: input vocab
+                "ja": ("コーディングモードに切り替えて",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -493,6 +502,7 @@ def _part2() -> tuple[AppCommand, ...]:
                 "fr": ("reprends toutes mes sessions de coding",),  # i18n-allow: input vocab
                 "ru": ("возобнови все мои сессии кода",),  # i18n-allow: input vocab
                 "tr": ("tüm kodlama oturumlarımı sürdür",),  # i18n-allow: input vocab
+                "ja": ("コーディングセッションをすべて再開して",),  # i18n-allow: input vocab
             },
         ),
     )

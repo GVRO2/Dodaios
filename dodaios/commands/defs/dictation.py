@@ -45,6 +45,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("démarre la dictée", "active le mode dictée"),  # i18n-allow: input vocab
                 "ru": ("запусти диктовку", "включи режим диктовки"),  # i18n-allow: input vocab
                 "tr": ("dikteyi başlat", "dikte modunu aç"),  # i18n-allow: input vocab
+                "ja": ("音声入力を開始して", "ディクテーションモードをオンにして"),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -63,6 +64,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("arrête la dictée", "désactive le mode dictée"),  # i18n-allow: input vocab
                 "ru": ("останови диктовку", "выключи режим диктовки"),  # i18n-allow: input vocab
                 "tr": ("dikteyi durdur", "dikte modunu kapat"),  # i18n-allow: input vocab
+                "ja": ("音声入力を停止して", "ディクテーションモードをオフにして"),  # i18n-allow: input vocab
             },
         ),
     )

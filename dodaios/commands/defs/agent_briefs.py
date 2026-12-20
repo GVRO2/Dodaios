@@ -39,6 +39,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("comment briefs-tu mes agents",),  # i18n-allow: input vocab
                 "ru": ("как ты инструктируешь моих агентов",),  # i18n-allow: input vocab
                 "tr": ("ajanlarıma nasıl brif veriyorsun",),  # i18n-allow: input vocab
+                "ja": ("エージェントへのブリーフ設定を見せて",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -76,6 +77,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("laisse les agents merger seuls", "je veux approuver chaque pr moi-même"),  # i18n-allow: input vocab
                 "ru": ("пусть агенты сами мержат", "я хочу сам одобрять каждый pr"),  # i18n-allow: input vocab
                 "tr": ("ajanlar kendi başına birleştirsin", "her pr'ı kendim onaylamak istiyorum"),  # i18n-allow: input vocab
+                "ja": ("エージェントが自動でマージできるようにして", "すべての pr を自分で承認したい"),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -109,6 +111,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("oublie ce que ce mot signifie",),  # i18n-allow: input vocab
                 "ru": ("забудь, что значит это слово",),  # i18n-allow: input vocab
                 "tr": ("o kelimenin ne anlama geldiğini unut",),  # i18n-allow: input vocab
+                "ja": ("その言葉の意味を忘れて",),  # i18n-allow: input vocab
             },
         ),
     )

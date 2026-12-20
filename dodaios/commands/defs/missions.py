@@ -55,6 +55,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("montre-moi les missions",),  # i18n-allow: input vocab
                 "ru": ("покажи мне миссии",),  # i18n-allow: input vocab
                 "tr": ("misyonları göster",),  # i18n-allow: input vocab
+                "ja": ("ミッションを見せて",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -88,6 +89,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("qu'a trouvé la mission",),  # i18n-allow: input vocab
                 "ru": ("что нашла миссия",),  # i18n-allow: input vocab
                 "tr": ("misyon ne buldu",),  # i18n-allow: input vocab
+                "ja": ("ミッションは何を見つけた？",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -115,6 +117,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("annule la mission",),  # i18n-allow: input vocab
                 "ru": ("отмени миссию",),  # i18n-allow: input vocab
                 "tr": ("misyonu iptal et",),  # i18n-allow: input vocab
+                "ja": ("ミッションをキャンセルして",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -150,6 +153,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("dis à la mission de faire autrement",),  # i18n-allow: input vocab
                 "ru": ("скажи миссии сделать по-другому",),  # i18n-allow: input vocab
                 "tr": ("misyona farklı yapmasını söyle",),  # i18n-allow: input vocab
+                "ja": ("ミッションにやり方を変えるよう伝えて",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -187,6 +191,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("montre-moi mes tâches",),  # i18n-allow: input vocab
                 "ru": ("покажи мои задачи",),  # i18n-allow: input vocab
                 "tr": ("görevlerimi göster",),  # i18n-allow: input vocab
+                "ja": ("タスクを見せて",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -214,6 +219,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("annule la tâche",),  # i18n-allow: input vocab
                 "ru": ("отмени задачу",),  # i18n-allow: input vocab
                 "tr": ("görevi iptal et",),  # i18n-allow: input vocab
+                "ja": ("タスクをキャンセルして",),  # i18n-allow: input vocab
             },
         ),
     )

@@ -35,6 +35,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("comment vont mes pull requests",),  # i18n-allow: input vocab
                 "ru": ("как дела с моими пул-реквестами",),  # i18n-allow: input vocab
                 "tr": ("pull request'lerim nasıl",),  # i18n-allow: input vocab
+                "ja": ("プルリクエストの状況はどう？",),  # i18n-allow: input vocab
             },
         ),
     )

@@ -66,7 +66,7 @@ def test_catalogs_have_the_same_keys_shapes_and_placeholders(code: str) -> None:
             assert set(_PLACEHOLDER.findall(mine)) == set(_PLACEHOLDER.findall(translated)), key
 
 
-@pytest.mark.parametrize("lang", ["ja", "ko", "", None, "auto", "xx-YY"])
+@pytest.mark.parametrize("lang", ["ko", "ar", "", None, "auto", "xx-YY"])
 def test_a_language_without_translations_reads_english(lang: object) -> None:
     assert phrase_locale(lang) == "en"
     for key in keys():
@@ -135,6 +135,7 @@ def test_no_backend_phrase_falls_back_to_german() -> None:
         ("pt_BR", "pt", "European Portuguese"),
         ("es-ES", "es", "Spanish"),
         ("fr-FR", "fr", "French"),
+        ("ja-JP", "ja", "Japanese"),
         ("zh_CN", "en", "Chinese"),
         ("  EN-gb ", "en", "English"),
     ],
