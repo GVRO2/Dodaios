@@ -41,6 +41,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("lis la dernière transcription",),  # i18n-allow: input vocab
                 "ru": ("прочитай последнюю расшифровку",),  # i18n-allow: input vocab
                 "tr": ("son transkripti oku",),  # i18n-allow: input vocab
+                "ja": ("最新の文字起こしを読んで",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -67,6 +68,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("liste les outils connectés mcps et clis",),  # i18n-allow: input vocab
                 "ru": ("покажи подключённые инструменты mcps и clis",),  # i18n-allow: input vocab
                 "tr": ("bağlı araçları mcps ve clis listele",),  # i18n-allow: input vocab
+                "ja": ("接続されているツールと mcp と cli を一覧表示して",),  # i18n-allow: input vocab
             },
         ),
     )

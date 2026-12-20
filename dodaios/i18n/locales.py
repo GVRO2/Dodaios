@@ -21,7 +21,7 @@ from __future__ import annotations
 from collections.abc import Collection
 
 #: Languages with a full set of translated system phrases (the catalog files).
-SUPPORTED_LOCALES: tuple[str, ...] = ("de", "en", "es", "fr", "it", "pt", "ru", "tr")
+SUPPORTED_LOCALES: tuple[str, ...] = ("de", "en", "es", "fr", "it", "ja", "pt", "ru", "tr")
 
 #: The language of every system phrase when the person's language has no
 #: translation or cannot be told. One constant for every layer.
@@ -34,6 +34,7 @@ SUPPORTED_LANGUAGE_NAMES: dict[str, str] = {
     "es": "Spanish",
     "fr": "French",
     "it": "Italian",
+    "ja": "Japanese",
     "pt": "European Portuguese",
     "ru": "Russian",
     "tr": "Turkish",
@@ -49,7 +50,6 @@ OTHER_LANGUAGE_NAMES: dict[str, str] = {
     "he": "Hebrew",
     "hi": "Hindi",
     "hu": "Hungarian",
-    "ja": "Japanese",
     "ko": "Korean",
     "nl": "Dutch",
     "pl": "Polish",

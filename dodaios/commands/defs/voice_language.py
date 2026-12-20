@@ -51,6 +51,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("réponds en français à partir de maintenant", "réponds en allemand"),  # i18n-allow: input vocab
                 "ru": ("отвечай по-русски с этого момента", "отвечай на немецком"),  # i18n-allow: input vocab
                 "tr": ("bundan sonra türkçe cevap ver", "almanca cevap ver"),  # i18n-allow: input vocab
+                "ja": ("これからは日本語で答えて", "ドイツ語で返事して"),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -70,6 +71,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("quel est mon wake word",),  # i18n-allow: input vocab
                 "ru": ("какое у меня wake-слово",),  # i18n-allow: input vocab
                 "tr": ("uyanma kelimem ne",),  # i18n-allow: input vocab
+                "ja": ("ウェイクワードは何？",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -97,6 +99,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("change mon wake word en nova",),  # i18n-allow: input vocab
                 "ru": ("смени моё wake-слово на nova",),  # i18n-allow: input vocab
                 "tr": ("uyanma kelimemi nova yap",),  # i18n-allow: input vocab
+                "ja": ("ウェイクワードを nova に変更して",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -129,6 +132,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("règle le volume de la voix à 50 pour cent",),  # i18n-allow: input vocab
                 "ru": ("установи громкость голоса на 50 процентов",),  # i18n-allow: input vocab
                 "tr": ("ses seviyesini yüzde 50 yap",),  # i18n-allow: input vocab
+                "ja": ("音声の音量を50パーセントにして",),  # i18n-allow: input vocab
             },
         ),
     )

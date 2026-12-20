@@ -47,6 +47,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("qu'y a-t-il dans le marketplace", "quelles skills puis-je installer"),  # i18n-allow: input vocab
                 "ru": ("что есть в маркете", "какие скиллы я могу установить"),  # i18n-allow: input vocab
                 "tr": ("marketplace'te ne var", "hangi skill'leri kurabilirim"),  # i18n-allow: input vocab
+                "ja": ("マーケットプレイスに何がある？", "インストールできるスキルは？"),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -100,6 +101,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("installe cette skill", "installe ce plugin du marketplace"),  # i18n-allow: input vocab
                 "ru": ("установи этот скилл", "установи этот плагин из маркета"),  # i18n-allow: input vocab
                 "tr": ("o skill'i kur", "marketplace'ten o plugin'i kur"),  # i18n-allow: input vocab
+                "ja": ("そのスキルをインストールして", "マーケットプレイスからそのプラグインを入れて"),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -150,6 +152,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("retire cette skill du marketplace", "désinstalle ce plugin du marketplace"),  # i18n-allow: input vocab
                 "ru": ("удали этот скилл из маркета", "удали этот плагин из маркета"),  # i18n-allow: input vocab
                 "tr": ("marketplace skill'ini kaldır", "marketplace plugin'ini kaldır"),  # i18n-allow: input vocab
+                "ja": ("そのマーケットプレイススキルを削除して", "そのマーケットプレイスプラグインをアンインストールして"),  # i18n-allow: input vocab
             },
         ),
     )

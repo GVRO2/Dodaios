@@ -1978,9 +1978,8 @@ class AgentChatStore(
 
     @staticmethod
     def _row_to_session(row: sqlite3.Row) -> AgentChatSession:
-        keys = set(row.keys())
-        s = lambda col: str(row[col] or "") if col in keys else ""  # noqa: E731
-        i = lambda col: int(row[col] or 0) if col in keys else 0  # noqa: E731
+        s = lambda col: str(row[col] or "") if col in row.keys() else ""  # noqa: E731
+        i = lambda col: int(row[col] or 0) if col in row.keys() else 0  # noqa: E731
         return AgentChatSession(
             session_id=row["session_id"],
             title=row["title"],
@@ -2005,6 +2004,5 @@ class AgentChatStore(
             cleared_seq=i("cleared_seq"),
             cloud_repo=s("cloud_repo"),
             cloud_branch=s("cloud_branch"),
-            pending_move=s("pending_move"),
-            conversation_on=s("conversation_on"),
+            **{name: s(name) for name in ("pending_move", "conversation_on")},
         )

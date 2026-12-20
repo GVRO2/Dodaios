@@ -2061,16 +2061,6 @@ class ModelCatalog:
         live fetch always 401s). Falls back to the maintained tier defaults for
         any provider not in :data:`CURATED_MODELS`.
         """
-        curated = CURATED_MODELS.get(provider)
-        if curated:
-            return list(curated)
-        try:
-            from dodaios.brain.manager import TIER_DEFAULTS_BY_PROVIDER
-        except Exception:  # noqa: BLE001
-            return []
-        seen: dict[str, ModelInfo] = {}
-        for tier in ("router", "deep"):
-            mid = TIER_DEFAULTS_BY_PROVIDER.get(tier, {}).get(provider)
-            if mid:
-                seen.setdefault(mid, ModelInfo(id=mid, label=mid))
-        return list(seen.values())
+        from dodaios.brain.model_catalog_fallback import static_fallback
+
+        return static_fallback(provider, CURATED_MODELS, ModelInfo)

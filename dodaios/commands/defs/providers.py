@@ -36,6 +36,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("passe le cerveau à claude",),  # i18n-allow: input vocab
                 "ru": ("переключи мозг на claude",),  # i18n-allow: input vocab
                 "tr": ("beyni claude'a geçir",),  # i18n-allow: input vocab
+                "ja": ("ブレインプロバイダーを claude に切り替えて",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -55,6 +56,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("passe la voix à elevenlabs",),  # i18n-allow: input vocab
                 "ru": ("переключи голос на elevenlabs",),  # i18n-allow: input vocab
                 "tr": ("sesi elevenlabs'a geçir",),  # i18n-allow: input vocab
+                "ja": ("音声を elevenlabs に切り替えて",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -77,6 +79,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("passe la reconnaissance vocale à deepgram",),  # i18n-allow: input vocab
                 "ru": ("переключи распознавание речи на deepgram",),  # i18n-allow: input vocab
                 "tr": ("ses tanımayı deepgram'e geçir",),  # i18n-allow: input vocab
+                "ja": ("音声認識を deepgram に切り替えて",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -103,6 +106,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("passe le modèle temps réel à gemini",),  # i18n-allow: input vocab
                 "ru": ("переключи realtime-модель на gemini",),  # i18n-allow: input vocab
                 "tr": ("gerçek zamanlı modeli gemini'ye geçir",),  # i18n-allow: input vocab
+                "ja": ("リアルタイムモデルを gemini に切り替えて",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -138,6 +142,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("change les modèles temps réel locaux",),  # i18n-allow: input vocab
                 "ru": ("измени локальные realtime-модели",),  # i18n-allow: input vocab
                 "tr": ("yerel gerçek zamanlı modelleri değiştir",),  # i18n-allow: input vocab
+                "ja": ("ローカルのリアルタイムモデルを変更して",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -160,6 +165,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("passe le fournisseur computer use à gemini",),  # i18n-allow: input vocab
                 "ru": ("переключи провайдер computer use на gemini",),  # i18n-allow: input vocab
                 "tr": ("computer use sağlayıcısını gemini'ye geçir",),  # i18n-allow: input vocab
+                "ja": ("computer use のプロバイダーを gemini に切り替えて",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -182,6 +188,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("passe le fournisseur de l'agent à openai",),  # i18n-allow: input vocab
                 "ru": ("переключи провайдер агента на openai",),  # i18n-allow: input vocab
                 "tr": ("ajan sağlayıcısını openai'ya geçir",),  # i18n-allow: input vocab
+                "ja": ("エージェントのプロバイダーを openai に切り替えて",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -201,6 +208,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("quels fournisseurs sont configurés",),  # i18n-allow: input vocab
                 "ru": ("какие провайдеры настроены",),  # i18n-allow: input vocab
                 "tr": ("hangi sağlayıcılar yapılandırıldı",),  # i18n-allow: input vocab
+                "ja": ("設定されているプロバイダーを見せて",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -231,6 +239,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("teste le fournisseur openai",),  # i18n-allow: input vocab
                 "ru": ("протестируй провайдер openai",),  # i18n-allow: input vocab
                 "tr": ("openai sağlayıcısını test et",),  # i18n-allow: input vocab
+                "ja": ("openai プロバイダーをテストして",),  # i18n-allow: input vocab
             },
         ),
     )

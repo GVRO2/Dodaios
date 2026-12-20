@@ -37,6 +37,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("quels modèles sont disponibles pour mes agents",),  # i18n-allow: input vocab
                 "ru": ("какие модели доступны для моих агентов",),  # i18n-allow: input vocab
                 "tr": ("ajanlarım için hangi modeller mevcut",),  # i18n-allow: input vocab
+                "ja": ("エージェントに使えるモデルを見せて",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -66,6 +67,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("change le modèle de Scout",),  # i18n-allow: input vocab
                 "ru": ("поменяй модель Scout",),  # i18n-allow: input vocab
                 "tr": ("Scout'un modelini değiştir",),  # i18n-allow: input vocab
+                "ja": ("Scout のモデルを変更して",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -88,6 +90,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("quelles routines a Scout",),  # i18n-allow: input vocab
                 "ru": ("какие регулярные задачи есть у Scout",),  # i18n-allow: input vocab
                 "tr": ("Scout'un hangi rutinleri var",),  # i18n-allow: input vocab
+                "ja": ("Scout のルーティンを一覧表示して",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -115,6 +118,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("Scout est prêt à commencer",),  # i18n-allow: input vocab
                 "ru": ("Scout готов к работе",),  # i18n-allow: input vocab
                 "tr": ("Scout çalışmaya hazır mı",),  # i18n-allow: input vocab
+                "ja": ("Scout は実行できる状態？",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -155,6 +159,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("donne-moi un briefing chaque matin à huit heures",),  # i18n-allow: input vocab
                 "ru": ("давай мне сводку каждое утро в восемь",),  # i18n-allow: input vocab
                 "tr": ("her sabah sekizde bana bir özet ver",),  # i18n-allow: input vocab
+                "ja": ("毎朝8時にブリーフィングをして",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -181,6 +186,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("déplace le briefing à sept heures",),  # i18n-allow: input vocab
                 "ru": ("перенеси сводку на семь",),  # i18n-allow: input vocab
                 "tr": ("özeti yediye al",),  # i18n-allow: input vocab
+                "ja": ("ブリーフィングを7時に変更して",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -207,6 +213,7 @@ def build() -> tuple[AppCommand, ...]:
                 "fr": ("mets en pause le briefing du matin",),  # i18n-allow: input vocab
                 "ru": ("поставь утреннюю сводку на паузу",),  # i18n-allow: input vocab
                 "tr": ("sabah özetini duraklat",),  # i18n-allow: input vocab
+                "ja": ("朝のブリーフィングを一時停止して",),  # i18n-allow: input vocab
             },
         ),
     )
