@@ -321,15 +321,6 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                         turn_id=self._archive_turn_id,
                     )
                 )
-                await self._bus.publish(
-                    RealtimeSessionReady(
-                        session_id=self.session_id,
-                        provider=self.active_provider,
-                        model=self._active_model,
-                        language=self._language,
-                        surface=self._surface,
-                    )
-                )
             rate = int(self._provider.input_sample_rate)
             self._resampler = StreamingPcm16Resampler(int(message.get("sample_rate", 48000)), rate)
             if self._shares_desktop_voice:
@@ -352,6 +343,18 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                     "input_muted": self._input_muted,
                 }
             )
+            if self._bus is not None:
+                # Session-ready goes out only after the client can already send
+                # audio: a slow bus subscriber must never delay the handshake.
+                await self._bus.publish(
+                    RealtimeSessionReady(
+                        session_id=self.session_id,
+                        provider=self.active_provider,
+                        model=self._active_model,
+                        language=self._language,
+                        surface=self._surface,
+                    )
+                )
             # Audio flows over this socket: results that finished before the
             # call may be offered at the first pause, which is now.
             self._notify_pause()

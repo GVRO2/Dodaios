@@ -56,6 +56,7 @@ from dodaios.agent_chat.remote_turns_store import REMOTE_TURNS_SCHEMA, RemoteTur
 from dodaios.agent_chat.retention import RetentionStoreMixin
 from dodaios.agent_chat.store_blob import BlobStoreMixin
 from dodaios.agent_chat.store_thread_prs import ThreadPrsMixin
+from dodaios.agent_chat.store_voice import VoiceStoreMixin
 from dodaios.agent_chat.topics_store import TOPICS_SCHEMA, TopicsStoreMixin
 
 log = logging.getLogger(__name__)
@@ -371,6 +372,7 @@ class AgentChatStore(
     RemoteTurnsStoreMixin,
     RetentionStoreMixin,
     TopicsStoreMixin,
+    VoiceStoreMixin,
 ):
     """Sessions + event log. ``db_path=":memory:"`` for tests."""
 
@@ -409,6 +411,7 @@ class AgentChatStore(
         self._sessions = session_reader.SessionReader(self._path, self._conn, self._lock)
         self._scans = session_reader.ReadConnection(self._path, self._conn, self._lock)
         self._history = session_reader.HistoryReader(self._path, self._conn, self._lock)
+        self._voice = session_reader.ReadConnection(self._path, self._conn, self._lock)
         self._next_seq: dict[str, int] = {}
         self._has_user_message: set[str] = set()
 
@@ -511,6 +514,7 @@ class AgentChatStore(
         self._sessions.close()
         self._scans.close()
         self._history.close()
+        self._voice.close()
         with self._lock:
             self._conn.close()
 
