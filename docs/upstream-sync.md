@@ -105,8 +105,8 @@ not have. Port by feature, not by file, and delete a line once its feature lands
 
 Features still open, grouped by the reason they were held back:
 
-- **Chat store re-architecture:** blob offload, cross-machine handover and the handoff
-  store, forked turns, native CLI titles, reply context, progress captions, network
+- **Chat store re-architecture:** cross-machine handover and the handoff store,
+  forked turns, native CLI titles, reply context, progress captions, network
   resume, cloud sync, draft cards and the proactive engine, usage telemetry, search,
   reviews and selection stores.
 - **Voice:** single-engine wake word, live call card, `google_call_*`, the dictation
@@ -114,6 +114,18 @@ Features still open, grouped by the reason they were held back:
 - **Boot:** lazy feature routes and the non-blocking bar writer.
 - **Other:** code-review routes, QA harness, the file-access roots restriction on local
   paths, and the frontend views the fork rewrote.
+
+## Incremental ports after the first merge
+
+- **Chat blob offload:** large tool output now uses upstream's compressed,
+  content-addressed blob files with a resumable boot-queue migration. The integration is
+  fork-native: `AgentChatStore` keeps its own event methods, `store_blob.py` carries the
+  hydration/page helpers, and the thread-PR mixin replaced the identical inline copy so
+  `store.py` stays under the size ratchet. Because the fork has opt-in tool-output
+  retention (upstream does not), the migration revalidates a row inside the writer lock
+  before replacing it, and retention removes blob references before trimming so the full
+  text cannot reappear. `test_review_lookup_finds_a_pull_request_inside_an_offloaded_result`
+  stays held back with the separate `store_reviews` / `code_review_routes` feature.
 
 ## Keeping the gap small
 

@@ -123,6 +123,24 @@ def test_many_rows_are_trimmed_across_batches(tmp_path: Path) -> None:
     assert all("output_trimmed" in _output(store, sid, s) for s in seqs)
 
 
+def test_retention_trims_an_offloaded_output_and_frees_its_blob(tmp_path: Path) -> None:
+    from dodaios.agent_chat import blob_offload as bo
+
+    store, sid = _store(tmp_path)
+    big = "y" * (bo.THRESHOLD + 10_000)
+    old = _result(store, sid, age_days=60, output=big)
+    assert len(list(store.blobs.root.rglob("*.z"))) == 1
+
+    stats = retention.sweep_tool_outputs(store, 30, pause_s=0)
+
+    payload = _output(store, sid, old)
+    assert stats["trimmed"] == 1
+    assert payload["output_trimmed"] == len(big)
+    assert payload["output"] != big and len(payload["output"]) < 500
+    assert "_blobs" not in payload
+    assert not list(store.blobs.root.rglob("*.z"))
+
+
 def test_stop_ends_the_sweep_before_it_starts(tmp_path: Path) -> None:
     store, sid = _store(tmp_path)
     old = _result(store, sid, age_days=60, output=BIG)
