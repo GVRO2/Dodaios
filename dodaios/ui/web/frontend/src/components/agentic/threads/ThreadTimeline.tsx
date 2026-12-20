@@ -38,6 +38,7 @@ import { PlanCard, PlanList, planParts, planText } from "./ThreadPlan";
 import { compactionInfo, isCompaction } from "@/components/agentchat/compaction";
 import "./threadCompaction.css";
 import { CopyButton, useAnswerMenu, useMessageMenu } from "./threadMessageActions";
+import { ThreadPromptRail } from "./ThreadPromptRail";
 import { DevinNoticeLine, isDevinNotice } from "./ThreadNoticeLines";
 
 /**
@@ -1383,6 +1384,14 @@ export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, 
     void import("./openChatPathInExplorer").then((module) => module.openNamedPath(path, folder, line));
   }, [folder]);
 
+  // The prompt rail asks for an item's index when its row is windowed out: scroll proportionally; repeated calls converge as heights refine.
+  const revealIndex = useCallback((index: number) => {
+    const box = scroller.current;
+    if (!box) return;
+    const frac = shown.length > 1 ? Math.min(1, Math.max(0, index / (shown.length - 1))) : 1;
+    box.scrollTop = frac * Math.max(0, box.scrollHeight - box.clientHeight);
+  }, [shown.length]);
+
   const win = computeWindow(shown, heightsRef.current, scrollMetrics.top, scrollMetrics.height, pinned.current);
   const visibleItems = shown.slice(win.start, win.end);
   const windowed = shown.length > WINDOW_THRESHOLD;
@@ -1433,6 +1442,7 @@ export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, 
         </ThreadSessionId.Provider>
       </div>
     </div>
+    <ThreadPromptRail items={items} shown={shown} scroller={scroller} pinned={pinned} revealIndex={revealIndex} />
     {away && <button type="button" aria-label={t("ide_threads.scroll_newest")}
       onClick={() => { const box = scroller.current; if (box) box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }); }}
       // Centred under the conversation, which the overview card may have moved over.
