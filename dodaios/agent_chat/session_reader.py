@@ -19,6 +19,14 @@ log = logging.getLogger(__name__)
 _IDLE_KEPT: Final[int] = 4
 
 
+
+def cleared_seq(conn: sqlite3.Connection, session_id: str) -> int:
+    """The seq the session's conversation starts at, 0 = its first event."""
+    row = conn.execute(
+        "SELECT cleared_seq FROM agent_chat_sessions WHERE session_id = ?", (session_id,)
+    ).fetchone()
+    return int(row[0] or 0) if row is not None else 0
+
 def decode_event_rows(rows: Sequence[sqlite3.Row]) -> list[dict[str, Any]]:
     """Decode ``agent_chat_events`` rows into dicts, logging corrupt JSON."""
     out: list[dict[str, Any]] = []
@@ -111,8 +119,49 @@ class ReadConnection:
 class SessionReader(ReadConnection):
     """Keep short lookups independent of both history reads and writes."""
 
+    def __init__(self, path: str, writer: sqlite3.Connection, lock: LockType) -> None:
+        super().__init__(path, writer, lock)
+        self.opening_cache: dict[tuple[str, int], tuple[str, str]] = {}
+        self._cache_lock = threading.Lock()
+        self._generation = 0
+
+    @property
+    def generation(self) -> int:
+        """Read before a read starts; :meth:`remember` refuses a value read before a forget."""
+        return self._generation
+
+    def cached(self, key: tuple[str, int]) -> tuple[str, str] | None:
+        with self._cache_lock:
+            return self.opening_cache.get(key)
+
+    def remember(self, key: tuple[str, int], titles: tuple[str, str], generation: int) -> None:
+        """Cache titles read in a transaction that began at ``generation``.
+
+        Readers run in parallel, so one may still hold a row a delete has
+        already removed. Its result must not outlive that delete.
+        """
+        with self._cache_lock:
+            if generation != self._generation:
+                return
+            if len(self.opening_cache) >= 2048:
+                self.opening_cache.clear()
+            self.opening_cache[key] = titles
+
+    def forget(self, session_id: str) -> None:
+        """Called under the writer lock, after the commit. Private databases never cache titles."""
+        if self._uri:
+            with self._cache_lock:
+                self._generation += 1
+                for key in [k for k in self.opening_cache if k[0] == session_id]:
+                    del self.opening_cache[key]
+
     def get(self, session_id: str) -> sqlite3.Row | None:
         with self.read() as conn:
             return conn.execute(
                 "SELECT * FROM agent_chat_sessions WHERE session_id = ?", (session_id,)
             ).fetchone()
+
+
+class HistoryReader(ReadConnection):
+    """Transcript reads get their own pool, so a long history page never
+    makes a one-row session lookup wait, nor the other way around."""

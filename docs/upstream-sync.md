@@ -127,6 +127,15 @@ Features still open, grouped by the reason they were held back:
   text cannot reappear. `test_review_lookup_finds_a_pull_request_inside_an_offloaded_result`
   stays held back with the separate `store_reviews` / `code_review_routes` feature.
 
+- **Chat store read pool:** reads no longer wait on the writer or each other. Short
+  lookups use the `SessionReader` pool, transcript reads the new `HistoryReader` pool,
+  and `append_event` counts sequence numbers in memory instead of a `MAX(seq)` query per
+  event. The port keeps the fork's own mixins: remote-turn reads moved to the pool inside
+  `remote_turns_store.py`, and `reopen_restarted_turn`/`delete_session` drop the counters
+  they invalidate. `list_events_matching` landed with corruption-degrading decodes; the
+  history reader's archive/preload helpers (`recent`, `preload`, `assistant_texts`) stay
+  with the voice-history and handoff increments that use them.
+
 ## Keeping the gap small
 
 - Land fork work in small files and new modules; every edit to a file upstream also
