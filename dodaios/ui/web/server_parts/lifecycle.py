@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import os
 import time
 from pathlib import Path
@@ -21,6 +22,18 @@ if TYPE_CHECKING:
     from dodaios.ui.web.server_parts._host_state import WebServerHostState as _HostBase
 else:
     _HostBase = object
+
+
+# How long the board aggregator waits before its first run. It reads the
+# event history from disk and nothing on the first screen needs fresh board
+# numbers (ADR-0049, "Keep the boot path empty").
+BOARD_FIRST_RUN_DELAY_S = 60.0
+
+
+async def _after_delay(delay_s: float, start: Any) -> None:
+    """Wait ``delay_s``, then run ``start()`` (a coroutine function) to its end."""
+    await asyncio.sleep(delay_s)
+    await start()
 
 
 class LifecycleMixin(_HostBase):
@@ -323,13 +336,7 @@ class LifecycleMixin(_HostBase):
         # These owners must settle before shutdown closes their registries.
         self._schedule_registry_bootstraps()
 
-        # Board aggregator as a never-ending task. run_forever() does an
-        # on-startup run first and then sleeps 6h (Plan §5-A Decision #2).
-        if self._board_aggregator is not None:
-            self._board_aggregator_task = asyncio.create_task(
-                self._board_aggregator.run_forever(interval_s=6 * 3600),
-                name="board-aggregator",
-            )
+        self._start_board_aggregator()
 
         # Achievement evaluator on the bus. Phase B.
         if self._board_evaluator is not None:
@@ -490,6 +497,20 @@ class LifecycleMixin(_HostBase):
         except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — folio
             module_health.report_failure("folio", exc)
             logger.opt(exception=exc).warning("Folio not started — no project is looked after")
+
+    def _start_board_aggregator(self) -> None:
+        """Board aggregator as a never-ending task. run_forever() does an
+        on-startup run first and then sleeps 6h. That first run waits a
+        minute: it reads the event history and nothing on the first screen
+        needs fresh board numbers (ADR-0049)."""
+        if self._board_aggregator is not None:
+            self._board_aggregator_task = asyncio.create_task(
+                _after_delay(
+                    BOARD_FIRST_RUN_DELAY_S,
+                    functools.partial(self._board_aggregator.run_forever, interval_s=6 * 3600),
+                ),
+                name="board-aggregator",
+            )
 
     async def stop(self) -> None:
         from dodaios.core import runtime_refs

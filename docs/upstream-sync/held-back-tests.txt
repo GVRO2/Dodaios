@@ -61,7 +61,8 @@ module tests.unit.speech.test_live_words
 module tests.unit.speech.test_wake_russian
 module tests.unit.ui.test_desktop_boot_restore_order
 module tests.unit.ui.web.test_attention_routes_import
-module tests.unit.ui.web.test_boot_deferred_first_runs
+test tests.unit.ui.web.test_boot_deferred_first_runs::test_the_ambient_loops_start_through_the_boot_queue
+test tests.unit.ui.web.test_boot_deferred_first_runs::test_learning_and_notify_listen_before_the_brain_and_the_brain_skips_the_backlog
 module tests.unit.agent_chat.test_cloud_desktop_resume
 module tests.unit.agent_chat.test_cloud_sync
 module tests.unit.marketplace.test_fast_plugin_connect
