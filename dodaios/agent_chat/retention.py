@@ -24,6 +24,7 @@ import threading
 import time
 from typing import Any, Final
 
+from dodaios.agent_chat import blob_offload
 from dodaios.agent_chat.events import now_ms
 
 log = logging.getLogger(__name__)
@@ -42,9 +43,9 @@ _PAUSE_BETWEEN_BATCHES_S: Final[float] = 0.05
 _DAY_MS: Final[int] = 24 * 60 * 60 * 1000
 
 
-def trimmed_output(output: str) -> str:
+def trimmed_output(output: str, original_chars: int | None = None) -> str:
     """The preview and marker that replace ``output``."""
-    cut = len(output) - KEEP_PREVIEW_CHARS
+    cut = (len(output) if original_chars is None else original_chars) - KEEP_PREVIEW_CHARS
     return f"{output[:KEEP_PREVIEW_CHARS]}\n… [{cut} more characters removed to save space]"
 
 
@@ -53,6 +54,7 @@ class RetentionStoreMixin:
 
     _conn: sqlite3.Connection
     _lock: threading.Lock
+    blobs: blob_offload.BlobStore | None
 
     def trim_tool_outputs(
         self,
@@ -71,9 +73,10 @@ class RetentionStoreMixin:
         rows already trimmed are left alone.
         """
         trimmed = removed = 0
+        candidates: list[str] = []
         with self._lock:
             rows = self._conn.execute(
-                "SELECT rowid, payload FROM agent_chat_events "
+                "SELECT rowid, session_id, seq, payload FROM agent_chat_events "
                 "WHERE rowid > ? AND kind = 'tool_result' AND ts_ms < ? "
                 "AND length(payload) > ? ORDER BY rowid LIMIT ?",
                 (after_rowid, before_ms, TRIM_MIN_CHARS, limit),
@@ -91,17 +94,34 @@ class RetentionStoreMixin:
                     or payload.get("output_trimmed")
                 ):
                     continue
-                payload["output"] = trimmed_output(output)
-                payload["output_trimmed"] = len(output)
+                refs = blob_offload.shas(payload)
+                original = len(output)
+                for ref in payload.get(blob_offload.BLOBS_KEY) or []:
+                    if isinstance(ref, dict) and ref.get("path") == ["output"]:
+                        original = max(original, int(ref.get("chars") or 0))
+                payload["output"] = trimmed_output(output, original)
+                payload["output_trimmed"] = original
+                payload.pop(blob_offload.BLOBS_KEY, None)
                 trimmed += 1
-                removed += len(output) - len(payload["output"])
+                removed += original - len(payload["output"])
                 if not dry_run:
                     self._conn.execute(
                         "UPDATE agent_chat_events SET payload = ? WHERE rowid = ?",
                         (json.dumps(payload, ensure_ascii=False), row["rowid"]),
                     )
+                    for sha in refs:
+                        self._conn.execute(
+                            "DELETE FROM agent_chat_blob_refs "
+                            "WHERE session_id = ? AND seq = ? AND sha = ?",
+                            (row["session_id"], row["seq"], sha),
+                        )
+                    candidates.extend(refs)
             if trimmed and not dry_run:
                 self._conn.commit()
+        if candidates and not dry_run:
+            # The retention sweep already runs off the serving loop; remove only
+            # files no remaining row references.
+            blob_offload.sweep(self, candidates)
         return (int(rows[-1]["rowid"]) if rows else after_rowid), trimmed, removed
 
 
