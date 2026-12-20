@@ -156,8 +156,10 @@ def _no_drift_sync(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the provider switch on the temp TOML; the drift-sync layers would
     touch the live config-soll.json and environment."""  # i18n-allow
     monkeypatch.setattr(
-        config_writer, "_sync_tts_provider_drift_soll", lambda _: None
-    )  # i18n-allow
+        config_writer,
+        "_sync_tts_provider_drift_soll",  # i18n-allow
+        lambda _: None,
+    )
 
 
 def _tts_toml(tmp_path: Path, voice: str) -> Path:
