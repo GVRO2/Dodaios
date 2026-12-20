@@ -1,4 +1,5 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { X } from "lucide-react";
 
 import { useEventStore } from "@/store/events";
 import { useWebSocket } from "@/hooks/useWebSocket";
@@ -265,6 +266,56 @@ export default function App() {
   );
 
   const activeSection = useEventStore((s) => s.activeSection);
+  const [mobileViewport, setMobileViewport] = useState(() =>
+    typeof window !== "undefined" && window.matchMedia?.("(max-width: 767px)").matches || false,
+  );
+  const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
+  const mobileNavigationRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const media = window.matchMedia?.("(max-width: 767px)");
+    if (!media) return;
+    const update = () => setMobileViewport(media.matches);
+    media.addEventListener("change", update);
+    update();
+    return () => media.removeEventListener("change", update);
+  }, []);
+  const closeMobileNavigation = useCallback(() => {
+    setMobileNavigationOpen(false);
+    requestAnimationFrame(() => previousFocusRef.current?.focus());
+  }, []);
+  useEffect(() => {
+    if (!mobileViewport) setMobileNavigationOpen(false);
+  }, [mobileViewport]);
+  useEffect(() => {
+    setMobileNavigationOpen(false);
+  }, [activeSection]);
+  useEffect(() => {
+    if (!mobileNavigationOpen) return;
+    mobileNavigationRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeMobileNavigation();
+      }
+      if (event.key !== "Tab") return;
+      const focusable = mobileNavigationRef.current?.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      if (!focusable?.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [mobileNavigationOpen, closeMobileNavigation]);
   // Agents, Docs and the Wiki fill the window; the caption's home and back buttons leave them.
   const sectionFullscreen = useSectionFullscreen();
   const solo = useEventStore((s) => s.solo);
@@ -334,7 +385,7 @@ export default function App() {
       {brokerMounted && <SubscriptionRealtimeTransportBroker />}
       <BrowserRealtimeControl controlOnly />
 
-      {!sectionFullscreen && (
+      {!sectionFullscreen && !mobileViewport && (
         <>
           <Sidebar
             width={sidebar.size}
@@ -354,6 +405,43 @@ export default function App() {
             title={t("sidebar.resize_hint")}
           />
         </>
+      )}
+
+      {mobileViewport && mobileNavigationOpen && (
+        <div className="fixed inset-0 z-[130] flex" data-testid="mobile-navigation-overlay">
+          <button
+            type="button"
+            className="absolute inset-0 bg-scrim/70"
+            aria-label={t("topbar.sidebar_hide")}
+            onClick={closeMobileNavigation}
+          />
+          <div
+            ref={mobileNavigationRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("sidebar.sections")}
+            className="relative flex h-full w-[min(360px,calc(100vw-24px))] flex-col overflow-hidden bg-background shadow-xl"
+          >
+            <div className="flex h-12 shrink-0 items-center justify-end border-b border-border px-2">
+              <button type="button" className="flex h-10 w-10 items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={t("topbar.sidebar_hide")} onClick={closeMobileNavigation}>
+                <X className="h-5 w-5" aria-hidden />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1" onClick={(event) => {
+              const target = event.target;
+              if (!(target instanceof Element)) return;
+              const control = target.closest("button, a");
+              if (!control) return;
+              const navigates = control.matches(
+                '[data-testid="sidebar-profile-toggle"], [data-testid="nav-row-marketplace"], [data-testid="sidebar-new-chat"], [data-testid="sidebar-search"], [data-testid^="thread-new-"], [data-testid^="team-thread-new-"]',
+              ) || control.closest('[data-testid="sidebar-shortcuts"]')
+                || control.parentElement?.matches('[data-testid^="thread-"][data-testid*="row-"], [data-testid^="team-thread-"][data-testid*="row-"]');
+              if (navigates) closeMobileNavigation();
+            }}>
+              <Sidebar mobile />
+            </div>
+          </div>
+        </div>
       )}
 
       {/*
@@ -380,7 +468,10 @@ export default function App() {
             reach an elevated window: an OS-level gate the user must be told
             about, since nothing else reports it. */}
         <InputIsolationBanner />
-        <TopBar />
+        <TopBar onOpenNavigation={mobileViewport ? () => {
+          previousFocusRef.current = document.activeElement as HTMLElement;
+          setMobileNavigationOpen(true);
+        } : undefined} />
         {!(["agentic-ide", "chat-workspace", "agentic-ide-classic"].includes(activeSection)) && <VoiceWarmingBanner />}
         <SectionStage visualization={visualizationActive}>
           <MainView />
