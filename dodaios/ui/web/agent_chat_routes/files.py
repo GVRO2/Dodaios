@@ -289,6 +289,30 @@ async def _name_model(svc: Any, session_id: str) -> None:
         _r.log.warning("agent chat %s: model not read", session_id, exc_info=True)
 
 
+async def _snapshot_events(
+    ws: WebSocket, svc: Any, session: Any, after: int
+) -> tuple[list[dict[str, Any]], int] | None:
+    session_id = session.session_id
+    if session.surface == "agent" and after == 0 and ws.query_params.get("pages") == "1":
+        through = await asyncio.to_thread(svc.store.last_seq, session_id)
+        cursor = 0
+        while cursor < through:
+            frame, cursor = await asyncio.to_thread(
+                svc.store.snapshot_page, session_id, cursor, through
+            )
+            if not frame:
+                await ws.close(code=1013, reason="history changed; reconnect")
+                return None
+            await ws.send_text(frame)
+        return [], cursor
+    events = await asyncio.to_thread(svc.store.list_events, session_id, after_seq=after)
+    if session.surface == "jarvis":
+        events = await asyncio.to_thread(
+            mark_archived_speech, events, getattr(ws.app.state, "session_store", None)
+        )
+    return events, events[-1]["seq"] if events else after
+
+
 @router.websocket("/sessions/{session_id}/ws")
 async def session_stream(ws: WebSocket, session_id: str) -> None:
     """Snapshot + live events for one session.
@@ -322,12 +346,15 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
         ensure = getattr(svc, "ensure_remote_reattach", None)
         if callable(ensure):
             await ensure(session_id)
-        events = await asyncio.to_thread(svc.store.list_events, session_id, after_seq=after)
-        if session.surface == "jarvis":
-            events = await asyncio.to_thread(
-                mark_archived_speech, events, getattr(ws.app.state, "session_store", None)
-            )
-        d = session.to_dict()
+        snapshot_data = await _snapshot_events(ws, svc, session, after)
+        if snapshot_data is None:
+            return
+        events, last_seq = snapshot_data
+        current = await asyncio.to_thread(svc.store.get_session, session_id)
+        if current is None or current.cleared_seq > last_seq:
+            await ws.close(code=1013, reason="history changed; reconnect")
+            return
+        d = current.to_dict()
         d["running"] = _r._reported_running(svc, session_id)
         d["pending_approvals"] = svc.pending_approvals(session_id)
         d["pending_questions"] = svc.pending_questions(session_id)
@@ -340,7 +367,6 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
             ensure_ascii=False,
         )
         await ws.send_text(snapshot)
-        last_seq = events[-1]["seq"] if events else after
         del snapshot, events
 
         async def _reader() -> None:
