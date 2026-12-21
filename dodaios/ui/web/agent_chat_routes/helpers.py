@@ -158,6 +158,19 @@ def _validate_cwd(raw: str | None) -> str | None:
     return str(p.resolve())
 
 
+def chat_working_folder(service: Any, surface: str, raw: str | None) -> str:
+    """Resolve an explicit folder, or the service's approved default."""
+    selected = _r._validate_cwd(raw)
+    if selected:
+        return selected
+    from dodaios.agentic_ide.thread_folders import approved_chat_roots, private_chat_folder
+    from dodaios.platform.approved_paths import approved_path
+
+    default = service.default_cwd(surface)
+    target = approved_path(default, approved_chat_roots()) if default else None
+    return str(target) if target is not None and target.is_dir() else private_chat_folder()
+
+
 async def _session_or_bound_agent_chat(svc: Any, session_id: str) -> Any | None:
     """The chat session, binding an agent's own chat that does not exist yet.
 

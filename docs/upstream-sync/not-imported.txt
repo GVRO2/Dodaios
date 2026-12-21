@@ -58,7 +58,6 @@ dodaios/speech/google_call_hangup.py
 dodaios/speech/live_words.py
 dodaios/speech/pipeline_parts/shortcut_capture.py
 dodaios/ui/web/agent_chat_routes/factory_stream.py
-dodaios/ui/web/agent_chat_routes/handoff.py
 dodaios/ui/web/agent_chat_routes/health_seed.py
 dodaios/ui/web/agent_chat_switch_routes.py
 dodaios/ui/web/code_review_routes.py
@@ -222,7 +221,6 @@ tests/unit/agent_chat/test_prompt_suggestions.py
 tests/unit/agent_chat/test_provider_health_seed.py
 tests/unit/agent_chat/test_remote_follower.py
 tests/unit/agent_chat/test_reply_context.py
-tests/unit/agent_chat/test_session_handoff.py
 tests/unit/agent_chat/test_speed_access.py
 tests/unit/agent_chat/test_thread_loop.py
 tests/unit/agent_chat/test_title_pending.py

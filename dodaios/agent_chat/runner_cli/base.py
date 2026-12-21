@@ -174,6 +174,7 @@ _CATALOG_IGNORE_CONFIG: ContextVar[bool] = ContextVar("cli_catalog.ignore_config
 _REMOTE_PLANNING: ContextVar[bool] = ContextVar("agent_chat.remote_planning", default=False)
 
 _CATALOG_CWD: ContextVar[Path | None] = ContextVar("cli_catalog.cwd", default=None)
+_EXACT_ACCOUNT: ContextVar[bool] = ContextVar("cli_catalog.exact_account", default=False)
 
 _ACCOUNT_ENVS: ContextVar[dict[str, dict[str, str]] | None] = ContextVar(
     "cli_catalog.envs", default=None
@@ -195,11 +196,13 @@ _LEAD_RECORD: ContextVar[Any] = ContextVar("agent_chat.lead_record", default=Non
 
 @contextmanager
 def cli_catalog_scope(
-    *, account_id: str | None = None, cwd: Path | None = None, ignore_user_config: bool = False
+    *, account_id: str | None = None, cwd: Path | None = None,
+    ignore_user_config: bool = False, exact_account: bool = False,
 ):
     """One request/turn uses one account environment for discovery and spawning."""
     account_token = ACCOUNT_OVERRIDE.set(account_id) if account_id is not None else None
     config_token = _CATALOG_IGNORE_CONFIG.set(ignore_user_config)
+    exact_token = _EXACT_ACCOUNT.set(exact_account)
     cwd_token = _CATALOG_CWD.set(cwd)
     env_token = _ACCOUNT_ENVS.set({})
     model_token = _PREPARED_MODELS.set({})
@@ -210,6 +213,7 @@ def cli_catalog_scope(
         _ACCOUNT_ENVS.reset(env_token)
         _CATALOG_CWD.reset(cwd_token)
         _CATALOG_IGNORE_CONFIG.reset(config_token)
+        _EXACT_ACCOUNT.reset(exact_token)
         if account_token is not None:
             ACCOUNT_OVERRIDE.reset(account_token)
 
@@ -286,7 +290,11 @@ def _account_env(platform: str) -> dict[str, str]:
             account = pinned
         else:
             account = agent_accounts.active_account(platform)  # type: ignore[arg-type]
-        account = _seat_with_budget(platform, account)
+        if _EXACT_ACCOUNT.get():
+            if account.id != requested:
+                raise CliUnavailable("The selected account is no longer available.")
+        else:
+            account = _seat_with_budget(platform, account)
         _note_turn_seat(platform, account.id)
         _share_user_setup(platform, account.id)
         env = agent_accounts.spawn_env(platform, account.id, base=os.environ)  # type: ignore[arg-type]

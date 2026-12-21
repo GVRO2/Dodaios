@@ -58,6 +58,7 @@ from dodaios.ui.web.agent_chat_routes import (  # noqa: E402
     devin,
     factory,
     files,
+    handoff,
     lead,
     prompts,
     queue,
@@ -118,6 +119,7 @@ from dodaios.ui.web.agent_chat_routes.helpers import (  # noqa: E402,F401
     _validate_computer,
     _validate_cwd,
     _ws_service,
+    chat_working_folder,
     schedule_turn_reattach,
 )
 from dodaios.ui.web.agent_chat_routes.lead import (  # noqa: E402,F401
@@ -274,3 +276,4 @@ router.include_router(files.router)
 router.include_router(devin.router)
 router.include_router(factory.router)
 router.include_router(cloud.router)
+router.include_router(handoff.router)

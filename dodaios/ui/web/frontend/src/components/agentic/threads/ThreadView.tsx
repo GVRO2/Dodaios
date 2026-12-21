@@ -17,6 +17,7 @@ import { useThreadTerminalsStore } from "@/store/threadTerminals";
 import { openSubagentOf, useThreadSubagentsStore, type SubagentRow } from "@/store/threadSubagents";
 import { ThreadBranchBar, type ThreadCheckout } from "./ThreadBranchBar";
 import { ThreadCloudBar } from "./ThreadCloudBar";
+import { ThreadHandoff } from "./ThreadHandoff";
 import { ThreadComposer } from "./ThreadComposer";
 import { ThreadHeader } from "./ThreadHeader";
 import { ThreadMenuItem, ThreadPopover } from "./ThreadPopover";
@@ -579,9 +580,11 @@ export function ThreadView({ onScreen, column }: {
               <ThreadCloudBar key={session.session_id} session={session} cloud={activeProvider.cloud} running={running}
                 onContinueHere={() => void chatStore.getState().setDraft({ computerId: "" })} />
             )}
+            <ThreadHandoff key={threadKey} sid={session?.computer_id ? "" : selection.sessionId ?? ""} running={running}>
             <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce} strip={strip} onScreen={onScreen}
               subagentModel={agent?.model ?? ""}
               tray={<SubagentDock entries={agents} openId={agent ? agent.id : null} onOpen={setOpenAgent} />} />
+            </ThreadHandoff>
           </div>
         </div>
       </OpenSubagent.Provider></SlashCommands.Provider></MagicWords.Provider>}
