@@ -143,6 +143,26 @@ def make_event(kind: str, payload: dict[str, Any] | None = None, *, seq: int = 0
     return {"seq": seq, "ts_ms": now_ms(), "kind": kind, "payload": dict(payload or {})}
 
 
+PROMPT_SUGGESTION_MAX: Final[int] = 400
+
+
+def prompt_suggestion_event(text: Any, turn_id: str | None = None) -> dict[str, Any] | None:
+    """The agent's predicted next message as an event, or None when it named none.
+
+    One shape for every runner: a CLI stream line, an ACP update and a line
+    read after the turn ended all go through here.
+    """
+    if not isinstance(text, str):
+        return None
+    cleaned = " ".join(text.split())
+    if not cleaned or len(cleaned) > PROMPT_SUGGESTION_MAX:
+        return None
+    payload: dict[str, Any] = {"text": cleaned}
+    if turn_id:
+        payload["turn_id"] = turn_id
+    return make_event("prompt_suggestion", payload)
+
+
 #: The tool a runtime's own to-do list is filed under when the runtime reports
 #: it as a notification, not as a tool call (Codex's name for that tool).
 PLAN_TOOL: Final[str] = "update_plan"

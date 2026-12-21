@@ -10,7 +10,6 @@
 #   module <dotted.module>          the whole file is skipped before it is imported
 #   test <dotted.module>::<name>    one test is skipped, the rest of its file still runs
 module tests.unit.agent_chat.test_acp_turn_host
-module tests.unit.agent_chat.test_claude_native_titles
 module tests.unit.agent_chat.test_cloud_handover
 module tests.unit.agent_chat.test_draft_cards
 module tests.unit.agent_chat.test_factory_stream
@@ -26,10 +25,6 @@ module tests.unit.agent_chat.test_prompt_suggestions
 module tests.unit.agent_chat.test_remote_follower
 module tests.unit.agent_chat.test_reply_context
 module tests.unit.agent_chat.test_thread_loop
-module tests.unit.agent_chat.test_title_pending
-module tests.unit.agent_chat.test_title_responsiveness
-module tests.unit.agent_chat.test_title_watch_bounded
-module tests.unit.agent_chat.test_title_writes
 module tests.unit.agent_chat.test_turn_host_all_runners
 module tests.unit.agent_chat.test_voice_hangup_continuation
 module tests.unit.agent_runtimes.test_acp_diff_blocks
@@ -66,11 +61,6 @@ module tests.unit.marketplace.test_fast_plugin_connect
 module tests.unit.ui.test_electron_runtime
 test tests.contract.test_live_shell_access::test_deferred_shell_schema_and_index_share_one_voice_snapshot
 test tests.unit.agent_chat.test_blob_offload::test_review_lookup_finds_a_pull_request_inside_an_offloaded_result
-test tests.unit.agent_chat.test_codex_and_cloud_native_titles::test_claude_cloud_extracts_and_syncs_native_session_title
-test tests.unit.agent_chat.test_codex_and_cloud_native_titles::test_codex_cloud_wham_poll_persists_and_emits_native_task_title
-test tests.unit.agent_chat.test_codex_and_cloud_native_titles::test_drive_cli_runs_codex_native_title_and_uses_opening_prompt_on_followup
-test tests.unit.agent_chat.test_codex_and_cloud_native_titles::test_first_turn_stale_blank_session_still_triggers_codex_title_immediately
-test tests.unit.agent_chat.test_codex_and_cloud_native_titles::test_hosted_plan_from_meta_restores_codex_title_hooks
 module tests.unit.agent_chat.test_mid_thread_switch
 test tests.unit.agent_chat.test_progress_caption::test_guide_only_frames_normal_cli_turns
 test tests.unit.agent_chat.test_progress_caption::test_lead_completion_separates_public_copy_before_the_normal_event_sink

@@ -715,6 +715,8 @@ class AgentChatStore(
         yet has nothing to compare and counts as automatic. In a cleared
         conversation the first message is the first one since the clear.
         """
+        if not (session.title or "").strip():
+            return True
         generation = self._sessions.generation
         with self._sessions.read() as conn:
             given = self._opening_titles(
