@@ -44,7 +44,6 @@ dodaios/evals/proactive_eval.py
 dodaios/live/chat_handoff.py
 dodaios/live/chat_link_delivery.py
 dodaios/live/hangup_control.py
-dodaios/live/prestage.py
 dodaios/live/reply_watch.py
 dodaios/plugins/wake/dodaios_provider.py
 dodaios/plugins/wake/playback_reference.py
@@ -61,7 +60,6 @@ dodaios/qa/runner.py
 dodaios/qa/scenarios.py
 dodaios/speech/google_call_captions.py
 dodaios/speech/google_call_hangup.py
-dodaios/speech/google_call_standby.py
 dodaios/speech/live_words.py
 dodaios/speech/pipeline_parts/shortcut_capture.py
 dodaios/ui/web/agent_chat_routes/factory_stream.py
@@ -296,9 +294,7 @@ tests/unit/proactive/test_spine_and_routes.py
 tests/unit/proactive/test_synthesizer.py
 tests/unit/qa/test_dodaios_qa_harness.py
 tests/unit/realtime/test_agent_order_guards.py
-tests/unit/realtime/test_live_preconnected_socket.py
 tests/unit/realtime/test_mcp_image_content.py
-tests/unit/realtime/test_voice_connect_latency.py
 tests/unit/realtime/test_voice_handoff_latency.py
 tests/unit/realtime/test_voice_midflight_order_guard.py
 tests/unit/scripts/test_voice_caption_replay.py

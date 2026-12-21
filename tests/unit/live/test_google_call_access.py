@@ -1110,11 +1110,11 @@ def test_the_first_message_says_how_sure_the_language_is():
     assert "say everything in the language the person speaks to you" in unknown
     assert "The person speaks English" not in unknown
 
-    # No greeting is written in Turkish: the voice says ours in the person's language.
-    other = GoogleVoiceTools(cfg, "call-4", "tr", _FakeBridge(), basis="spoken").opening()
-    assert "say everything in Turkish, from your first word." in other
+    # No greeting is written in Korean: the voice says ours in the person's language.
+    other = GoogleVoiceTools(cfg, "call-4", "ko", _FakeBridge(), basis="spoken").opening()
+    assert "say everything in Korean, from your first word." in other
     assert other.endswith(
-        "with only this sentence, said in Turkish: Hi, this is Nova. What can I do for you?"
+        "with only this sentence, said in Korean: Hi, this is Nova. What can I do for you?"
     )
 
 
