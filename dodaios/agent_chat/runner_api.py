@@ -567,6 +567,87 @@ def _api_system_prompt(
     return system
 
 
+@dataclass(slots=True)
+class _ApiRound:
+    message_id: str
+    text_parts: list[str]
+    tool_calls: list[dict[str, Any]]
+    status: str | None
+    error: str | None
+    offline_episodes: int
+    transient_retries: int
+
+
+async def _stream_api_round(
+    handle: TurnHandle,
+    brain: Any,
+    req: BrainRequest,
+    provider: str,
+    usage_total: dict[str, int],
+    offline_episodes: int,
+    transient_retries: int,
+) -> _ApiRound:
+    """Retry network drops within one model round without spending round budget."""
+    from dodaios.agent_chat.network_resume import recover_api_network_error
+
+    while True:
+        message_id = uuid.uuid4().hex
+        text_parts: list[str] = []
+        tool_calls: list[dict[str, Any]] = []
+        try:
+            async for delta in _stream(brain, req, handle.cancel):
+                if delta.content:
+                    text_parts.append(delta.content)
+                    await handle.emit(
+                        make_event(
+                            "text_delta",
+                            {
+                                "turn_id": handle.turn_id,
+                                "message_id": message_id,
+                                "text": delta.content,
+                            },
+                        )
+                    )
+                if delta.tool_call:
+                    tool_calls.append(dict(delta.tool_call))
+                if delta.usage:
+                    for key, value in delta.usage.items():
+                        usage_total[key] = usage_total.get(key, 0) + int(value or 0)
+                    await handle.emit(
+                        make_event(
+                            "usage_delta",
+                            {"turn_id": handle.turn_id, "usage": dict(usage_total)},
+                        )
+                    )
+            return _ApiRound(
+                message_id, text_parts, tool_calls, None, None,
+                offline_episodes, transient_retries,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — provider error ends the turn honestly
+            error = f"{type(exc).__name__}: {exc}"
+            action, offline_episodes, transient_retries = await recover_api_network_error(
+                handle,
+                error,
+                provider=provider,
+                offline_episodes=offline_episodes,
+                transient_retries=transient_retries,
+            )
+            if action == "retry":
+                continue
+            if action == "cancelled":
+                return _ApiRound(
+                    message_id, text_parts, tool_calls, "cancelled", None,
+                    offline_episodes, transient_retries,
+                )
+            log.warning("agent chat turn %s: provider error: %s", handle.turn_id, exc)
+            return _ApiRound(
+                message_id, text_parts, tool_calls, "error", error,
+                offline_episodes, transient_retries,
+            )
+
+
 async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
     """Run one turn. Emits events through ``handle.emit``; never raises to the
     caller except ``asyncio.CancelledError``."""
@@ -625,6 +706,8 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
     )
     status = "done"
     error_text: str | None = None
+    offline_episodes = 0
+    transient_retries = 0
 
     from dodaios.core.config import get_jarvis_agent_secret, override_provider_secrets
 
@@ -646,45 +729,18 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
                     stream=True,
                     reasoning_effort=effort or None,  # type: ignore[arg-type]
                 )
-                message_id = uuid.uuid4().hex
-                text_parts: list[str] = []
-                tool_calls: list[dict[str, Any]] = []
-                try:
-                    async for delta in _stream(brain, req, handle.cancel):
-                        if delta.content:
-                            text_parts.append(delta.content)
-                            await handle.emit(
-                                make_event(
-                                    "text_delta",
-                                    {
-                                        "turn_id": handle.turn_id,
-                                        "message_id": message_id,
-                                        "text": delta.content,
-                                    },
-                                )
-                            )
-                        if delta.tool_call:
-                            tool_calls.append(dict(delta.tool_call))
-                        if delta.usage:
-                            for k, v in delta.usage.items():
-                                usage_total[k] = usage_total.get(k, 0) + int(v or 0)
-                            # Tokens as they are counted, so the live line can
-                            # say what the turn has spent so far. Providers
-                            # report usage a handful of times per turn, not per
-                            # token, so this needs no throttling of its own.
-                            await handle.emit(
-                                make_event(
-                                    "usage_delta",
-                                    {"turn_id": handle.turn_id, "usage": dict(usage_total)},
-                                )
-                            )
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:  # noqa: BLE001 — provider error ends the turn honestly
-                    status = "error"
-                    error_text = f"{type(exc).__name__}: {exc}"
-                    log.warning("agent chat turn %s: provider error: %s", handle.turn_id, exc)
+                streamed = await _stream_api_round(
+                    handle, brain, req, provider, usage_total, offline_episodes, transient_retries
+                )
+                offline_episodes = streamed.offline_episodes
+                transient_retries = streamed.transient_retries
+                if streamed.status is not None:
+                    status = streamed.status
+                    error_text = streamed.error
                     break
+                message_id = streamed.message_id
+                text_parts = streamed.text_parts
+                tool_calls = streamed.tool_calls
 
                 text = "".join(text_parts)
                 if handle.cancel.is_set():

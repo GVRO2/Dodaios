@@ -11,7 +11,6 @@ dodaios/agent_chat/handoff_store.py
 dodaios/agent_chat/handoff_workspace.py
 dodaios/agent_chat/image_activity.py
 dodaios/agent_chat/memories_used.py
-dodaios/agent_chat/network_resume.py
 dodaios/agent_chat/ollama_coding.py
 dodaios/agent_chat/progress_caption.py
 dodaios/agent_chat/reply_context.py
@@ -221,7 +220,6 @@ tests/unit/agent_chat/test_lead_turn_host_restart.py
 tests/unit/agent_chat/test_memories_used.py
 tests/unit/agent_chat/test_mid_thread_switch.py
 tests/unit/agent_chat/test_model_default_effort.py
-tests/unit/agent_chat/test_network_resume.py
 tests/unit/agent_chat/test_node_chat.py
 tests/unit/agent_chat/test_observer_snapshot.py
 tests/unit/agent_chat/test_ollama_coding.py

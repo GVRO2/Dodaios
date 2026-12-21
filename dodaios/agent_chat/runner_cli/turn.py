@@ -1164,6 +1164,19 @@ async def run_cli_turn(
                 ),
                 recovery,
             )
+        from dodaios.agent_chat.network_resume import continue_after_network_drop
+
+        outcome = await continue_after_network_drop(
+            handle,
+            outcome,
+            runner,
+            started_work=lambda: recovery.had_tool_calls or output_seen[0],
+            run_again=lambda prompt, conversation: _rc._run_cli_once(
+                handle, prompt, runner, conversation, identity=ident, bridge=bridge
+            ),
+            user_text=user_text,
+            resume=resume,
+        )
         receipt_hint = recovery.hint() if identity else None
         if (
             (
@@ -1338,6 +1351,21 @@ async def _hosted_failover(
     if outcome.status != "error" or handle.cancel.is_set():
         return outcome, handle
     user_text = _hosted_user_text(handle)
+    from dodaios.agent_chat.network_resume import continue_after_network_drop
+
+    outcome = await continue_after_network_drop(
+        handle,
+        outcome,
+        runner,
+        started_work=started_work,
+        run_again=lambda prompt, conversation: _rc._run_cli_once(
+            handle, prompt, runner, conversation, identity=None, bridge=None
+        ),
+        user_text=user_text,
+        resume=resume,
+    )
+    if outcome.status != "error" or handle.cancel.is_set():
+        return outcome, handle
     outcome = await _continue_on_next_seat(
         handle,
         outcome,

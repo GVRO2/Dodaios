@@ -191,6 +191,24 @@ class _Outcome:
     #: words: a 429 a tool hit is not the model's limit.
     tool_error: bool = False
 
+    def merged_with(self, later: "_Outcome") -> "_Outcome":
+        """Combine usage, cost, and vendor session across a resumed run."""
+        usage = dict(self.usage)
+        for key, value in later.usage.items():
+            usage[key] = usage.get(key, 0) + value
+        cost: float | None = None
+        if self.cost_usd is not None or later.cost_usd is not None:
+            cost = (self.cost_usd or 0.0) + (later.cost_usd or 0.0)
+        return _Outcome(
+            later.status,
+            later.error,
+            usage,
+            cost,
+            later.vendor_session or self.vendor_session,
+            later.limit,
+            later.tool_error,
+        )
+
 
 def _note_lead_input(
     plan: CliPlan,
