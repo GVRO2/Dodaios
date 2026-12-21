@@ -373,7 +373,12 @@ def test_drops_rejects_symlink_escape(tmp_path: Path) -> None:
     outside.mkdir()
     jarvis_dir = ws / ".jarvis"
     jarvis_dir.mkdir()
-    (jarvis_dir / "drops").symlink_to(outside)
+    try:
+        (jarvis_dir / "drops").symlink_to(outside, target_is_directory=True)
+    except OSError as exc:
+        if os.name == "nt" and exc.winerror == 1314:
+            pytest.skip("Creating symlinks requires Windows developer mode or privilege")
+        raise
     with pytest.raises(DropError):
         _verified_drop_dir(ws, create=True)
 

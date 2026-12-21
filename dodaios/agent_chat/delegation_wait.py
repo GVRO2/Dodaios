@@ -223,7 +223,16 @@ class DelegationWait:
         try:
             result = await asyncio.wait_for(work.probe(), PROBE_TIMEOUT_SECONDS)
             self.failures.pop(work.key, None)
-        except Exception:
+        except Exception as exc:
+            from .network_resume import is_waiting_for_internet, looks_like_network_error
+
+            if is_waiting_for_internet() and (
+                isinstance(exc, (ConnectionError, TimeoutError))
+                or looks_like_network_error(str(exc))
+            ):
+                log.debug("Delegated result temporarily offline: %s", work.key)
+                self.deadlines[work.key] = time.monotonic() + WAIT_TIMEOUT_SECONDS
+                return None
             failures = self.failures.get(work.key, 0) + 1
             self.failures[work.key] = failures
             if failures == 1:
@@ -239,6 +248,12 @@ class DelegationWait:
                 self.progress[work.key] = progress
                 self.deadlines[work.key] = time.monotonic() + WAIT_TIMEOUT_SECONDS
             result = None
+        if result is None:
+            from .network_resume import is_waiting_for_internet
+
+            if is_waiting_for_internet():
+                # Subagents paused waiting for internet must never trip the inactivity deadline.
+                self.deadlines[work.key] = time.monotonic() + WAIT_TIMEOUT_SECONDS
         if result is None and time.monotonic() >= self.deadlines[work.key]:
             result = {
                 "status": "timed_out",
