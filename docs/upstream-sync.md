@@ -106,8 +106,8 @@ not have. Port by feature, not by file, and delete a line once its feature lands
 Features still open, grouped by the reason they were held back:
 
 - **Chat store re-architecture:** cross-machine handover and the handoff store,
-  forked turns, native CLI titles, reply context, progress captions, network
-  resume, cloud sync, draft cards and the proactive engine, usage telemetry, search,
+  forked turns, native CLI titles, reply context, progress captions,
+  cloud sync, draft cards and the proactive engine, search,
   reviews and selection stores.
 - **Voice:** single-engine wake word, live call card, `google_call_*`, the dictation
   responsiveness changes.
@@ -135,6 +135,13 @@ Features still open, grouped by the reason they were held back:
   they invalidate. `list_events_matching` landed with corruption-degrading decodes; the
   history reader's archive/preload helpers (`recent`, `preload`, `assistant_texts`) stay
   with the voice-history and handoff increments that use them.
+
+- **Coding-agent telemetry parity:** CLI streams, ACP runtimes and API turns now
+  publish live usage and single-step context readings through a shared capability
+  contract. Local session readers recover readings when a thread reopens. The
+  runner driver starts the existing usage watcher, and gateway-backed ACP turns
+  use a per-turn gateway snapshot. Plain-text estimates stay out of stored cost
+  totals; cumulative prompt usage cannot replace a single-step context reading.
 
 ## Keeping the gap small
 

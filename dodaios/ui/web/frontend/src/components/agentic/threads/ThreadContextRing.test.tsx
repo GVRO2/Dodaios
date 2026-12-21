@@ -84,7 +84,7 @@ describe("ThreadContextRing", () => {
       ok: true,
       json: async () => ({
         supported: true,
-        supports_breakdown: false,
+        breakdown_supported: false,
         reading: { used: 180_000, window: 1_000_000, model: "gemini-4-neon" },
         breakdown: null,
       }),
@@ -96,7 +96,7 @@ describe("ThreadContextRing", () => {
     const details = await screen.findByTestId("thread-context-details");
     expect(details.textContent).toContain("180k of 1M tokens");
     expect(details.textContent).not.toContain("unavailable");
-    // Does not trigger a redundant detail=true probe once supports_breakdown is false.
+    // Does not trigger a redundant detail=true probe once breakdown_supported is false.
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

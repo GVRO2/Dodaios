@@ -12,6 +12,7 @@ from typing import Any
 
 from dodaios.agent_chat import dodaios_harness
 from dodaios.agent_chat import runner_cli as _rc
+from dodaios.agent_chat.context_window_readers import parse_kimi_wire_usage
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.permissions import (
     normalize_permission,
@@ -35,6 +36,7 @@ from dodaios.agent_chat.subagent_events import (
     make_subagent_started,
     parse_launch_receipt,
 )
+from dodaios.agent_chat.usage_telemetry import LiveUsageTracker, usage_context_tokens
 
 
 def kimi_argv_prefix() -> list[str]:
@@ -115,6 +117,7 @@ def plan_kimi(
 @dataclass(slots=True)
 class _KimiState:
     turn_id: str
+    model: str = ""
     vendor_session: str | None = None
     status: str = "done"
     error: str | None = None
@@ -125,6 +128,8 @@ class _KimiState:
     messages: int = 0
     started_at: dict[str, float] = field(default_factory=dict)
     spawn_calls: set[str] = field(default_factory=set)
+    usage_tracker: LiveUsageTracker | None = None
+    usage_steps: int = 0
 
 
 def _kimi_arguments(raw: Any) -> dict[str, Any]:
@@ -140,6 +145,26 @@ def _kimi_arguments(raw: Any) -> dict[str, Any]:
     return {}
 
 
+def _kimi_usage_events(obj: dict[str, Any], st: _KimiState) -> list[dict[str, Any]]:
+    norm, ratio = parse_kimi_wire_usage(obj)
+    if not norm:
+        return []
+    if st.usage_tracker is None:
+        st.usage_tracker = LiveUsageTracker(
+            st.turn_id, runner="kimi-cli", context_model=st.model
+        )
+    st.usage_steps += 1
+    used = usage_context_tokens(norm)
+    prompt = used - norm.get("output_tokens", 0)
+    window = int(round(prompt / ratio)) if ratio and prompt > 0 else None
+    ev = st.usage_tracker.note_step_usage(
+        f"kimi-usage-{st.usage_steps}", norm, model=st.model,
+        context_used=used, context_window=window,
+    )
+    st.usage.update(st.usage_tracker.real_usage)
+    return [ev] if ev is not None else []
+
+
 def translate_kimi_line(obj: dict[str, Any], st: _KimiState) -> list[dict[str, Any]]:
     """One ``kimi --output-format stream-json`` object -> agent-chat events.
 
@@ -149,7 +174,7 @@ def translate_kimi_line(obj: dict[str, Any], st: _KimiState) -> list[dict[str, A
     JSON string; ``tool`` carries ``tool_call_id`` and ``content``; ``meta``
     lines (``turn.step.retrying``) and a goal's ``goal.summary`` are noise.
     """
-    out: list[dict[str, Any]] = []
+    out = _kimi_usage_events(obj, st)
     role = str(obj.get("role") or "")
 
     if role == "assistant":

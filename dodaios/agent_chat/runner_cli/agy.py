@@ -35,6 +35,11 @@ from dodaios.agent_chat.subagent_events import (
     make_subagent_started,
     parse_launch_receipt,
 )
+from dodaios.agent_chat.usage_telemetry import (
+    LiveUsageTracker,
+    normalize_usage,
+    usage_context_tokens,
+)
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 #: agy's print mode stops itself after 5 min unless told otherwise.
@@ -470,6 +475,7 @@ def _ask_agy(argv: list[str], env: dict[str, str], timeout_s: float) -> list[dic
 @dataclass(slots=True)
 class _AgyState:
     turn_id: str
+    model: str = ""
     vendor_session: str | None = None
     status: str = "done"
     error: str | None = None
@@ -492,6 +498,49 @@ class _AgyState:
     context_model: str = ""
     #: What the stream said about a usage / rate limit (``model_fallback``).
     limit: LimitSignal = field(default_factory=LimitSignal)
+    usage_tracker: LiveUsageTracker | None = None
+
+
+def _agy_tracker(st: _AgyState) -> LiveUsageTracker:
+    if st.usage_tracker is None:
+        from dodaios.agent_chat.context_window import resolved_window
+
+        model = st.context_model or st.model
+        st.usage_tracker = LiveUsageTracker(
+            st.turn_id, runner="agy-cli", context_model=model,
+            context_window=st.context_window or resolved_window(model),
+        )
+    return st.usage_tracker
+
+
+def _agy_step_usage(step_usage: dict[str, Any], idx: int, st: _AgyState) -> list[dict[str, Any]]:
+    _agy_take_context(step_usage, st)
+    norm = normalize_usage(step_usage)
+    used = usage_context_tokens(norm, explicit_total=step_usage.get("total_tokens"))
+    raw_window = step_usage.get("context_window")
+    window = (
+        int(raw_window)
+        if isinstance(raw_window, int | float) and raw_window > 0
+        else None
+    )
+    tracker = _agy_tracker(st)
+    ev = tracker.note_step_usage(
+        f"agy-step-{idx}", norm, model=st.context_model or st.model,
+        context_used=used or None, context_window=window,
+    )
+    st.usage.update(tracker.real_usage)
+    return [ev] if ev is not None else []
+
+
+def _agy_result_usage(usage: dict[str, Any], st: _AgyState) -> list[dict[str, Any]]:
+    tracker = _agy_tracker(st)
+    ev = tracker.note_cumulative_usage(
+        normalize_usage(usage), model=st.context_model or st.model
+    )
+    st.usage.update(tracker.real_usage)
+    if st.context_used <= 0 and not st.tool_steps:
+        _agy_take_context(usage, st)
+    return [ev] if ev is not None else []
 
 
 _AGY_TOOL_SUMMARY_KEYS: Final[tuple[str, ...]] = (
@@ -611,7 +660,7 @@ def _agy_take_context(raw: dict[str, Any], st: _AgyState) -> dict[str, Any] | No
     from dodaios.agent_chat.context_window import learn_window, resolved_window
     from dodaios.agent_chat.context_window import reading as context_reading
 
-    model = str(raw.get("model") or st.context_model or "").strip()
+    model = str(raw.get("model") or st.context_model or st.model).strip()
     if model:
         st.context_model = model
     for size_key in ("context_window", "contextWindow", "max_context_tokens", "size"):
@@ -660,6 +709,7 @@ def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any
         model = str(obj.get("model") or "").strip()
         if model:
             st.context_model = model
+            st.model = model
         for size_key in ("context_window", "contextWindow", "max_context_tokens"):
             size = obj.get(size_key)
             if isinstance(size, int | float) and size > 0:
@@ -677,6 +727,7 @@ def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any
         model = str(su.get("model") or "").strip()
         if model:
             st.context_model = model
+            st.model = model
         try:
             idx = int(su.get("step_index") or 0)
         except (TypeError, ValueError):
@@ -684,7 +735,8 @@ def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any
         state = str(su.get("state") or "")
         stype = str(su.get("step_type") or "")
         step_usage = su.get("usage")
-        step_ctx = _agy_take_context(step_usage, st) if isinstance(step_usage, dict) else None
+        if isinstance(step_usage, dict):
+            out.extend(_agy_step_usage(step_usage, idx, st))
 
         if stype == "agent_response":
             delta = str(su.get("text_delta") or "")
@@ -713,32 +765,11 @@ def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any
                         },
                     )
                 )
-            if step_ctx is not None:
-                out.append(
-                    make_event(
-                        "usage_delta",
-                        {"turn_id": st.turn_id, "usage": dict(st.usage), "context": step_ctx},
-                    )
-                )
             return out
 
         if stype in {"tool", "subagent", "invoke_subagent"}:
             out.extend(_agy_tool_events(su, idx, state, st))
-            if step_ctx is not None:
-                out.append(
-                    make_event(
-                        "usage_delta",
-                        {"turn_id": st.turn_id, "usage": dict(st.usage), "context": step_ctx},
-                    )
-                )
             return out
-        if step_ctx is not None:
-            out.append(
-                make_event(
-                    "usage_delta",
-                    {"turn_id": st.turn_id, "usage": dict(st.usage), "context": step_ctx},
-                )
-            )
         return out
 
     if kind == "result":
@@ -753,29 +784,14 @@ def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any
         st.result_text = str(res.get("response") or "")
         usage = res.get("usage") or {}
         if isinstance(usage, dict):
-            for k in (
-                "input_tokens",
-                "output_tokens",
-                "thinking_tokens",
-                "cache_read_tokens",
-                "total_tokens",
-            ):
-                if isinstance(usage.get(k), int | float):
-                    st.usage[k] = int(usage[k])
-            # Only use result.usage as context when no per-step usage arrived
-            # and no tool steps ran (multi-step result.usage is cumulative).
-            if st.context_used <= 0 and not st.tool_steps:
-                _agy_take_context(usage, st)
+            out.extend(_agy_result_usage(usage, st))
         if st.context_used > 0:
-            from dodaios.agent_chat.context_window import reading as context_reading
-            from dodaios.agent_chat.context_window import resolved_window
-
-            ctx = context_reading(
-                st.context_used,
-                st.context_model,
-                st.context_window or resolved_window(st.context_model),
+            _agy_tracker(st).note_context(
+                st.context_used, st.context_window, st.context_model or st.model
             )
-            out.append(make_event("context_usage", {"turn_id": st.turn_id, **ctx}))
+        final_context = _agy_tracker(st).finish_context_event()
+        if final_context is not None:
+            out.append(final_context)
         if status == "SUCCESS":
             st.status = "done"
         elif status in {"CANCELED", "INTERRUPTED"}:

@@ -93,8 +93,8 @@ async def test_acp_usage_update_emits_live_and_persisted_context_usage() -> None
     )
     ctx_events = [e for e in io.events if e["kind"] == "context_usage"]
     assert len(ctx_events) == 1
-    # cachedReadTokens is a subset of inputTokens on Devin, never double-counted.
-    assert ctx_events[0]["payload"]["used"] == 114_439 + 133
+    # The usage_update is a single-step reading; prompt usage is turn-cumulative.
+    assert ctx_events[0]["payload"]["used"] == 42_000
     assert ctx_events[0]["payload"]["window"] == 250_000
     assert ctx_events[0]["payload"]["model"] == "swe-2-1"
 
@@ -202,7 +202,7 @@ def test_context_route_serves_devin_and_agy_from_events_and_flags_no_breakdown(
         agy_res = client.get(f"/api/agent-chat/sessions/{agy_session.session_id}/context").json()
         assert agy_res == {
             "supported": True,
-            "supports_breakdown": False,
+            "breakdown_supported": False,
             "reading": {"used": 150_000, "window": 1_000_000, "model": "gemini-4-neon"},
             "breakdown": None,
         }
@@ -212,12 +212,12 @@ def test_context_route_serves_devin_and_agy_from_events_and_flags_no_breakdown(
         ).json()
         assert devin_res == {
             "supported": True,
-            "supports_breakdown": False,
+            "breakdown_supported": False,
             "reading": {"used": 80_500, "window": 200_000, "model": "swe-2.1"},
             "breakdown": None,
         }
 
         api_res = client.get(f"/api/agent-chat/sessions/{api_session.session_id}/context").json()
-        assert api_res["supported"] is False
+        assert api_res["supported"] is True
 
     assert context_window.published_window("adaptive") is None
