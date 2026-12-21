@@ -156,12 +156,30 @@ class EventsMixin(_HostBase):
         owners[session_id] = owner
         return owner
 
+    def _image_event(
+        self, session_id: str, event: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        if event.get("kind") not in {
+            "tool_call", "tool_result", "image_preview", "turn_finished",
+            "conversation_cleared", "user_message",
+        }:
+            return event
+        from dodaios.agent_chat.image_activity import ImageActivity
+
+        if not hasattr(self, "_image_activity"):
+            self._image_activity = ImageActivity()
+        return self._image_activity.apply(session_id, event)
+
     async def _emit(self, session_id: str, event: dict[str, Any]) -> None:
         # One delivery path for every runner. Normalize only finished receipts;
         # token deltas and voice-critical streaming never perform file I/O.
         owner = await self._event_vault_owner(session_id)
         if owner is not None:
             event = await _s._redact_credentials(session_id, event, owner)
+        selected = self._image_event(session_id, event)
+        if selected is None:
+            return
+        event = selected
         payload = event.get("payload") or {}
         call_key = (session_id, str(payload.get("call_id") or ""))
         if not hasattr(self, "_tool_call_names"):
@@ -210,6 +228,10 @@ class EventsMixin(_HostBase):
                             },
                         ),
                     ]
+                if event.get("kind") == "user_message" and payload.get("attachments"):
+                    self._image_activity.remember(
+                        session_id, session.cwd, payload, expanded[0]["payload"]
+                    )
                 for item in expanded:
                     if payload.get("voice_transcript"):
                         item["payload"]["voice_transcript"] = payload["voice_transcript"]

@@ -9,7 +9,6 @@ dodaios/agent_chat/handoff_cloud.py
 dodaios/agent_chat/handoff_computer.py
 dodaios/agent_chat/handoff_store.py
 dodaios/agent_chat/handoff_workspace.py
-dodaios/agent_chat/image_activity.py
 dodaios/agent_chat/memories_used.py
 dodaios/agent_chat/ollama_coding.py
 dodaios/agent_chat/progress_caption.py
@@ -215,7 +214,6 @@ tests/unit/agent_chat/test_factory_stream.py
 tests/unit/agent_chat/test_fast_ack.py
 tests/unit/agent_chat/test_fork_history.py
 tests/unit/agent_chat/test_history_contention.py
-tests/unit/agent_chat/test_image_activity.py
 tests/unit/agent_chat/test_lead_turn_host_restart.py
 tests/unit/agent_chat/test_memories_used.py
 tests/unit/agent_chat/test_mid_thread_switch.py
