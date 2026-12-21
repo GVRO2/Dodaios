@@ -87,7 +87,8 @@ CREATE TABLE IF NOT EXISTS agent_chat_sessions (
     cloud_repo       TEXT NOT NULL DEFAULT '',
     cloud_branch     TEXT NOT NULL DEFAULT '',
     pending_move     TEXT NOT NULL DEFAULT '',
-    conversation_on  TEXT NOT NULL DEFAULT ''
+    conversation_on  TEXT NOT NULL DEFAULT '',
+    cli_title        TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS agent_chat_events (
     session_id  TEXT NOT NULL,
@@ -335,9 +336,12 @@ class AgentChatSession:
     pending_move: str = ""
     #: Where the CLI conversation file still lives after a move; empty = already here.
     conversation_on: str = ""
+    cli_title: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        data.pop("cli_title", None)
+        return data
 
 
 def _title_from(text: str) -> str:
@@ -409,7 +413,7 @@ class AgentChatStore(
             )
             self._conn.commit()
         self._sessions = session_reader.SessionReader(self._path, self._conn, self._lock)
-        self._scans = session_reader.ReadConnection(self._path, self._conn, self._lock)
+        self._scans = session_reader.ReadConnection(self._path, self._conn, self._lock, _fold)
         self._history = session_reader.HistoryReader(self._path, self._conn, self._lock)
         self._voice = session_reader.ReadConnection(self._path, self._conn, self._lock)
         self._next_seq: dict[str, int] = {}
@@ -500,6 +504,10 @@ class AgentChatStore(
                 "ALTER TABLE agent_chat_sessions ADD COLUMN cloud_branch TEXT NOT NULL DEFAULT ''"
             )
         self._migrate_move_columns(have)
+        if "cli_title" not in have:
+            self._conn.execute(
+                "ALTER TABLE agent_chat_sessions ADD COLUMN cli_title TEXT NOT NULL DEFAULT ''"
+            )
         pr_cols = {r["name"] for r in self._conn.execute(
             "PRAGMA table_info(agent_chat_pending_resumes)").fetchall()}
         if pr_cols and "retry_state" not in pr_cols:
@@ -560,8 +568,8 @@ class AgentChatStore(
 
     def lead_session_id(self) -> str | None:
         """The id of the lead's one conversation, once it was chosen."""
-        with self._lock:
-            row = self._conn.execute(
+        with self._sessions.read() as conn:
+            row = conn.execute(
                 "SELECT session_id FROM jarvis_lead_session WHERE id = 1"
             ).fetchone()
         return str(row["session_id"]) if row else None
@@ -649,15 +657,15 @@ class AgentChatStore(
         A side thread is part of the conversation it was started from and is
         drawn there, so it is never a chat of its own in a list.
         """
-        with self._lock:
+        with self._sessions.read() as conn:
             if surface is None:
-                rows = self._conn.execute(
+                rows = conn.execute(
                     f"SELECT * FROM agent_chat_sessions WHERE {_NOT_A_SIDE_THREAD} "  # noqa: S608
                     "ORDER BY updated_ms DESC LIMIT ?",
                     (int(limit),),
                 ).fetchall()
             else:
-                rows = self._conn.execute(
+                rows = conn.execute(
                     f"SELECT * FROM agent_chat_sessions WHERE surface = ? "  # noqa: S608
                     f"AND {_NOT_A_SIDE_THREAD} ORDER BY updated_ms DESC LIMIT ?",
                     (surface, int(limit)),
@@ -691,8 +699,8 @@ class AgentChatStore(
 
     def assistant_texts(self, session_id: str, *, limit: int = 300) -> list[tuple[int, str]]:
         """The newest ``limit`` messages the assistant wrote in a session, newest first."""
-        with self._lock:
-            rows = self._conn.execute(
+        with self._history.read() as conn:
+            rows = conn.execute(
                 "SELECT ts_ms, json_extract(payload, '$.text') AS text FROM agent_chat_events "
                 "WHERE session_id = ? AND kind = 'assistant_text' ORDER BY seq DESC LIMIT ?",
                 (session_id, int(limit)),
@@ -765,8 +773,8 @@ class AgentChatStore(
     ) -> list[AgentChatSession]:
         """Newest first; every session whose id starts with ``prefix`` (and ends
         with ``suffix`` when given) — e.g. an agent's conversation chats."""
-        with self._lock:
-            rows = self._conn.execute(
+        with self._sessions.read() as conn:
+            rows = conn.execute(
                 "SELECT * FROM agent_chat_sessions WHERE substr(session_id,1,?)=? "
                 "AND (?='' OR substr(session_id,-?)=?) ORDER BY updated_ms DESC LIMIT ?",
                 (len(prefix), prefix, suffix, max(1, len(suffix)), suffix, int(limit)),
@@ -788,13 +796,13 @@ class AgentChatStore(
         needle = " ".join((query or "").split()).casefold()
         if not needle:
             return []
-        with self._lock:
-            sessions = self._conn.execute(
+        with self._scans.read() as conn:
+            sessions = conn.execute(
                 "SELECT session_id, title, cwd, updated_ms FROM agent_chat_sessions "  # noqa: S608
                 f"WHERE surface = ? AND {_NOT_A_SIDE_THREAD}",
                 (surface,),
             ).fetchall()
-            rows = self._conn.execute(
+            rows = conn.execute(
                 "SELECT e.session_id, e.seq, e.ts_ms, e.kind, "  # noqa: S608
                 "json_extract(e.payload, '$.text') AS text "
                 "FROM agent_chat_events e JOIN agent_chat_sessions s "
@@ -867,6 +875,8 @@ class AgentChatStore(
         updates = {k: v for k, v in fields.items() if k in allowed and v is not None}
         if not updates:
             return self.get_session(session_id)
+        if "title" in updates or updates.get("vendor_session") == "":
+            updates["cli_title"] = ""
         updates["updated_ms"] = now_ms()
         with self._lock:
             mode = updates.get("permission_mode")
@@ -886,6 +896,11 @@ class AgentChatStore(
             )
             self._conn.commit()
         return self.get_session(session_id)
+
+    def set_cli_title(self, session_id: str, title: str) -> bool:
+        from dodaios.agent_chat.store_titles import set_cli_title
+
+        return set_cli_title(self, session_id, title)
 
     def permission_override(self, session_id: str) -> str:
         """The user's explicit stance, separate from a Society roster ceiling."""
@@ -1372,7 +1387,7 @@ class AgentChatStore(
             from_message = held is not None and given is not None and held[0] in given
             self._conn.execute(
                 "UPDATE agent_chat_sessions SET cleared_seq = ?, vendor_session = '', "
-                "preview = '', updated_ms = ?, "
+                "cli_title = '', preview = '', updated_ms = ?, "
                 "title = CASE WHEN ? THEN '' ELSE title END WHERE session_id = ?",
                 (seq, ts_ms, int(from_message), session_id),
             )
@@ -1669,8 +1684,8 @@ class AgentChatStore(
 
     def side_thread(self, session_id: str) -> dict[str, Any] | None:
         """The side-thread row of ``session_id``; ``None`` for a chat of its own."""
-        with self._lock:
-            row = self._conn.execute(
+        with self._sessions.read() as conn:
+            row = conn.execute(
                 "SELECT * FROM agent_chat_side_threads WHERE session_id = ?", (session_id,)
             ).fetchone()
         return self._side_row(row) if row else None
@@ -1972,5 +1987,6 @@ class AgentChatStore(
             cleared_seq=i("cleared_seq"),
             cloud_repo=s("cloud_repo"),
             cloud_branch=s("cloud_branch"),
+            cli_title=s("cli_title"),
             **{name: s(name) for name in ("pending_move", "conversation_on")},
         )

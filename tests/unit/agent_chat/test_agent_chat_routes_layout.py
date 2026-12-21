@@ -60,6 +60,7 @@ EXPECTED_HTTP: list[tuple[str, str]] = [
     ("POST", "/api/agent-chat/sessions/from-terminal"),
     ("POST", "/api/agent-chat/sessions/{session_id}/fork"),
     ("POST", "/api/agent-chat/sessions/{session_id}/handover"),
+    ("GET", "/api/agent-chat/sessions/{session_id}/preload"),
     ("GET", "/api/agent-chat/sessions/{session_id}"),
     ("PATCH", "/api/agent-chat/sessions/{session_id}"),
     ("DELETE", "/api/agent-chat/sessions/{session_id}"),

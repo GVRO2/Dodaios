@@ -16,6 +16,29 @@ class BlobStoreMixin:
     blobs: blob_offload.BlobStore | None
     _scans: session_reader.ReadConnection
 
+    def preload_events(self, session_id: str) -> list[dict[str, Any]] | None:
+        """Return only a complete, small visible transcript for speculative reads."""
+        with self._history.read() as conn:
+            floor = session_reader.cleared_seq(conn, session_id)
+            if conn.execute(
+                "SELECT 1 FROM agent_chat_events WHERE session_id = ? AND seq >= ? "
+                "ORDER BY seq LIMIT 1 OFFSET 128", (session_id, floor),
+            ).fetchone():
+                return None
+            rows = conn.execute(
+                "SELECT seq, ts_ms, kind, CASE WHEN length(CAST(payload AS BLOB)) <= ? "
+                "THEN CAST(payload AS BLOB) END AS payload FROM agent_chat_events "
+                "WHERE session_id = ? AND seq >= ? ORDER BY seq LIMIT 128",
+                (512 * 1024, session_id, floor),
+            ).fetchall()
+            remaining = 512 * 1024
+            for row in rows:
+                payload = row["payload"]
+                if payload is None or len(payload) > remaining or b'"_blobs"' in payload:
+                    return None
+                remaining -= len(payload)
+        return self._decode_event_rows(rows)
+
     def _decode_event_rows(
         self, rows: Sequence[sqlite3.Row], *, hydrate: bool = True
     ) -> list[dict[str, Any]]:

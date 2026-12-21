@@ -7,7 +7,7 @@ import logging
 import sqlite3
 import threading
 from _thread import LockType
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Final
@@ -57,12 +57,16 @@ class ReadConnection:
     still take the store's lock.
     """
 
-    def __init__(self, path: str, writer: sqlite3.Connection, lock: LockType) -> None:
+    def __init__(
+        self, path: str, writer: sqlite3.Connection, lock: LockType,
+        fold: Callable[[Any], str] | None = None,
+    ) -> None:
         self._uri = (
             Path(path).absolute().as_uri() + "?mode=ro" if path not in ("", ":memory:") else ""
         )
         self._writer_lock = lock
         self._writer = writer
+        self._fold = fold
         self._pool_lock = threading.Lock()
         self._idle: list[sqlite3.Connection] = []
         self._closed = False
@@ -98,6 +102,8 @@ class ReadConnection:
                 return self._idle.pop()
         reader = sqlite3.connect(self._uri, uri=True, check_same_thread=False)
         reader.row_factory = sqlite3.Row
+        if self._fold is not None:
+            reader.create_function("dodaios_fold", 1, self._fold, deterministic=True)
         return reader
 
     def _checkin(self, conn: sqlite3.Connection, reusable: bool) -> None:
