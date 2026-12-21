@@ -39,7 +39,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import blob_offload, session_reader
+from dodaios.agent_chat import blob_offload, handoff_store, session_reader
 from dodaios.agent_chat.devin_store import (
     DevinFolderTrust as DevinFolderTrust,
 )
@@ -401,7 +401,8 @@ class AgentChatStore(
                 # disk only at a checkpoint, not at each commit, and still never
                 # corrupts the file; at worst a power cut loses the last events.
                 self._conn.execute("PRAGMA synchronous=NORMAL")
-            self._conn.executescript(_SCHEMA + blob_offload.REFS_SCHEMA)
+            self._conn.executescript(_SCHEMA + handoff_store.SCHEMA + blob_offload.REFS_SCHEMA)
+            self.handoffs = handoff_store.HandoffStore(self._conn, self._lock)
             from dodaios.agent_chat.decision_ledger import ensure_mobile_decision_schema
 
             ensure_mobile_decision_schema(self._conn)
@@ -1136,6 +1137,11 @@ class AgentChatStore(
 
     def delete_session(self, session_id: str) -> bool:
         with self._lock:
+            if self._conn.execute(
+                "SELECT 1 FROM agent_chat_handoffs WHERE session_id = ? AND released = 0",
+                (session_id,),
+            ).fetchone():
+                return False
             cur = self._conn.execute(
                 "DELETE FROM agent_chat_sessions WHERE session_id = ?", (session_id,)
             )
@@ -1161,6 +1167,7 @@ class AgentChatStore(
                 "devin_thread_state",
                 "agent_chat_thread_prs",
                 "agent_chat_remote_turns",
+                "agent_chat_handoffs",
                 "agent_chat_topics",
                 "agent_chat_turn_topics",
             ):
