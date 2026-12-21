@@ -1,4 +1,14 @@
 {
+  "home_lights": {
+    "on": "Işık açıldı.",
+    "off": "Işık kapatıldı.",
+    "accepted": "Komut kabul edildi; ışığın durumu doğrulanmadı.",
+    "failed": "Işık kontrol edilemedi. Eklentilerde Home Assistant bağlantısını kontrol edin.",
+    "timeout": "Home Assistant zamanında yanıt vermedi. Işığın durumu değişmiş olabilir; komut tekrarlanmadı.",
+    "not_connected": "Işık kısayollarını kullanmak için Eklentilerde Home Assistant'a bağlanın.",
+    "blocked": "Işık kısayolu artık yetkili değil. Ayarlarını ve sohbet izinlerini kontrol edin.",
+    "unconfirmed": "Home Assistant, ışığın istenen durumunu doğrulamadı."
+  },
   "google_voice": {
     "sign_in": "Antigravity'de kişisel Google hesabına yeniden giriş yap, sonra tekrar dene.",
     "plan_required": "Bu hesabın uygun bir kişisel Google AI aboneliği yok.",

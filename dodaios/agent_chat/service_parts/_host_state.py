@@ -16,6 +16,7 @@ from dodaios.agent_chat.approval_bridge import ChatApprovalBridge
 from dodaios.agent_chat.approval_defer import DeferredApprovals
 from dodaios.agent_chat.control import ChatControls
 from dodaios.agent_chat.credential_requests import CredentialRequests, CredentialSpec
+from dodaios.agent_chat.home_lights import HomeLightShortcuts
 from dodaios.agent_chat.parked_work import ParkedWorkBoard
 from dodaios.agent_chat.questions import QuestionAnswer
 from dodaios.agent_chat.service import _OpenQuestion, _Running
@@ -41,6 +42,7 @@ class AgentChatHostState:
     _brain_locks: dict[str, asyncio.Lock]
     _bridge: ChatApprovalBridge | None
     _bus: Callable[[], Any | None]
+    _home_lights: HomeLightShortcuts
     _cli_rules: dict[str, list[dict[str, Any]]]
     _controls: ChatControls
     _credentials: CredentialRequests

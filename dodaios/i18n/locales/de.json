@@ -1,4 +1,14 @@
 {
+  "home_lights": {
+    "on": "Licht eingeschaltet.",
+    "off": "Licht ausgeschaltet.",
+    "accepted": "Befehl angenommen; der Lichtzustand wurde nicht bestätigt.",
+    "failed": "Das Licht konnte nicht gesteuert werden. Prüfe die Home-Assistant-Verbindung unter Plugins.",
+    "timeout": "Home Assistant hat nicht rechtzeitig geantwortet. Das Licht könnte geschaltet worden sein; der Befehl wurde nicht wiederholt.",
+    "not_connected": "Verbinde Home Assistant unter Plugins, um Lichtkurzbefehle zu nutzen.",
+    "blocked": "Der Lichtkurzbefehl ist nicht mehr autorisiert. Prüfe seine Einstellungen und die Chat-Berechtigungen.",
+    "unconfirmed": "Home Assistant hat den gewünschten Lichtzustand nicht bestätigt."
+  },
   "google_voice": {
     "sign_in": "Melde dich in Antigravity erneut mit deinem persönlichen Google-Konto an und versuche es noch einmal.",
     "plan_required": "Für dieses Konto ist kein passendes persönliches Google-Abo freigeschaltet.",

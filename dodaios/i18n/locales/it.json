@@ -1,4 +1,14 @@
 {
+  "home_lights": {
+    "on": "Luce accesa.",
+    "off": "Luce spenta.",
+    "accepted": "Comando accettato; lo stato della luce non è stato confermato.",
+    "failed": "Impossibile controllare la luce. Controlla la connessione a Home Assistant in Plugin.",
+    "timeout": "Home Assistant non ha risposto in tempo. La luce potrebbe essere cambiata; il comando non è stato ripetuto.",
+    "not_connected": "Connetti Home Assistant in Plugin per usare le scorciatoie delle luci.",
+    "blocked": "La scorciatoia della luce non è più autorizzata. Controlla le impostazioni e i permessi della chat.",
+    "unconfirmed": "Home Assistant non ha confermato lo stato richiesto della luce."
+  },
   "google_voice": {
     "sign_in": "Accedi di nuovo al tuo account Google personale in Antigravity, poi riprova.",
     "plan_required": "Questo account non ha un abbonamento Google AI personale idoneo.",

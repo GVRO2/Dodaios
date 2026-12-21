@@ -873,7 +873,10 @@ class BootStacksMixin(_HostBase):
         # Install on first chat use, keeping result tracking off the boot path.
         self.bus.unsubscribe(DelegationResultReady, self._forward_delegation_to_chat)
         self.bus.subscribe(DelegationResultReady, self._forward_delegation_to_chat)
-        service = AgentChatService(store, assistant_name=_name, bus=lambda: self.bus)
+        service = AgentChatService(
+            store, assistant_name=_name, bus=lambda: self.bus,
+            home_lights=lambda: self.cfg.home_lights,
+        )
         # Messages and delegation waits a restart interrupted go on from here.
         service.start_restart_recovery()
         # The record and verdicts of delegated coding runs: one event listener,

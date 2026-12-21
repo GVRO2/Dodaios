@@ -119,6 +119,7 @@ class CancelMixin(_HostBase):
         for sid in list(dict.fromkeys([*self._running, *self._preparing])):
             if await self.cancel(sid):
                 stopped += 1
+        await self._home_lights.close()
         return stopped
 
     async def _cancel_all_active(self) -> int:

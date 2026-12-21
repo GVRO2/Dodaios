@@ -1,4 +1,14 @@
 {
+  "home_lights": {
+    "on": "Luz encendida.",
+    "off": "Luz apagada.",
+    "accepted": "Comando aceptado; no se confirmó el estado de la luz.",
+    "failed": "No se pudo controlar la luz. Revisa la conexión con Home Assistant en Plugins.",
+    "timeout": "Home Assistant no respondió a tiempo. La luz podría haber cambiado; no se repitió el comando.",
+    "not_connected": "Conecta Home Assistant en Plugins para usar los atajos de luz.",
+    "blocked": "El atajo de luz ya no está autorizado. Revisa su configuración y los permisos del chat.",
+    "unconfirmed": "Home Assistant no confirmó el estado solicitado para la luz."
+  },
   "google_voice": {
     "sign_in": "Vuelve a iniciar sesión con tu cuenta personal de Google en Antigravity e inténtalo de nuevo.",
     "plan_required": "Esta cuenta no tiene una suscripción personal de Google AI compatible.",

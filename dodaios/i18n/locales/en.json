@@ -1,4 +1,14 @@
 {
+  "home_lights": {
+    "on": "Light switched on.",
+    "off": "Light switched off.",
+    "accepted": "Command accepted; the light's state was not confirmed.",
+    "failed": "Could not control the light. Check the Home Assistant connection in Plugins.",
+    "timeout": "Home Assistant timed out. The light may have changed; the command was not retried.",
+    "not_connected": "Connect Home Assistant in Plugins to use light shortcuts.",
+    "blocked": "The light shortcut is no longer authorized. Check its settings and the chat permissions.",
+    "unconfirmed": "Home Assistant did not confirm the requested light state."
+  },
   "google_voice": {
     "sign_in": "Sign in again to your personal Google account in Antigravity, then retry.",
     "plan_required": "This account has no eligible personal Google AI subscription.",
