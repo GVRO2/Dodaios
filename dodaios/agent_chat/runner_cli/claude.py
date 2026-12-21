@@ -712,7 +712,12 @@ def _plan_claude_code(
         argv += ["--thinking-display", "summarized"]
     # Mount the assistant's identity file only with its tools. When the server
     # is still starting, the conversation can travel separately over stdin.
-    mcp_config = dodaios_harness.mcp_config_json(identity.session_id if identity else None)
+    sid_for_mcp = identity.session_id if identity else None
+    mcp_config = (
+        dodaios_harness.mcp_config_json(sid_for_mcp, remote=True)
+        if _REMOTE_PLANNING.get()
+        else dodaios_harness.mcp_config_json(sid_for_mcp)
+    )
     if mcp_config:
         argv += ["--mcp-config", _json_flag_value(prefix, mcp_config)]
         if identity is not None:

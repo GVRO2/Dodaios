@@ -144,7 +144,7 @@ def test_claude_takes_the_identity_as_a_file_and_names_the_session(monkeypatch, 
     assert argv[argv.index("--append-system-prompt-file") + 1] == str(tmp_path / "id.md")
     assert "--append-system-prompt" not in argv
     config = argv[argv.index("--mcp-config") + 1]
-    assert dodaios_harness.HEADER_NAME in config and "sess-1" in config
+    assert "--session" in config and "sess-1" in config
     assert plan.stdin_text and "FULL IDENTITY" not in plan.stdin_text
 
 
@@ -416,8 +416,12 @@ def test_the_config_names_the_header_only_with_a_session(monkeypatch):
     runtime_refs.set_api_base_url("http://127.0.0.1:47821")
     plain = dodaios_harness.mcp_config_json() or ""
     named = dodaios_harness.mcp_config_json("sess-2") or ""
-    assert dodaios_harness.HEADER_NAME not in plain
-    assert dodaios_harness.HEADER_NAME in named and "sess-2" in named
+    assert "--session" not in plain
+    assert "--session" in named and "sess-2" in named
     assert "${JARVIS_CONTROL_API_KEY}" in named, "the key still travels by env, never in the config"
+    plain_remote = dodaios_harness.mcp_config_json(remote=True) or ""
+    named_remote = dodaios_harness.mcp_config_json("sess-2", remote=True) or ""
+    assert dodaios_harness.HEADER_NAME not in plain_remote
+    assert dodaios_harness.HEADER_NAME in named_remote and "sess-2" in named_remote
     assert not any("http_headers" in a for a in dodaios_harness.codex_config_args())
     assert any("http_headers" in a for a in dodaios_harness.codex_config_args("sess-2"))
