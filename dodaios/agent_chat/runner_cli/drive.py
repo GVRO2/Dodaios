@@ -82,7 +82,7 @@ from dodaios.agent_chat.runner_cli.claude_stream import (
 )
 from dodaios.agent_chat.runner_cli.codex import (
     _CodexState,
-    _deliver_codex_images,
+    _image_delivery_status,
     isolate_task_tools,
     translate_codex_line,
 )
@@ -191,7 +191,7 @@ class _Outcome:
     #: words: a 429 a tool hit is not the model's limit.
     tool_error: bool = False
 
-    def merged_with(self, later: "_Outcome") -> "_Outcome":
+    def merged_with(self, later: _Outcome) -> _Outcome:
         """Combine usage, cost, and vendor session across a resumed run."""
         usage = dict(self.usage)
         for key, value in later.usage.items():
@@ -1690,11 +1690,9 @@ async def _drive_cli(
             )
         )
 
-    if plan.shape == "codex" and vendor_session:
-        delivered = await _deliver_codex_images(handle, plan.env, vendor_session, started_at)
-        if not delivered and status == "done":
-            status = "error"
-            error_text = "A generated image could not be added to the chat artifacts."
+    status, error_text = await _image_delivery_status(
+        handle, plan, state, vendor_session, started_at, status, error_text
+    )
 
     signal = getattr(state, "limit", None)
     not_the_cli = {getattr(state, "last_tool_error", None), stderr_said} - {None, ""}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import time
 import uuid
@@ -261,6 +262,7 @@ class _CodexState:
     error: str | None = None
     usage: dict[str, int] = field(default_factory=dict)
     emitted_text: bool = False
+    delivered_images: set[bytes] = field(default_factory=set)
     #: item id -> (call_id, name) for items that became tool calls
     items: dict[str, tuple[str, str]] = field(default_factory=dict)
     started_at: dict[str, float] = field(default_factory=dict)
@@ -444,6 +446,51 @@ def _codex_collab_events(item: dict[str, Any], phase: str, st: _CodexState) -> l
     return out
 
 
+def _image_events(
+    item_id: str, item: dict[str, Any], phase: str, st: _CodexState
+) -> list[dict[str, Any]]:
+    from dodaios.agent_chat.image_activity import native_result, preview_event
+
+    viewing = item["type"] in {"imageView", "image_view"}
+    name = "view_image" if viewing else "generate_image"
+    out: list[dict[str, Any]] = []
+    if item_id not in st.items:
+        st.items[item_id] = (item_id, name)
+        out.append(make_event("tool_call", {
+            "turn_id": st.turn_id,
+            "call_id": item_id,
+            "name": name,
+            "input": {"path": item.get("path")} if viewing else {},
+        }))
+    if phase == "updated" and not viewing:
+        frame = preview_event(st.turn_id, item_id, {"data": item.get("partial_image_b64")})
+        if frame:
+            out.append(frame)
+    if phase == "completed":
+        output, failed = native_result(item)
+        if not viewing and not failed and item.get("result"):
+            st.delivered_images.add(hashlib.sha256(str(item["result"]).encode()).digest())
+        out.append(make_event("tool_result", {
+            "turn_id": st.turn_id,
+            "call_id": item_id,
+            "is_error": failed,
+            "output": output,
+        }))
+    return out
+
+
+def _agent_message_events(
+    item_id: str, item: dict[str, Any], phase: str, st: _CodexState
+) -> list[dict[str, Any]]:
+    text = str(item.get("text") or "")
+    if phase != "completed" or not text.strip():
+        return []
+    st.emitted_text = True
+    return [make_event("assistant_text", {
+        "turn_id": st.turn_id, "message_id": item_id, "text": text,
+    })]
+
+
 def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     kind = str(obj.get("type") or "")
@@ -494,17 +541,10 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
     itype = str(item.get("type") or "")
     phase = kind.split(".", 1)[1]  # started | updated | completed
 
+    if itype in {"imageView", "image_view", "imageGeneration", "image_generation"}:
+        return _image_events(item_id, item, phase, st)
     if itype == "agent_message":
-        text = str(item.get("text") or "")
-        if phase == "completed" and text.strip():
-            st.emitted_text = True
-            out.append(
-                make_event(
-                    "assistant_text",
-                    {"turn_id": st.turn_id, "message_id": item_id, "text": text},
-                )
-            )
-        return out
+        return _agent_message_events(item_id, item, phase, st)
     if itype == "reasoning":
         text = str(item.get("text") or "")
         if phase == "started":
@@ -666,7 +706,8 @@ def isolate_task_tools(argv: list[str], runner: str) -> None:
 
 
 async def _deliver_codex_images(
-    handle: TurnHandle, env: dict[str, str], thread_id: str, since: float
+    handle: TurnHandle, env: dict[str, str], thread_id: str, since: float,
+    delivered_images: set[bytes] | None = None,
 ) -> bool:
     """Recover native visual results omitted by the CLI's text event stream."""
     from dodaios.agent_chat.generated_images import collect_generated_images
@@ -681,6 +722,7 @@ async def _deliver_codex_images(
             thread_id=thread_id,
             since=since,
             outputs_root=resolve_outputs_root(repo_root()),
+            delivered_images=delivered_images,
         )
     except (OSError, ValueError):
         log.warning("agent chat: generated image delivery failed", exc_info=True)
@@ -706,6 +748,25 @@ async def _deliver_codex_images(
             )
         )
     return True
+
+
+async def _image_delivery_status(
+    handle: TurnHandle,
+    plan: CliPlan,
+    state: _CodexState,
+    vendor_session: str | None,
+    started_at: float,
+    status: str,
+    error_text: str | None,
+) -> tuple[str, str | None]:
+    if plan.shape != "codex" or not vendor_session:
+        return status, error_text
+    delivered = await _deliver_codex_images(
+        handle, plan.env, vendor_session, started_at, state.delivered_images
+    )
+    if not delivered and status == "done":
+        return "error", "A generated image could not be added to the chat artifacts."
+    return status, error_text
 
 
 def _existing_dir(cwd: Path | None) -> str | None:

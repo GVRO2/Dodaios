@@ -342,6 +342,7 @@ class MediaNormalizer:
         self.outputs_root = outputs_root.resolve()
         self.scope = scope
         self.receipts: dict[str, str] = {}
+        self.archived: set[str] = set()
         self.errors: list[str] = []
         self._resolved: dict[str, str] = {}
 
@@ -385,10 +386,12 @@ class MediaNormalizer:
             name = "media" + suffix
             os.replace(staged, files / name)
             write_marker(run, kind="chat_media", title="Chat media")
-        return (
+        url = (
             f"/api/outputs/{run.name}/files/tasks/chat/artifacts/files/{name}"
             "/download?disposition=inline"
         )
+        self.archived.add(url)
+        return url
 
     def _inside(self, file: Path) -> bool:
         if any(file.is_relative_to(root) for root in self.roots):
@@ -631,6 +634,30 @@ class MediaNormalizer:
         return value
 
 
+def _image_activity_receipts(
+    result: list[dict[str, Any]], normalizer: MediaNormalizer, activity: str | None
+) -> None:
+    if not activity:
+        return
+    images = [
+        url for url, mime in normalizer.receipts.items()
+        if url in normalizer.archived and mime.startswith("image/")
+    ]
+    if images:
+        result[0]["payload"]["image_urls"] = images
+    if activity == "inspect":
+        normalizer.receipts.clear()
+
+
+def _tool_media_mode(
+    kind: str, payload: dict[str, Any], tool_name: str
+) -> tuple[bool, bool, str | None]:
+    looked = kind == "tool_result" and is_inspection_tool(tool_name)
+    activity = payload.get("image_mode") if kind == "tool_result" else None
+    capture = activity == "inspect" or (looked and is_capture_tool(tool_name))
+    return looked, capture, activity
+
+
 def normalize_media_event(
     event: dict[str, Any],
     *,
@@ -648,8 +675,7 @@ def normalize_media_event(
     tool_name = tool_name or str(payload.get("name") or "")
     # A tool that only looked at something shows nothing, except the picture a
     # capture tool returned itself: the screenshot the agent just took.
-    looked = kind == "tool_result" and is_inspection_tool(tool_name)
-    capture = looked and is_capture_tool(tool_name)
+    looked, capture, activity = _tool_media_mode(kind, payload, tool_name)
     if looked and not capture:
         return [event]
     normalizer = MediaNormalizer(
@@ -719,6 +745,7 @@ def normalize_media_event(
     else:
         rewritten = json.dumps(normalizer.structured(value, scan_text=True), ensure_ascii=False)
     result = [{**event, "payload": {**payload, field: rewritten}}]
+    _image_activity_receipts(result, normalizer, activity)
     # Explicit Markdown in assistant prose is already rendered in place.
     inline = (
         set(re.findall(r"\]\(<?([^)>]+)>?\)", rewritten)) if kind == "assistant_text" else set()
