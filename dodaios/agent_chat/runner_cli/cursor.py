@@ -11,6 +11,7 @@ from typing import Any
 
 from dodaios.agent_chat import dodaios_harness
 from dodaios.agent_chat import runner_cli as _rc
+from dodaios.agent_chat.context_window import window_from_result
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.permissions import (
     normalize_permission,
@@ -30,6 +31,11 @@ from dodaios.agent_chat.subagent_events import (
     make_subagent_finished,
     make_subagent_started,
     parse_launch_receipt,
+)
+from dodaios.agent_chat.usage_telemetry import (
+    LiveUsageTracker,
+    normalize_usage,
+    usage_context_tokens,
 )
 
 
@@ -129,6 +135,7 @@ class _CursorState:
     """Cursor CLI ``--output-format stream-json`` print-mode stream."""
 
     turn_id: str
+    model: str = ""
     vendor_session: str | None = None
     status: str = "done"
     error: str | None = None
@@ -138,6 +145,61 @@ class _CursorState:
     tool_calls: set[str] = field(default_factory=set)
     spawn_calls: set[str] = field(default_factory=set)
     started_at: dict[str, float] = field(default_factory=dict)
+    assistant_messages: int = 0
+    usage_steps: int = 0
+    usage_tracker: LiveUsageTracker | None = None
+
+
+def _cursor_tracker(st: _CursorState) -> LiveUsageTracker:
+    if st.usage_tracker is None:
+        st.usage_tracker = LiveUsageTracker(st.turn_id, runner="cursor-cli", context_model=st.model)
+    return st.usage_tracker
+
+
+def _cursor_usage_events(
+    raw: Any, st: _CursorState, *, model_usage: Any = None, cumulative: bool = False,
+) -> list[dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return []
+    norm = normalize_usage(raw)
+    if not norm:
+        return []
+    model, window = window_from_result(model_usage, st.model, runner="cursor-cli")
+    used = usage_context_tokens(norm, explicit_total=raw.get("total_tokens"))
+    if cumulative and st.assistant_messages > 1:
+        used = 0
+    tracker = _cursor_tracker(st)
+    if cumulative:
+        ev = tracker.note_cumulative_usage(
+            norm, model=model, context_used=used or None, context_window=window,
+        )
+    else:
+        st.usage_steps += 1
+        ev = tracker.note_step_usage(
+            f"cursor-step-{st.usage_steps}", norm, model=model,
+            context_used=used or None, context_window=window,
+        )
+    st.usage.update(tracker.real_usage)
+    return [ev] if ev is not None else []
+
+
+def _cursor_message_usage(obj: dict[str, Any], st: _CursorState) -> list[dict[str, Any]]:
+    st.assistant_messages += 1
+    message = obj.get("message")
+    if not isinstance(message, dict):
+        return []
+    st.model = str(message.get("model") or st.model)
+    return _cursor_usage_events(message.get("usage"), st)
+
+
+def _cursor_result_usage(obj: dict[str, Any], st: _CursorState) -> list[dict[str, Any]]:
+    events = _cursor_usage_events(
+        obj.get("usage"), st, model_usage=obj.get("modelUsage"), cumulative=True,
+    )
+    ctx_ev = _cursor_tracker(st).finish_context_event()
+    if ctx_ev is not None:
+        events.append(ctx_ev)
+    return events
 
 
 def _cursor_message_text(message: Any) -> str:
@@ -292,6 +354,7 @@ def translate_cursor_line(obj: dict[str, Any], st: _CursorState) -> list[dict[st
             return out
         if "timestamp_ms" in obj:
             return out
+        out.extend(_cursor_message_usage(obj, st))
         text = _cursor_message_text(obj.get("message"))
         if not text.strip():
             return out
@@ -311,6 +374,7 @@ def translate_cursor_line(obj: dict[str, Any], st: _CursorState) -> list[dict[st
         return _cursor_tool_events(obj, st)
 
     if kind == "result":
+        out.extend(_cursor_result_usage(obj, st))
         if sid:
             st.vendor_session = str(sid)
         is_error = bool(obj.get("is_error")) or str(obj.get("subtype") or "") != "success"

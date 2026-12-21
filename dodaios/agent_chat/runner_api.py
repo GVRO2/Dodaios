@@ -578,6 +578,38 @@ class _ApiRound:
     transient_retries: int
 
 
+def _merge_api_delta_usage(
+    turn_id: str,
+    usage_total: dict[str, int],
+    round_usage: dict[str, int],
+    delta_usage: dict[str, Any],
+    last_context_used: int,
+    *,
+    brain_window: int | None,
+    active_model: str,
+) -> tuple[int, dict[str, Any]]:
+    from dodaios.agent_chat.usage_telemetry import (
+        is_plausible_context,
+        normalize_usage,
+        usage_context_tokens,
+    )
+
+    for key, value in delta_usage.items():
+        count = int(value or 0)
+        usage_total[key] = usage_total.get(key, 0) + count
+        round_usage[key] = round_usage.get(key, 0) + count
+    used = usage_context_tokens(
+        normalize_usage(round_usage), explicit_total=round_usage.get("total_tokens")
+    )
+    context_used = used if is_plausible_context(used, brain_window) else last_context_used
+    payload: dict[str, Any] = {"turn_id": turn_id, "usage": dict(usage_total)}
+    if context_used > 0:
+        payload["context"] = {
+            "used": context_used, "window": brain_window, "model": active_model,
+        }
+    return context_used, make_event("usage_delta", payload)
+
+
 async def _stream_api_round(
     handle: TurnHandle,
     brain: Any,
@@ -586,6 +618,7 @@ async def _stream_api_round(
     usage_total: dict[str, int],
     offline_episodes: int,
     transient_retries: int,
+    context_state: list[int | None],
 ) -> _ApiRound:
     """Retry network drops within one model round without spending round budget."""
     from dodaios.agent_chat.network_resume import recover_api_network_error
@@ -594,6 +627,7 @@ async def _stream_api_round(
         message_id = uuid.uuid4().hex
         text_parts: list[str] = []
         tool_calls: list[dict[str, Any]] = []
+        round_usage: dict[str, int] = {}
         try:
             async for delta in _stream(brain, req, handle.cancel):
                 if delta.content:
@@ -611,14 +645,12 @@ async def _stream_api_round(
                 if delta.tool_call:
                     tool_calls.append(dict(delta.tool_call))
                 if delta.usage:
-                    for key, value in delta.usage.items():
-                        usage_total[key] = usage_total.get(key, 0) + int(value or 0)
-                    await handle.emit(
-                        make_event(
-                            "usage_delta",
-                            {"turn_id": handle.turn_id, "usage": dict(usage_total)},
-                        )
+                    context_state[0], event = _merge_api_delta_usage(
+                        handle.turn_id, usage_total, round_usage, delta.usage,
+                        context_state[0] or 0, brain_window=context_state[1],
+                        active_model=str(getattr(brain, "model", "") or handle.session.model),
                     )
+                    await handle.emit(event)
             return _ApiRound(
                 message_id, text_parts, tool_calls, None, None,
                 offline_episodes, transient_retries,
@@ -675,6 +707,9 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
         )
         return
 
+    raw_window = getattr(brain, "context_window", None)
+    context_state = [0, int(raw_window) if isinstance(raw_window, int) and raw_window > 0 else None]
+
     await _maybe_emit_api_handover(handle, provider, cwd, user_text)
     messages = messages_from_events(
         handle.history, target_provider=provider, target_runner="api"
@@ -730,7 +765,8 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
                     reasoning_effort=effort or None,  # type: ignore[arg-type]
                 )
                 streamed = await _stream_api_round(
-                    handle, brain, req, provider, usage_total, offline_episodes, transient_retries
+                    handle, brain, req, provider, usage_total, offline_episodes,
+                    transient_retries, context_state,
                 )
                 offline_episodes = streamed.offline_episodes
                 transient_retries = streamed.transient_retries
@@ -852,6 +888,12 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
         status = "cancelled"
         raise
     finally:
+        if (context_state[0] or 0) > 0:
+            await handle.emit(make_event("context_usage", {
+                "turn_id": handle.turn_id, "used": context_state[0],
+                "window": context_state[1],
+                "model": str(getattr(brain, "model", "") or session.model),
+            }))
         await handle.emit(
             make_event(
                 "turn_finished",

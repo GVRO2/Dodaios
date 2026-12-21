@@ -44,6 +44,7 @@ from dodaios.agent_chat.subagent_events import (
     make_subagent_started,
     parse_launch_receipt,
 )
+from dodaios.agent_chat.usage_telemetry import LiveUsageTracker
 
 
 def codex_argv_prefix() -> list[str]:
@@ -257,6 +258,8 @@ def plan_codex(
 @dataclass(slots=True)
 class _CodexState:
     turn_id: str
+    model: str = ""
+    usage_tracker: LiveUsageTracker | None = None
     vendor_session: str | None = None
     status: str = "done"
     error: str | None = None
@@ -286,6 +289,32 @@ class _CodexState:
     #: The output of the last tool call that failed: never the turn's own
     #: words about a limit (``_Outcome.tool_error``).
     last_tool_error: str | None = None
+
+
+def _codex_tracker(st: _CodexState) -> LiveUsageTracker:
+    if st.usage_tracker is None:
+        st.usage_tracker = LiveUsageTracker(st.turn_id, runner="codex-cli", context_model=st.model)
+    return st.usage_tracker
+
+
+def _codex_usage_event(st: _CodexState) -> list[dict[str, Any]]:
+    from dodaios.agent_chat.usage_telemetry import normalize_usage
+
+    event = _codex_tracker(st).note_cumulative_usage(
+        normalize_usage(st.usage), model=st.model
+    )
+    return [event] if event is not None else []
+
+
+def _codex_message_events(
+    item_id: str, item: dict[str, Any], phase: str, st: _CodexState
+) -> list[dict[str, Any]]:
+    events = _agent_message_events(item_id, item, phase, st)
+    if phase == "completed" and item.get("text"):
+        event = _codex_tracker(st).note_stream_text(str(item["text"]))
+        if event is not None:
+            events.append(event)
+    return events
 
 
 def _codex_item_id(st: _CodexState, item: dict[str, Any]) -> str:
@@ -511,6 +540,7 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
             ):
                 if isinstance(usage.get(k), int | float):
                     st.usage[k] = int(usage[k])
+        out.extend(_codex_usage_event(st))
         # A completed turn wins over a retryable error seen on the way.
         st.status = "done"
         st.error = None
@@ -544,7 +574,7 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
     if itype in {"imageView", "image_view", "imageGeneration", "image_generation"}:
         return _image_events(item_id, item, phase, st)
     if itype == "agent_message":
-        return _agent_message_events(item_id, item, phase, st)
+        return _codex_message_events(item_id, item, phase, st)
     if itype == "reasoning":
         text = str(item.get("text") or "")
         if phase == "started":

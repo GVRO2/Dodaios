@@ -189,10 +189,12 @@ def _catalog_rows(
         d["typeahead"] = [] if plain else list(typeahead.triggers_for(runner, surface))
         d["subagent_discovery"] = supports_subagent_discovery(runner)
         from dodaios.agent_chat.context_handover import capability_for_runner
+        from dodaios.agent_chat.context_window import capability_for_runner as window_capability
         from dodaios.agent_chat.runner_cli.cloud import cloud_capability_dict
 
         d["cloud"] = cloud_capability_dict(runner) if surface == "agent" else None
         d["context_handover"] = capability_for_runner(runner)
+        d["context_window"] = window_capability(runner)
         if agents:
             d["enabled"] = prefs.enabled(row.id)
         d["hidden_models"] = list(prefs.hidden(row.id))

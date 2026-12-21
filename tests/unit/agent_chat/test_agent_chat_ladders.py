@@ -682,7 +682,7 @@ def test_translate_agy_line_builds_the_timeline():
     events: list[dict] = []
     for line in _agy_lines():
         events.extend(translate_agy_line(line, st))
-    kinds = [e["kind"] for e in events]
+    kinds = [e["kind"] for e in events if e["kind"] != "usage_delta"]
     assert kinds == [
         "text_delta",
         "text_delta",
@@ -692,6 +692,7 @@ def test_translate_agy_line_builds_the_timeline():
         "tool_call",
         "tool_result",
     ]
+    assert any(event["kind"] == "usage_delta" for event in events)
     assert events[2]["payload"]["text"] == "Let me look."
     call = events[3]["payload"]
     assert call["name"] == "run_command" and call["summary"] == "echo HELLO"

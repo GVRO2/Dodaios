@@ -51,6 +51,11 @@ from dodaios.agent_chat.subagent_events import (
     parse_launch_receipt,
 )
 from dodaios.agent_chat.turn_errors import gateway_unavailable_reason
+from dodaios.agent_chat.usage_telemetry import (
+    LiveUsageTracker,
+    is_plausible_context,
+    normalize_usage,
+)
 from dodaios.core.mcp_names import CLI_TOOL_PREFIX, TOOLS_SERVER_NAMES, cli_tool_name
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
@@ -273,6 +278,9 @@ class AcpTurn:
     #: The model picked for this turn, checked against the session's own model
     #: option where it has one. A family name ("opus") matches its members.
     model: str = ""
+    runner: str = ""
+    usage_snapshot: Callable[[], tuple[dict[str, int], int, int | None, str]] | None = None
+    usage_tracker: LiveUsageTracker | None = None
     #: Leave out HTTP tool servers the agent did not say it can use.
     supported_mcp_only: bool = False
     #: False: a silent agent is never stopped once its session is open.
@@ -603,9 +611,7 @@ class AcpTurn:
         res = result if isinstance(result, dict) else {}
         self.prompt_answered = True
         self.stop_reason = str(res.get("stopReason") or "")
-        self._take_usage(res.get("usage"))
-        if (ctx := self._context_payload()) is not None:
-            await io.emit(make_event("context_usage", {"turn_id": self.turn_id, **ctx}))
+        await self._emit_prompt_usage(res, io)
         if self._failure_reply:
             self._fail(self._failure_reply.strip())
             return
@@ -631,6 +637,29 @@ class AcpTurn:
                     },
                 )
             )
+
+    async def _emit_prompt_usage(self, res: dict[str, Any], io: AcpIO) -> None:
+        usage_ev = self._take_usage(res.get("usage"), from_prompt_result=True)
+        if usage_ev is not None:
+            await io.emit(usage_ev)
+        if self.usage_snapshot is not None:
+            try:
+                gw_usage, ctx_used, ctx_win, gw_model = self.usage_snapshot()
+            except Exception:  # broad-except: telemetry must not abort a turn
+                log.debug("acp: gateway usage snapshot failed", exc_info=True)
+            else:
+                self.usage.update(gw_usage)
+                ev = self._tracker().note_cumulative_usage(
+                    gw_usage, model=gw_model or self.model,
+                    context_used=ctx_used or None, context_window=ctx_win,
+                )
+                if ev is not None:
+                    await io.emit(ev)
+        tracker = self._tracker()
+        if not tracker.prefer_watcher_context:
+            ctx_ev = tracker.finish_context_event()
+            if ctx_ev is not None:
+                await io.emit(ctx_ev)
 
     # ------------------------------------------------------- session settings
 
@@ -859,13 +888,9 @@ class AcpTurn:
             await self._on_mode(update, io)
             return
         if kind == "usage_update":
-            self._take_usage(update)
-            ctx = self._context_payload()
-            if self.usage or ctx is not None:
-                payload: dict[str, Any] = {"turn_id": self.turn_id, "usage": dict(self.usage)}
-                if ctx is not None:
-                    payload["context"] = ctx
-                await io.emit(make_event("usage_delta", payload))
+            ev = self._take_usage(update)
+            if ev is not None:
+                await io.emit(ev)
             return
         if kind == "plan":
             await self._on_todo_list(update, io)
@@ -1135,56 +1160,76 @@ class AcpTurn:
         if not self.context_model and self.model:
             self.context_model = self.model
 
-    def _context_payload(self) -> dict[str, Any] | None:
-        if self.context_used <= 0:
-            return None
-        from dodaios.agent_chat.context_window import reading as context_reading
-        from dodaios.agent_chat.context_window import resolved_window
+    def _tracker(self) -> LiveUsageTracker:
+        if self.usage_tracker is None:
+            self.usage_tracker = LiveUsageTracker(
+                self.turn_id, runner=self.runner,
+                context_window=self.context_window,
+                context_model=self.context_model or self.model,
+            )
+        return self.usage_tracker
 
-        model = self.context_model or self.model
-        return context_reading(
-            self.context_used, model, self.context_window or resolved_window(model)
-        )
-
-    def _take_usage(self, raw: Any) -> None:
+    def _take_usage(
+        self, raw: Any, *, from_prompt_result: bool = False
+    ) -> dict[str, Any] | None:
         """Read ACP usage (``usage_update`` or the prompt response's ``usage``)."""
         if not isinstance(raw, dict):
-            return
+            return None
+        source = raw.get("usage") if isinstance(raw.get("usage"), dict) else raw
+        norm = normalize_usage(source)
+        self._record_usage_fields(source, norm)
+        model = str(raw.get("model") or self.context_model or self.model or "").strip()
+        self._record_context_meta(raw, model, from_prompt_result=from_prompt_result)
+        tracker = self._tracker()
+        model = self.context_model or self.model
+        if norm:
+            return tracker.note_cumulative_usage(
+                norm, model=model, context_used=self.context_used or None,
+                context_window=self.context_window,
+            )
+        if self.context_used:
+            return tracker.note_context(self.context_used, self.context_window, model)
+        return None
+
+    def _record_usage_fields(self, source: dict[str, Any], norm: dict[str, int]) -> None:
         for theirs, ours in (
             ("inputTokens", "input_tokens"),
             ("outputTokens", "output_tokens"),
-            ("cachedReadTokens", "cached_input_tokens"),
+            ("cachedReadTokens", "cache_read_input_tokens"),
             ("cachedWriteTokens", "cache_write_input_tokens"),
             ("thoughtTokens", "reasoning_output_tokens"),
         ):
-            value = raw.get(theirs)
+            value = source.get(theirs)
             if isinstance(value, int | float):
                 self.usage[ours] = int(value)
-        model = str(raw.get("model") or self.context_model or self.model or "").strip()
+        aliases = {
+            "cache_creation_input_tokens": "cache_write_input_tokens",
+            "thinking_tokens": "reasoning_output_tokens",
+        }
+        for key, value in norm.items():
+            if key not in self.usage and aliases.get(key) not in self.usage:
+                self.usage[key] = value
+
+    def _record_context_meta(
+        self, raw: dict[str, Any], model: str, *, from_prompt_result: bool
+    ) -> None:
         if model:
             self.context_model = model
-        for size_key in ("size", "contextWindow", "context_window", "maxContextTokens"):
-            size = raw.get(size_key)
-            if isinstance(size, int | float) and size > 0:
-                self.context_window = int(size)
-                if model:
-                    from dodaios.agent_chat.context_window import learn_window
+        if not from_prompt_result:
+            for size_key in ("size", "contextWindow", "context_window", "maxContextTokens"):
+                size = raw.get(size_key)
+                if isinstance(size, int | float) and size > 0:
+                    self.context_window = int(size)
+                    if model:
+                        from dodaios.agent_chat.context_window import learn_window
 
-                    learn_window(model, int(size))
-                break
-        used = raw.get("used")
-        if isinstance(used, int | float) and used > 0:
+                        learn_window(model, int(size))
+                    break
+        used = raw.get("used") if not from_prompt_result else None
+        if isinstance(used, int | float) and is_plausible_context(
+            int(used), self.context_window
+        ):
             self.context_used = int(used)
-        elif self.usage:
-            # ACP agents report cachedReadTokens as a subset of inputTokens
-            # (measured on Devin); taking max avoids double-counting cached tokens.
-            prompt_tokens = max(
-                int(self.usage.get("input_tokens") or 0),
-                int(self.usage.get("cached_input_tokens") or 0),
-            )
-            total = prompt_tokens + int(self.usage.get("output_tokens") or 0)
-            if total > 0:
-                self.context_used = total
         cost = raw.get("cost")
         if isinstance(cost, dict):
             amount = cost.get("amount")

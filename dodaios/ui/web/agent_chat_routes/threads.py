@@ -384,6 +384,28 @@ async def list_subagents(
     return {"agents": agents}
 
 
+async def _recorded_context(
+    store: Any, session: Any, session_id: str, runner: str, vendor: str
+) -> dict[str, Any] | None:
+    from dodaios.agent_chat import context_window
+
+    recorded = await asyncio.to_thread(
+        context_window.read_recorded_for_runner,
+        runner,
+        vendor,
+        account_id=session.account_id,
+        model=session.model,
+    )
+    if recorded is None:
+        recorded = await asyncio.to_thread(
+            context_window.read_latest_event,
+            store,
+            session_id,
+            fallback_model=session.model,
+        )
+    return recorded
+
+
 @router.get(
     "/sessions/{session_id}/context",
     summary="How full the thread's context window is, and what fills it",
@@ -394,13 +416,7 @@ async def get_context_window(
     request: Request,
     detail: bool = Query(False, description="Also ask the CLI what fills the window."),
 ) -> dict[str, Any]:
-    """A Claude Code thread's context window, for the ring under its composer.
-
-    ``reading`` is the last answer's count from the CLI's own session file
-    (the live count arrives with the thread's events); ``breakdown`` is
-    Claude Code's ``/context`` report, run on an unsaved fork of the session
-    when ``detail`` is set. Every other CLI answers ``supported: false``.
-    """
+    """A coding thread's latest context reading and optional category breakdown."""
     from dodaios.agent_chat import context_window
     from dodaios.agent_chat.thread_sessions import split_fork
 
@@ -409,41 +425,34 @@ async def get_context_window(
     if session is None:
         raise HTTPException(status_code=404, detail="session not found")
     runner = _r.resolve_runner(session.provider, surface=session.surface, runtime=session.runtime)
-    if not context_window.supports_context_window(runner) or session.computer_id:
-        return {"supported": False, "supports_breakdown": False, "reading": None, "breakdown": None}
-    has_breakdown = context_window.supports_context_breakdown(runner)
-    if not has_breakdown:
-        recorded = await asyncio.to_thread(
-            context_window.read_latest_event,
-            svc.store,
-            session_id,
-            fallback_model=session.model,
-        )
+    cap = context_window.capability_for_runner(runner)
+    if not cap["supported"] or session.computer_id:
         return {
-            "supported": True,
-            "supports_breakdown": False,
-            "reading": recorded,
-            "breakdown": None,
+            "supported": False, "breakdown_supported": False,
+            "reading": None, "breakdown": None,
         }
     resume_id, fork_source = split_fork(session.vendor_session)
     vendor = resume_id or fork_source or ""
-    found = await asyncio.to_thread(context_window.find_session_file, vendor, session.account_id)
-    recorded = await asyncio.to_thread(context_window.read_recorded, found[0]) if found else None
+    recorded = await _recorded_context(svc.store, session, session_id, runner, vendor)
     breakdown = None
-    if found and (detail or (recorded is not None and not recorded.get("window"))):
-        breakdown = await context_window.probe_breakdown(
-            vendor_session=session.vendor_session or "",
-            cwd=session.cwd,
-            model=(recorded or {}).get("model") or session.model,
-            account_id=session.account_id,
+    if cap["breakdown"] and vendor and (detail or (recorded and not recorded.get("window"))):
+        found = await asyncio.to_thread(
+            context_window.find_session_file, vendor, session.account_id
         )
-        if recorded is not None and not recorded.get("window"):
-            recorded["window"] = context_window.known_window(recorded["model"]) or (
-                breakdown.window if breakdown else None
+        if found:
+            breakdown = await context_window.probe_breakdown(
+                vendor_session=session.vendor_session or "",
+                cwd=session.cwd,
+                model=(recorded or {}).get("model") or session.model,
+                account_id=session.account_id,
             )
+            if recorded is not None and not recorded.get("window"):
+                recorded["window"] = context_window.known_window(recorded["model"]) or (
+                    breakdown.window if breakdown else None
+                )
     return {
         "supported": True,
-        "supports_breakdown": True,
+        "breakdown_supported": bool(cap["breakdown"]),
         "reading": recorded,
         "breakdown": breakdown.to_dict() if breakdown and detail else None,
     }

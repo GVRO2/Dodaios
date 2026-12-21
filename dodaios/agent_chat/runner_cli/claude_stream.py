@@ -43,6 +43,7 @@ _CLAUDE_USAGE_KEYS: Final[tuple[str, ...]] = (
 @dataclass(slots=True)
 class _ClaudeState:
     turn_id: str
+    runner: str = ""
     vendor_session: str | None = None
     current_message_id: str | None = None
     text_acc: dict[str, str] = field(default_factory=dict)
@@ -1120,7 +1121,9 @@ def translate_claude_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[st
             st.cost_usd = float(cost)
         if st.context_used:
             # Once per answer, stored: a reopened thread shows its ring at once.
-            model, window = window_from_result(obj.get("modelUsage"), st.context_model)
+            model, window = window_from_result(
+                obj.get("modelUsage"), st.context_model, runner=st.runner
+            )
             out.append(
                 make_event(
                     "context_usage",

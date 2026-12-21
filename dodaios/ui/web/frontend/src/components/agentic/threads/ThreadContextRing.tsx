@@ -22,7 +22,7 @@ export interface ContextBreakdown {
 export interface ContextAnswer {
   supported: boolean;
   /** False for runners that publish live/recorded totals without `/context` categories. */
-  supports_breakdown?: boolean;
+  breakdown_supported?: boolean;
   reading: ContextReading | null;
   breakdown: ContextBreakdown | null;
 }
@@ -130,7 +130,7 @@ export function ThreadContextRing({ sessionId, live, running, className }: {
       .then((answer) => {
         if (controller.signal.aborted) return;
         setRecorded(answer?.reading ?? null);
-        if (answer?.supports_breakdown === false) setSupportsBreakdown(false);
+        if (answer?.breakdown_supported === false) setSupportsBreakdown(false);
       })
       .catch((error) => { if (!controller.signal.aborted) console.debug("context reading unavailable", error); });
     return () => controller.abort();
@@ -145,7 +145,7 @@ export function ThreadContextRing({ sessionId, live, running, className }: {
     fetchContextWindow(sessionId, true, controller.signal)
       .then((answer) => {
         if (controller.signal.aborted) return;
-        if (answer?.supports_breakdown === false) {
+        if (answer?.breakdown_supported === false) {
           setSupportsBreakdown(false);
           setBreakdown(null);
           setFailed(false);

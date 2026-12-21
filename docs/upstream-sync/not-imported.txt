@@ -1,7 +1,6 @@
 # Files upstream added between merge base 231d7adab and 69d0640f47 that this fork does not carry.
 # Port by feature, not by file, and delete a line once its feature lands.
 dodaios/agent_chat/cloud_sync.py
-dodaios/agent_chat/context_window_readers.py
 dodaios/agent_chat/draft_cards.py
 dodaios/agent_chat/fast_ack.py
 dodaios/agent_chat/handoff.py
@@ -26,8 +25,6 @@ dodaios/agent_chat/store_search.py
 dodaios/agent_chat/store_selection.py
 dodaios/agent_chat/thread_loop.py
 dodaios/agent_chat/turn_host_mcp_proxy.py
-dodaios/agent_chat/usage_telemetry.py
-dodaios/agent_chat/usage_watch.py
 dodaios/agent_chat/voice_chat_cards.py
 dodaios/agent_chat/voice_continuation.py
 dodaios/agentic_ide/default_selection.py
@@ -208,7 +205,6 @@ tests/unit/agent_chat/test_cloud_desktop_resume.py
 tests/unit/agent_chat/test_cloud_handover.py
 tests/unit/agent_chat/test_cloud_sync.py
 tests/unit/agent_chat/test_codex_and_cloud_native_titles.py
-tests/unit/agent_chat/test_coding_agent_telemetry_parity.py
 tests/unit/agent_chat/test_draft_cards.py
 tests/unit/agent_chat/test_factory_stream.py
 tests/unit/agent_chat/test_fast_ack.py
