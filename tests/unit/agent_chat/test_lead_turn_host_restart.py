@@ -1167,7 +1167,13 @@ def test_use_mcp_base_overrides_every_runner_mcp_config(monkeypatch: pytest.Monk
             expected = "http://127.0.0.1:59999/api/control/mcp/"
             assert dodaios_harness.endpoint() == expected
             claude_cfg = json.loads(dodaios_harness.mcp_config_json("lead-1") or "{}")
-            assert claude_cfg["mcpServers"]["dodaios"]["url"] == expected
+            claude_entry = claude_cfg["mcpServers"]["dodaios"]
+            assert claude_entry["type"] == "stdio"
+            assert "--url" in claude_entry["args"] and expected in claude_entry["args"]
+            claude_remote = json.loads(
+                dodaios_harness.mcp_config_json("lead-1", remote=True) or "{}"
+            )
+            assert claude_remote["mcpServers"]["dodaios"]["url"] == expected
             assert any(expected in arg for arg in dodaios_harness.codex_config_args("lead-1"))
             agy_entry = dodaios_harness.agy_mcp_server_entry("lead-1")
             assert agy_entry is not None and agy_entry["serverUrl"] == expected

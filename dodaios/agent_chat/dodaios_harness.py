@@ -476,7 +476,7 @@ def control_key() -> str | None:
     return ck.get_control_key()
 
 
-def mcp_config_json(session_id: str | None = None) -> str | None:
+def mcp_config_json(session_id: str | None = None, *, remote: bool = False) -> str | None:
     """The Claude-shaped ``mcpServers`` config, or ``None`` when unavailable.
 
     ``None`` whenever anything is missing — the web server has not bound yet,
@@ -484,18 +484,46 @@ def mcp_config_json(session_id: str | None = None) -> str | None:
     spawns the CLI exactly as before instead of handing it a config that would
     fail to connect and cost the turn a confusing error. With ``session_id``
     the config also carries the chat's session header (see ``HEADER_NAME``).
+
+    Local sessions default to the stdlib ``stdio`` bridge
+    (:mod:`dodaios.mcp.stdio_bridge`) so Claude Code bypasses local HTTP
+    interceptors and Bun ``fetch()`` framing errors on loopback responses.
+    Remote planning sets ``remote=True`` to emit the direct HTTP entry.
     """
     try:
         url = endpoint()
         if not url or not control_key():
             return None
+        span = _turn_span(session_id) if session_id else ""
+        if not remote:
+            from dodaios.mcp.stdio_bridge import bridge_command
+
+            try:
+                command, args = bridge_command(url, session_id=session_id, span_id=span or None)
+            except ValueError as exc:
+                log.debug("agent chat: falling back to direct HTTP MCP config (%s)", exc)
+            else:
+                return json.dumps(
+                    {
+                        "mcpServers": {
+                            _SERVER_NAME: {
+                                "type": "stdio",
+                                "command": command,
+                                "args": args,
+                                # Expanded by the CLI from the child env — see KEY_ENV_VAR.
+                                "env": {KEY_ENV_VAR: f"${{{KEY_ENV_VAR}}}"},
+                            }
+                        }
+                    },
+                    ensure_ascii=False,
+                )
         headers: dict[str, str] = {
             # Expanded by the CLI from the child env — see KEY_ENV_VAR.
             "Authorization": f"Bearer ${{{KEY_ENV_VAR}}}",
         }
         if session_id:
             headers[HEADER_NAME] = session_id
-            if span := _turn_span(session_id):
+            if span:
                 headers[SPAN_HEADER_NAME] = span
         return json.dumps(
             {"mcpServers": {_SERVER_NAME: {"type": "http", "url": url, "headers": headers}}},

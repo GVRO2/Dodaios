@@ -25,10 +25,16 @@ open a socket and start driving somebody's team.
 
 Note the trailing slash on both tools URLs. Without it Starlette answers a
 redirect that MCP clients do not follow. The original URL remains available
-to existing clients. Spawned chats use `/api/control/assistant-tools/` because
-a local HTTP interceptor was observed rewriting the response framing only on
-`/api/control/mcp/` (2026-12-14). The agents URL needs no slash because it is a
-path inside the original mount.
+to existing clients. Spawned chats use `/api/control/assistant-tools/` because a local HTTP
+interceptor was observed rewriting the response framing only on
+`/api/control/mcp/` (2026-12-14). Local Claude Code sessions additionally run
+through the stdlib `stdio` bridge (`dodaios/mcp/stdio_bridge.py`), which omits
+the `MCP-Protocol-Version` header on loopback POSTs: on Windows hosts with
+local HTTP inspection (2026-12-21), that header caused `Content-Length` to be
+replaced with a bogus `Transfer-Encoding: chunked` header over an unchunked
+JSON body, breaking `tools/list` in both Bun `fetch()` and Python
+`http.client`. Remote planning and other CLIs keep direct HTTP. The agents URL
+needs no slash because it is a path inside the original mount.
 
 The original tools URL and the agents URL share one Starlette mount and dispatch
 on the rest of the path. This is
