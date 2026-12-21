@@ -16,6 +16,7 @@ from dodaios.agent_chat.runner_api import TurnHandle
 from dodaios.agent_chat.store import (
     AgentChatSession,
 )
+from dodaios.core.home_lights_config import LightCommand
 from dodaios.society.delivery import IncomingMessage
 
 if TYPE_CHECKING:
@@ -78,6 +79,7 @@ class _SendState:
     allow_paid_fallback: bool = False
     # The seat the subscription probe picked; written once, by the seat phase.
     selected_runner: str | None = None
+    light_command: LightCommand | None = None
     # The reservation: written once, by the reservation phase, never rebound afterwards.
     turn_id: str = field(init=False)
     cancel: asyncio.Event = field(init=False)
@@ -338,6 +340,13 @@ class SendMixin(_HostBase):
         )
         if done:
             return True
+        st.light_command = self._send_match_light(st)
+        if st.light_command is not None:
+            st.selected_runner = "home-light"
+            if st.session.surface == "society":
+                st.session = await self.bind_society_session(st.session_id)
+            await self._send_check_idle(st)
+            return False
         if st.session.surface == "agent":
             from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
 
@@ -360,6 +369,20 @@ class SendMixin(_HostBase):
         self._send_refuse_command_text(st)
         await self._send_check_idle(st)
         return False
+
+    def _send_match_light(self, st: _SendState) -> LightCommand | None:
+        from dodaios.society.delivery import incoming_context
+
+        if (
+            not st.direct_user or st.incoming is not None or incoming_context.get() is not None
+            or st.author is not None or st.control_owned or st.control_runner is not None
+            or st.routine_run or st.native_goal or st.read_only or st.background_result
+            or st.attachments or st.tool_choices or st.display_text is not None
+            or st.session.permission_mode in ("plan", "read-only")
+            or st.session.surface not in ("agent", "jarvis", "society")
+        ):
+            return None
+        return self._home_lights.match(st.text)
 
     async def _send_pick_seat(self, st: _SendState) -> None:
         """The Dodaios chat's subscription seat, when its saved pick has one."""
@@ -476,10 +499,11 @@ class SendMixin(_HostBase):
             if self.is_running(session_id):
                 raise _s.SessionBusy(session_id)
             self._send_base_prompt(st)
-            await self._send_expand_requests(st)
-            await self._send_attach_pictures(st)
-            await self._send_screen_reference(st)
-            await self._send_resolve_tools(st)
+            if st.light_command is None:
+                await self._send_expand_requests(st)
+                await self._send_attach_pictures(st)
+                await self._send_screen_reference(st)
+                await self._send_resolve_tools(st)
 
             # Roster state can change while a control message or an internal
             # delivery is being recorded. Rebind after those awaits, then reserve
@@ -816,6 +840,10 @@ class SendMixin(_HostBase):
         st.set_chat_read_only = set_chat_read_only
         set_chat_read_only(st.session_id, st.session.permission_mode in ("plan", "read-only"))
 
+        if st.light_command is not None:
+            st.history = await asyncio.to_thread(self.store.list_events, st.session_id, tail=20)
+            return
+
         st.history_start = (
             st.kit.history_start(st.session) if st.kit.history_start is not None else 0
         )
@@ -885,7 +913,8 @@ class SendMixin(_HostBase):
         """Store the message (or its delivery) and announce that the turn started."""
         session_id = st.session_id
         st.runner = st.selected_runner or _s.session_runner(st.session)
-        await self._enforce_paid_fallback_guard(st)
+        if st.light_command is None:
+            await self._enforce_paid_fallback_guard(st)
         st.channel_style = ""
         if st.session.surface == "jarvis" and st.direct_user and st.incoming is None and st.text:
             st.prompt, st.display_text, st.channel_style = _with_phone_style(
@@ -971,6 +1000,11 @@ class SendMixin(_HostBase):
 
     async def _send_lead_and_language(self, st: _SendState) -> None:
         """The lead's turn contract and the reply language of this turn."""
+        if st.light_command is not None:
+            from dodaios.agent_chat.lead_turn_contract import resolve_language
+
+            st.output_language = resolve_language(st.text, st.history, st.output_language or "auto")
+            return
         st.bus = self._bus()
         # The lead's one turn contract, whatever seat runs it
         # (lead_turn_contract): the reply language comes from the one
@@ -1086,7 +1120,9 @@ class SendMixin(_HostBase):
             model=st.session.model,
             runner=st.selected_runner or "",
         )
-        completion = self._send_turn_completion(st, origin)
+        completion = (
+            None if st.light_command is not None else self._send_turn_completion(st, origin)
+        )
         run_handle = (
             _s.replace(st.handle, emit=completion.emit, request_approval=completion.ask)
             if completion is not None
@@ -1097,7 +1133,10 @@ class SendMixin(_HostBase):
             await self._send_attempt(st, active_handle, run_prompt)
 
         try:
-            await self._send_turn_loop(st, origin, completion, run_handle, run_attempt)
+            if st.light_command is not None:
+                await self._home_lights.run(run_handle, st.text, st.light_command)
+            else:
+                await self._send_turn_loop(st, origin, completion, run_handle, run_attempt)
         except asyncio.CancelledError:
             if st.run.detached:
                 # The CLI keeps working in the turn host; the next app
@@ -1423,8 +1462,9 @@ class SendMixin(_HostBase):
             bool(stored_session and stored_session.permission_mode in ("plan", "read-only")),
         )
         _s.current_chat_turn.reset(origin_token)
-        await self._send_report_completion(st, origin)
-        if st.session.surface == "jarvis" and not st.run.detached:
+        if st.light_command is None:
+            await self._send_report_completion(st, origin)
+        if st.session.surface == "jarvis" and not st.run.detached and st.light_command is None:
             # The summary of a long conversation is written now, in the
             # background, so the next turn does not wait for it.
             _s.lead_compaction.schedule_after_turn(self, st.session)
@@ -1436,6 +1476,7 @@ class SendMixin(_HostBase):
         self._cancel_questions(session_id)
         if (
             st.kit.turn_prompts
+            and st.light_command is None
             and origin.direct_user
             and st.control_runner is None
             and not st.native_goal

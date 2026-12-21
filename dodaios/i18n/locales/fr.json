@@ -1,4 +1,14 @@
 {
+  "home_lights": {
+    "on": "Lumière allumée.",
+    "off": "Lumière éteinte.",
+    "accepted": "Commande acceptée ; l’état de la lumière n’a pas été confirmé.",
+    "failed": "Impossible de contrôler la lumière. Vérifiez la connexion à Home Assistant dans Plugins.",
+    "timeout": "Home Assistant n’a pas répondu à temps. La lumière a peut-être changé ; la commande n’a pas été répétée.",
+    "not_connected": "Connectez Home Assistant dans Plugins pour utiliser les raccourcis d’éclairage.",
+    "blocked": "Le raccourci d’éclairage n’est plus autorisé. Vérifiez ses paramètres et les autorisations du chat.",
+    "unconfirmed": "Home Assistant n’a pas confirmé l’état demandé pour la lumière."
+  },
   "google_voice": {
     "sign_in": "Reconnecte-toi à ton compte Google personnel dans Antigravity, puis réessaie.",
     "plan_required": "Ce compte n'a pas d'abonnement Google AI personnel éligible.",

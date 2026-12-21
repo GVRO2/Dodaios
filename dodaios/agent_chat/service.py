@@ -692,8 +692,13 @@ class AgentChatService(
         assistant_name: Callable[[], str] | None = None,
         default_cwd: Callable[[], str] | None = None,
         bus: Callable[[], Any | None] | None = None,
+        home_lights: Callable[[], Any] | None = None,
     ) -> None:
         self.store = store
+        from dodaios.agent_chat.home_lights import HomeLightShortcuts
+        from dodaios.core.home_lights_config import HomeLightsConfig
+
+        self._home_lights = HomeLightShortcuts(home_lights or HomeLightsConfig)
         self._assistant_name = assistant_name or (lambda: DEFAULT_ASSISTANT_NAME)
         self._default_cwd = default_cwd or (lambda: str(Path.home()))
         # The app bus, resolved late (the server builds this service before

@@ -120,6 +120,11 @@ def _default_connection() -> tuple[str | None, str | None]:
     return tokens.extra.get("instance_url"), tokens.access
 
 
+def default_connection() -> tuple[str | None, str | None]:
+    """Return ``(base_url, token)`` for the connected Home Assistant."""
+    return _default_connection()
+
+
 def _summarize(state: dict[str, Any]) -> dict[str, Any]:
     """Reduce a raw entity state to what is worth reading aloud."""
     attrs = state.get("attributes") or {}
@@ -255,6 +260,10 @@ class HomeAssistantRestTool:
         self._connection = connection_provider or _default_connection
         self._pool = HttpClientPool(transport=transport)
         self._ws = HomeAssistantWebSocket(connect=ws_connect)
+
+    async def aclose(self) -> None:
+        """Close the pooled HTTP client."""
+        await self._pool.aclose()
 
     # -- internal helpers ---------------------------------------------------
 

@@ -1,4 +1,14 @@
 {
+  "home_lights": {
+    "on": "照明をつけました。",
+    "off": "照明を消しました。",
+    "accepted": "コマンドは受け付けられましたが、照明の状態は確認できませんでした。",
+    "failed": "照明を操作できませんでした。プラグインで Home Assistant の接続を確認してください。",
+    "timeout": "Home Assistant が時間内に応答しませんでした。照明の状態が変わった可能性があります。コマンドは再送信していません。",
+    "not_connected": "照明のショートカットを使うには、プラグインで Home Assistant に接続してください。",
+    "blocked": "照明のショートカットは許可されていません。設定とチャットの権限を確認してください。",
+    "unconfirmed": "Home Assistant は指定された照明の状態を確認できませんでした。"
+  },
   "google_voice": {
     "sign_in": "Antigravity で個人の Google アカウントに再度サインインしてから、もう一度お試しください。",
     "plan_required": "このアカウントには対象となる個人向け Google AI サブスクリプションがありません。",

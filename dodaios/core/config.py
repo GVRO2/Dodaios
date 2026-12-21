@@ -32,10 +32,12 @@ from .branding import KEYRING_SERVICE_NAME, LEGACY_KEYRING_SERVICE_NAMES
 from .coding_thread_config import CodingThreadConfig
 from .env_prefix import accepted_names
 from .google_auth_config import GoogleAuthConfig
+from .home_lights_config import HomeLightsConfig
 from .identity_boot import resolve_config_file
 from .instance import current_instance, data_dir_source, resolve_data_dir
 from .live_config import LiveConfig
 from .marketplace_config import MarketplaceConfig
+from .ntfy_config import NtfyConfig
 from .pet_defaults import DEFAULT_PET_ID
 from .protocols import RiskTier
 
@@ -2901,14 +2903,6 @@ class BriefsConfig(BaseModel):
     record: bool = True
 
 
-class NtfyConfig(BaseModel):
-    """``[ntfy]`` — opt-in push notifications for long-running turns."""
-
-    enabled: bool = False
-    topic_url: str = ""
-    min_duration_s: float = 30.0
-
-
 class JarvisConfig(BaseModel):
     """Root config model."""
 
@@ -2932,6 +2926,7 @@ class JarvisConfig(BaseModel):
     rsi: RsiConfig = Field(default_factory=RsiConfig)
     briefs: BriefsConfig = Field(default_factory=BriefsConfig)
     ntfy: NtfyConfig = Field(default_factory=NtfyConfig)
+    home_lights: HomeLightsConfig = Field(default_factory=HomeLightsConfig)
     safety: SafetyConfig = Field(default_factory=SafetyConfig)
     skills: SkillsConfig = Field(default_factory=SkillsConfig)
     harness: HarnessConfig = Field(default_factory=HarnessConfig)
