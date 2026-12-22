@@ -654,11 +654,13 @@ class RestoreMixin(_HostBase):
                 for key in [k for k in self._unanswered if k[:2] == (session_id, turn_id)]:
                     self._unanswered.pop(key, None)
                 self._cancel_questions(session_id)
-                if finished and kit.turn_prompts:
-                    try:
-                        await self._open_turn_prompts(session_id, turn_id, runner)
-                    except Exception:  # noqa: BLE001 — a missing card leaves the reply readable
-                        _s.log.exception("agent chat: end-of-turn card failed for %s", turn_id)
+                if finished:
+                    if kit.turn_prompts:
+                        try:
+                            await self._open_turn_prompts(session_id, turn_id, runner)
+                        except Exception:  # noqa: BLE001 — missing card, reply stays readable
+                            _s.log.exception("agent chat: end-of-turn card failed for %s", turn_id)
+                    await self._open_end_of_turn_drafts(session_id, turn_id)
 
         run.task = asyncio.create_task(_carry_on(), name=task_name)
         run.ready.set()

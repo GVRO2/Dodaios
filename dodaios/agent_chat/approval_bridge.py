@@ -255,11 +255,14 @@ class ChatApprovalBridge:
             decision = "deny"
         # Our own answer below must not read as "settled elsewhere".
         self._forget(event.trace_id, asyncio.current_task())
-        if decision in ("allow", "allow_always"):
-            if args != before:
-                # The person edited the call on the card: the executor runs their
-                # version, after checking it through its own gate again.
-                approval_amendments.put(event.trace_id, args, _changed(before, args))
+        if decision in ("allow", "allow_always", "save_draft"):
+            if args != before or decision == "save_draft":
+                # The person edited the call (or chose Save as draft) on the
+                # card: the executor runs their version after checking it again.
+                diff = _changed(before, args)
+                if decision == "save_draft":
+                    diff["_saved_as_draft"] = {"before": "send", "after": "draft"}
+                approval_amendments.put(event.trace_id, args, diff)
             if (
                 decision == "allow_always"
                 and not _requires_fixed_human(event.tool_name, args)
