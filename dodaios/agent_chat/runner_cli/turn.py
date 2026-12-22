@@ -558,6 +558,7 @@ async def _apply_provider_failover(
                 model=decision.to_model,
                 reason=decision.reason,
                 publish_event=None,
+                active_turn_id="" if getattr(handle, "continuation", False) else handle.turn_id,
             )
             carried = switched.carried_messages
             pending_handover = switched.pending_handover
