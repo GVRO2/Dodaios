@@ -29,6 +29,7 @@ resolution can tie two fast appends.
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import sqlite3
@@ -55,6 +56,8 @@ from dodaios.agent_chat.permissions import PLAN_MODES as _PLAN_MODES
 from dodaios.agent_chat.remote_turns_store import REMOTE_TURNS_SCHEMA, RemoteTurnsStoreMixin
 from dodaios.agent_chat.retention import RetentionStoreMixin
 from dodaios.agent_chat.store_blob import BlobStoreMixin
+from dodaios.agent_chat.store_selection import ChatSelection as ChatSelection
+from dodaios.agent_chat.store_selection import SelectionMixin
 from dodaios.agent_chat.store_thread_prs import ThreadPrsMixin
 from dodaios.agent_chat.store_voice import VoiceStoreMixin
 from dodaios.agent_chat.topics_store import TOPICS_SCHEMA, TopicsStoreMixin
@@ -88,7 +91,9 @@ CREATE TABLE IF NOT EXISTS agent_chat_sessions (
     cloud_branch     TEXT NOT NULL DEFAULT '',
     pending_move     TEXT NOT NULL DEFAULT '',
     conversation_on  TEXT NOT NULL DEFAULT '',
-    cli_title        TEXT NOT NULL DEFAULT ''
+    cli_title        TEXT NOT NULL DEFAULT '',
+    forked_from      TEXT NOT NULL DEFAULT '',
+    pending_handover TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS agent_chat_events (
     session_id  TEXT NOT NULL,
@@ -269,19 +274,6 @@ SURFACES: Final[tuple[str, ...]] = ("jarvis", "agent", "local-models", "society"
 DEFAULT_SURFACE: Final[str] = "agent"
 
 
-@dataclass(frozen=True, slots=True)
-class ChatSelection:
-    """The last explicit Jarvis chat pick, independent of viewed history or voice."""
-
-    provider: str
-    model: str = ""
-    effort: str = ""
-    account_id: str = ""
-
-    def to_dict(self) -> dict[str, str]:
-        return asdict(self)
-
-
 @dataclass(slots=True)
 class AgentChatSession:
     session_id: str
@@ -337,6 +329,8 @@ class AgentChatSession:
     #: Where the CLI conversation file still lives after a move; empty = already here.
     conversation_on: str = ""
     cli_title: str = ""
+    forked_from: str = ""
+    pending_handover: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -369,6 +363,7 @@ def _snippet(text: str, needle: str) -> str:
 
 
 class AgentChatStore(
+    SelectionMixin,
     BlobStoreMixin,
     ThreadPrsMixin,
     DevinStoreMixin,
@@ -389,6 +384,7 @@ class AgentChatStore(
         # The thread search's caseless match (``search_sessions``).
         self._conn.create_function("dodaios_fold", 1, _fold, deterministic=True)
         self._lock = threading.Lock()
+        self._selection_order = itertools.count(1)
         self.blobs = (
             None
             if self._path == ":memory:"
@@ -509,6 +505,11 @@ class AgentChatStore(
             self._conn.execute(
                 "ALTER TABLE agent_chat_sessions ADD COLUMN cli_title TEXT NOT NULL DEFAULT ''"
             )
+        for col in ("forked_from", "pending_handover"):
+            if col not in have:
+                self._conn.execute(
+                    f"ALTER TABLE agent_chat_sessions ADD COLUMN {col} TEXT NOT NULL DEFAULT ''"  # noqa: S608 — fixed allow-list above
+                )
         pr_cols = {r["name"] for r in self._conn.execute(
             "PRAGMA table_info(agent_chat_pending_resumes)").fetchall()}
         if pr_cols and "retry_state" not in pr_cols:
@@ -526,44 +527,6 @@ class AgentChatStore(
         self._voice.close()
         with self._lock:
             self._conn.close()
-
-    def chat_selection(self) -> ChatSelection | None:
-        with self._lock:
-            row = self._conn.execute("SELECT * FROM jarvis_chat_selection WHERE id = 1").fetchone()
-            if row is None:
-                # Upgrade installs whose last choice exists only in chat history.
-                # Agent replies and automatic control turns must not win recency.
-                history = self._conn.execute(
-                    "SELECT s.provider, s.model, s.effort, s.account_id, e.payload "
-                    "FROM agent_chat_sessions s JOIN agent_chat_events e USING (session_id) "
-                    "WHERE s.surface = 'jarvis' AND e.kind = 'user_message' "
-                    "ORDER BY e.ts_ms DESC, e.seq DESC"
-                )
-                for previous in history:
-                    if (
-                        previous["provider"]
-                        and json.loads(previous["payload"]).get("origin") != "control"
-                    ):
-                        row = previous
-                        break
-        if row is None:
-            return None
-        return ChatSelection(
-            **{key: row[key] for key in ("provider", "model", "effort", "account_id")}
-        )
-
-    def save_chat_selection(self, selection: ChatSelection) -> None:
-        if not selection.provider.strip():
-            raise ValueError("A chat selection needs a provider")
-        with self._lock:
-            self._conn.execute(
-                "INSERT INTO jarvis_chat_selection (id, provider, model, effort, account_id) "
-                "VALUES (1, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
-                "provider=excluded.provider, model=excluded.model, "
-                "effort=excluded.effort, account_id=excluded.account_id",
-                (selection.provider, selection.model, selection.effort, selection.account_id),
-            )
-            self._conn.commit()
 
     # --------------------------------------------------------- lead thread
 
@@ -604,6 +567,7 @@ class AgentChatStore(
         build_mode: str = "",
         cloud_repo: str = "",
         cloud_branch: str = "",
+        forked_from: str = "",
     ) -> AgentChatSession:
         if surface not in SURFACES:
             raise ValueError(f"surface must be one of {SURFACES}, not {surface!r}")
@@ -617,8 +581,8 @@ class AgentChatStore(
                 "INSERT INTO agent_chat_sessions (session_id, title, provider, model, effort, "
                 "cwd, permission_mode, vendor_session, created_ms, updated_ms, message_count, "
                 "preview, surface, account_id, runtime, computer_id, last_message_ms, speed, "
-                "build_mode, cloud_repo, cloud_branch) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, '', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "build_mode, cloud_repo, cloud_branch, forked_from) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     sid,
                     title,
@@ -639,6 +603,7 @@ class AgentChatStore(
                     build_mode if mode in _PLAN_MODES else "",
                     cloud_repo,
                     cloud_branch,
+                    forked_from,
                 ),
             )
             self._conn.commit()
@@ -1997,5 +1962,7 @@ class AgentChatStore(
             cloud_repo=s("cloud_repo"),
             cloud_branch=s("cloud_branch"),
             cli_title=s("cli_title"),
+            forked_from=s("forked_from"),
+            pending_handover=s("pending_handover"),
             **{name: s(name) for name in ("pending_move", "conversation_on")},
         )

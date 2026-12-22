@@ -853,6 +853,11 @@ async def _surface_identity(session: Any) -> str | None:
 async def _turn_resume(handle: TurnHandle, runner: str, identity: bool) -> str | None:
     """Resolve the conversation this CLI can actually resume before building its prompt."""
     resume = None if runner == "dsh-cli" else handle.session.vendor_session or None
+    if resume and getattr(handle.session, "forked_from", ""):
+        from dodaios.agent_chat.thread_sessions import split_fork
+
+        # A legacy pending fork references a mutable parent, never resume it.
+        resume, _ = split_fork(resume)
     if resume and runner == "custom-cli":
         from dodaios.agent_chat.runner_cli.custom import can_resume_custom
 
@@ -899,16 +904,26 @@ def _frame_coding_prompt(
 
     framed = user_text
     if (
-        runner not in _CLAUDE_CODE_RUNNERS
+        new_conversation
+        and runner not in _CLAUDE_CODE_RUNNERS
         and kit_for(handle.session.surface).turn_prompts
         and not framed.lstrip().startswith("/")
     ):
         # No mid-turn channel to ask on: the agent asks at the end of its turn
         # and the chat shows the block as a question card (turn_prompts). The
         # thread also draws pictures, which a terminal CLI cannot know.
+        from dodaios.agent_chat.draft_cards import DRAFT_PROTOCOL
         from dodaios.agent_chat.thread_visuals import VISUALS_GUIDE
 
-        framed = PROGRESS_GUIDE + ASK_PROTOCOL + VISUALS_GUIDE + "\n\n" + framed
+        framed = (
+            PROGRESS_GUIDE
+            + ASK_PROTOCOL
+            + VISUALS_GUIDE
+            + "\n\n"
+            + DRAFT_PROTOCOL
+            + "\n\n"
+            + framed
+        )
     return _apply_standing(runner, framed, handle, new_conversation=new_conversation)
 
 
@@ -921,10 +936,14 @@ async def _prepare_handover_prompt(
     identity: bool,
     reason: str = "",
 ) -> str:
-    """Inject a portable ``<context_handover>`` block on a fresh coding-thread CLI turn."""
-    from dodaios.agent_chat import context_handover
+    """Choose the branch transcript or the ordinary fresh-session handover."""
+    from dodaios.agent_chat import context_handover, thread_sessions
 
     session = handle.session
+    if thread_sessions.has_fork_history(session):
+        if resume or identity or raw_prompt.lstrip().startswith("/"):
+            return raw_prompt
+        return await asyncio.to_thread(thread_sessions.fork_prompt, handle.history, raw_prompt)
     if not context_handover.should_hand_over_cli(
         session,
         handle.history,
