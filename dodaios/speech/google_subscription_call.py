@@ -14,6 +14,7 @@ from uuid import uuid4
 from dodaios.core.events import VoiceInputHeld, VoiceMuteChanged, VoiceSpeakerMuteChanged
 from dodaios.core.google_access import PROVIDER, call_options, client_path
 from dodaios.i18n.catalog import t
+from dodaios.speech.google_call_captions import CallCaptions
 from dodaios.speech.google_voice_tools import GoogleVoiceTools
 
 log = logging.getLogger(__name__)
@@ -166,7 +167,7 @@ def _tools_of(turns: tuple[Any, ...], used: list[tuple[int, str]]) -> list[tuple
 
 async def _file_turns(
     pipe: Any, call_id: str, language: str, turns: tuple[Any, ...],
-    used: list[tuple[int, str]],
+    used: list[tuple[int, str]], *, voice_name: str = "", captions: CallCaptions | None = None,
 ) -> None:
     """Publish what was said as this call's turns, like every other live call.
 
@@ -178,6 +179,7 @@ async def _file_turns(
     """
     from dodaios.core.events import VoiceTurnCompleted, VoiceTurnStarted
     from dodaios.core.turn_language import resolve_transcript_language
+    from dodaios.speech.live_words import user_words
 
     layer = f"realtime.{PROVIDER}"
     for index, (turn, tools) in enumerate(zip(turns, _tools_of(turns, used), strict=True)):
@@ -190,10 +192,15 @@ async def _file_turns(
         await pipe._publish_event(VoiceTurnStarted(
             source_layer=layer, session_id=call_id, turn_id=turn_id, turn_index=index, **began,
         ))
+        model = getattr(pipe, "_active_realtime_model", "") or "Gemini Live"
+        user = captions.archived_words(index, turn.user) if captions else user_words(turn.user)
         await pipe._publish_event(VoiceTurnCompleted(
             source_layer=layer, session_id=call_id, turn_id=turn_id,
-            user_text=turn.user, user_lang=spoken, jarvis_text=turn.voice, jarvis_lang=spoken,
-            tier="realtime", provider=PROVIDER, model="Gemini Live", tool_calls=tools, **ended,
+            user_text=user, user_lang=spoken, jarvis_text=turn.voice,
+            jarvis_lang=spoken,
+            tier="realtime", provider=PROVIDER, model=model,
+            voice=voice_name, voice_provider=PROVIDER,
+            tool_calls=tools, **ended,
         ))
 
 

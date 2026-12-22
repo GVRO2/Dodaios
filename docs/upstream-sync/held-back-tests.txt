@@ -33,11 +33,8 @@ module tests.unit.plugins.stt.test_fwhisper_background
 module tests.unit.plugins.wake.test_dodaios_provider
 module tests.unit.realtime.test_agent_order_guards
 module tests.unit.realtime.test_voice_handoff_latency
-module tests.unit.scripts.test_voice_caption_replay
 module tests.unit.speech.test_dictation_shortcut_capture
-module tests.unit.speech.test_google_call_captions
 module tests.unit.speech.test_google_voice_tools_readiness
-module tests.unit.speech.test_live_words
 module tests.unit.speech.test_wake_russian
 test tests.contract.test_live_shell_access::test_deferred_shell_schema_and_index_share_one_voice_snapshot
 test tests.unit.agent_chat.test_voice_chat_cards::test_all_voice_engine_prompts_teach_chat_delivery_and_spoken_announcement
