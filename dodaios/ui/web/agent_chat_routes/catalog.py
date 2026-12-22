@@ -38,6 +38,35 @@ router = APIRouter()
 # ------------------------------------------------------------------ catalog
 
 
+def _enrich_model_defaults(
+    provider_id: str,
+    models: Any,
+    row_efforts: Any,
+) -> list[dict[str, Any]]:
+    """Attach resolved per-model ``default_effort`` without mutating cached rows."""
+    from dodaios.agent_chat.effort import default_effort_for_model
+
+    efforts = list(row_efforts or [])
+    enriched: list[dict[str, Any]] = []
+    for model in models or []:
+        if not isinstance(model, dict):
+            continue
+        model_id = str(model.get("id") or "")
+        ladder = model["efforts"] if "efforts" in model else efforts
+        resolved = default_effort_for_model(
+            provider_id,
+            model_id,
+            ladder,
+            explicit=str(model.get("default_effort") or ""),
+        )
+        enriched.append(
+            {**model, "default_effort": resolved}
+            if resolved and model.get("default_effort") != resolved
+            else model
+        )
+    return enriched
+
+
 @router.get("/catalog")
 async def get_catalog(
     request: Request,
@@ -166,6 +195,11 @@ def _catalog_rows(
                 d["models_source"] = "live"
                 # "Ultracode" is a Claude Code switch; the API has no such step.
                 d["effort_levels"] = [lvl for lvl in d["effort_levels"] if lvl != "ultracode"]
+        d["curated_models"] = _enrich_model_defaults(
+            row.id,
+            d.get("curated_models"),
+            d.get("effort_levels"),
+        )
         d["curated_models"] = [
             enrich_model_dict(
                 entry,
