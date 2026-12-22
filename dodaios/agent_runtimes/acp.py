@@ -42,7 +42,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, Protocol
 
-from dodaios.agent_chat.events import make_event, plan_steps, plan_update_events
+from dodaios.agent_chat.events import (
+    make_event,
+    plan_steps,
+    plan_update_events,
+    prompt_suggestion_event,
+)
 from dodaios.agent_chat.model_fallback import LimitSignal, limit_from_acp_error
 from dodaios.agent_chat.subagent_events import (
     is_spawn_tool,
@@ -884,20 +889,28 @@ class AcpTurn:
                 await self._tool_start(update, io)
             await self._tool_finish_if_done(update, io)
             return
+        await self._on_meta_update(kind, update, io)
+
+    async def _on_meta_update(self, kind: str, update: dict[str, Any], io: AcpIO) -> None:
         if kind == "current_mode_update":
             await self._on_mode(update, io)
-            return
-        if kind == "usage_update":
+        elif kind == "usage_update":
             ev = self._take_usage(update)
             if ev is not None:
                 await io.emit(ev)
-            return
-        if kind == "plan":
+        elif kind == "plan":
             await self._on_todo_list(update, io)
-            return
-        if kind == "available_commands_update":
+        elif kind == "available_commands_update":
             self._on_available_commands(update)
-            return
+        elif kind == "prompt_suggestion":
+            # Not in the protocol today: a runtime that predicts the person's
+            # next message sends it as an update of its own, read here so the
+            # composer shows it like any other runner's.
+            suggestion = prompt_suggestion_event(
+                update.get("suggestion") or update.get("text"), self.turn_id
+            )
+            if suggestion is not None:
+                await io.emit(suggestion)
         # session_info_update, user_message_chunk: nothing the timeline shows.
 
     def _on_available_commands(self, update: dict[str, Any]) -> None:
