@@ -58,6 +58,21 @@ _TIMESTAMP_RE: Final = re.compile(rb'"timestamp"\s*:\s*"([^"]+)"')
 _ORDINAL_RE: Final = re.compile(rb'"ordinal"\s*:\s*(\d+)')
 
 
+#: Dev/inode/change/mtime/size snapshot that distinguishes an append from a replacement.
+_FileStamp = tuple[int, int, int, int, int]
+
+
+def _stamp(stat: os.stat_result) -> _FileStamp:
+    # On Windows 3.12, stat and scandir give creation time in st_ctime_ns
+    # while fstat can give the last metadata change. Comparing those rejects
+    # every append as a replacement, leaving even finished agents "running".
+    # Keep POSIX change time and the pre-3.12 Windows fallback.
+    change = stat.st_ctime_ns
+    if os.name == "nt":
+        change = getattr(stat, "st_birthtime_ns", change)
+    return stat.st_dev, stat.st_ino, change, stat.st_mtime_ns, stat.st_size
+
+
 @dataclass
 class _RolloutCacheEntry:
     size: int

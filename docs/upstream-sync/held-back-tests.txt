@@ -13,7 +13,6 @@ module tests.unit.agent_chat.test_acp_turn_host
 module tests.unit.agent_chat.test_factory_stream
 module tests.unit.agent_chat.test_lead_turn_host_restart
 module tests.unit.agent_chat.test_node_chat
-module tests.unit.agent_chat.test_observer_snapshot
 module tests.unit.agent_chat.test_opening_messages
 module tests.unit.agent_chat.test_remote_follower
 module tests.unit.agent_chat.test_voice_hangup_continuation
@@ -42,7 +41,6 @@ module tests.unit.speech.test_google_call_captions
 module tests.unit.speech.test_google_voice_tools_readiness
 module tests.unit.speech.test_live_words
 module tests.unit.speech.test_wake_russian
-module tests.unit.marketplace.test_fast_plugin_connect
 test tests.contract.test_live_shell_access::test_deferred_shell_schema_and_index_share_one_voice_snapshot
 test tests.unit.agent_chat.test_voice_chat_cards::test_all_voice_engine_prompts_teach_chat_delivery_and_spoken_announcement
 test tests.unit.agent_chat.test_voice_chat_cards::test_call_message_notice_normalizes_local_image
