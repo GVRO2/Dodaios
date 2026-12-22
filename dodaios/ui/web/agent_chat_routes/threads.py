@@ -115,11 +115,20 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
         raise HTTPException(404, "session not found")
     if source.surface != "agent":
         raise HTTPException(400, "Only coding threads can be forked.")
-    if svc.is_running(session_id):
+    up_to_turn = body.up_to_turn_id.strip()
+    if svc.is_running(session_id) and not up_to_turn:
         raise HTTPException(409, "Wait for the thread to finish its turn before forking it.")
-    runner = _r.resolve_runner(
-        source.provider, surface=source.surface, account_id=source.account_id
-    )
+    if up_to_turn:
+        from dodaios.agent_chat.thread_sessions import select_fork_events
+
+        try:
+            await asyncio.to_thread(
+                lambda: select_fork_events(
+                    svc.store.list_events(session_id), up_to_turn_id=up_to_turn
+                )
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
     cwd = source.cwd
     if body.worktree:
         name = body.name.strip() or await asyncio.to_thread(
@@ -134,9 +143,9 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
         make_fork,
         svc,
         source,
-        runner=runner,
         cwd=cwd,
         title=body.title.strip() or source.title,
+        up_to_turn_id=up_to_turn,
     )
     d = copy.to_dict()
     d["running"] = False

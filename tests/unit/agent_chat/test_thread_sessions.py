@@ -33,30 +33,33 @@ def test_create_thread_on_an_existing_session(client):
     assert other.status_code == 400
 
 
-def test_fork_copies_whole_turns_and_marks_the_claude_conversation(client):
+def test_fork_copies_whole_turns_without_pointing_at_a_mutable_conversation(client):
     http, svc = client
     src = svc.store.create_session(
         provider="claude-api", model="m", effort="", cwd="", title="Plan", surface="agent"
     )
     svc.store.update_session(src.session_id, vendor_session=UUID)
     for kind, payload in (
-        ("user_message", {"text": "hi"}),
+        ("user_message", {"text": "q"}),
         ("turn_started", {"turn_id": "t1"}),
-        ("assistant_text", {"turn_id": "t1", "text": "hello"}),
+        ("assistant_text", {"turn_id": "t1", "text": "a"}),
         ("turn_finished", {"turn_id": "t1", "status": "done"}),
-        ("user_message", {"text": "unfinished"}),
     ):
         svc.store.append_event(src.session_id, make_event(kind, payload))
+
     res = http.post(f"/api/agent-chat/sessions/{src.session_id}/fork", json={"title": "Copy"})
     assert res.status_code == 201
     copy = svc.store.get_session(res.json()["session_id"])
     assert copy.title == "Copy"
-    assert copy.vendor_session == thread_sessions.FORK_PREFIX + UUID
+    assert not copy.vendor_session
     kinds = [e["kind"] for e in svc.store.list_events(copy.session_id)]
     assert kinds == ["user_message", "turn_started", "assistant_text", "turn_finished"]
-    # A fork of a pending fork still points at the real conversation.
+    # Even advancing the parent before the first send cannot affect a nested fork.
+    svc.store.append_event(src.session_id, make_event("turn_finished", {"turn_id": "t2"}))
     again = http.post(f"/api/agent-chat/sessions/{copy.session_id}/fork", json={})
-    assert svc.store.get_session(again.json()["session_id"]).vendor_session == copy.vendor_session
+    nested = svc.store.get_session(again.json()["session_id"])
+    assert not nested.vendor_session
+    assert svc.store.list_events(nested.session_id) == svc.store.list_events(copy.session_id)
 
 
 def test_codex_fork_starts_a_fresh_cli_conversation(client):
