@@ -11,7 +11,6 @@ dodaios/agent_chat/handoff_workspace.py
 dodaios/agent_chat/memories_used.py
 dodaios/agent_chat/ollama_coding.py
 dodaios/agent_chat/progress_caption.py
-dodaios/agent_chat/reply_context.py
 dodaios/agent_chat/runner_cli/cloud_history.py
 dodaios/agent_chat/runner_cli/cloud_patch.py
 dodaios/agent_chat/runner_cli/reap.py
@@ -215,7 +214,6 @@ tests/unit/agent_chat/test_progress_caption.py
 tests/unit/agent_chat/test_prompt_suggestions.py
 tests/unit/agent_chat/test_provider_health_seed.py
 tests/unit/agent_chat/test_remote_follower.py
-tests/unit/agent_chat/test_reply_context.py
 tests/unit/agent_chat/test_speed_access.py
 tests/unit/agent_chat/test_thread_loop.py
 tests/unit/agent_chat/test_turn_host_all_runners.py

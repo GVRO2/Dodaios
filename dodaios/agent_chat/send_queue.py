@@ -85,6 +85,8 @@ class _Queued:
     #: sets it around the send, so the screen context follows the message and
     #: not whoever queued first.
     away: bool = False
+    #: Inline reply-to-message context attached from the chat composer.
+    reply_to: dict[str, Any] | None = None
 
 
 @dataclass(slots=True)
@@ -152,6 +154,7 @@ def _save(svc: Any, session_id: str, item: _Queued) -> None:
                 "tool_choices": item.tool_choices,
                 "timezone": item.timezone,
                 "away": item.away,
+                **({"reply_to": item.reply_to} if item.reply_to else {}),
             },
         )
     except Exception:  # noqa: BLE001 - the message still queues; only its durability is lost
@@ -176,6 +179,7 @@ async def try_steer(
     *,
     tool_choices: list[str] | None = None,
     overtake: bool = False,
+    reply_to: dict[str, Any] | None = None,
 ) -> bool:
     """Hand a message to the running turn's CLI; False when it must queue or start instead.
 
@@ -200,9 +204,13 @@ async def try_steer(
     steer = getattr(svc, "steer", None)
     if steer is None:
         return False
+    from dodaios.agent_chat.reply_context import compose_reply_prompt, normalize_reply_to
+
+    norm_reply = normalize_reply_to(reply_to)
+    steer_text = compose_reply_prompt(text, norm_reply) if norm_reply else text
     if attachments:
-        return bool(await steer(session_id, text, attachments))
-    return bool(await steer(session_id, text))
+        return bool(await steer(session_id, steer_text, attachments))
+    return bool(await steer(session_id, steer_text))
 
 
 async def steer_waiting(svc: Any, session_id: str, queue_id: str) -> bool:
@@ -350,6 +358,15 @@ async def edit_waiting(svc: Any, session_id: str, queue_id: str, text: str) -> b
     return True
 
 
+def _send_kwargs(
+    tool_choices: list[str] | None, reply_to: dict[str, Any] | None
+) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {"tool_choices": tool_choices}
+    if reply_to:
+        kwargs["reply_to"] = reply_to
+    return kwargs
+
+
 async def send_or_queue(
     svc: Any,
     session_id: str,
@@ -357,19 +374,23 @@ async def send_or_queue(
     attachments: list[dict[str, Any]] | None = None,
     *,
     tool_choices: list[str] | None = None,
+    reply_to: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
     """Send now, or queue behind the running turn: ``(turn_id, queue_id)``.
 
     Exactly one of the two is non-empty. Raises ``SessionBusy`` for a chat
     that does not queue and :class:`QueueFull` when the queue is full.
     """
+    from dodaios.agent_chat.reply_context import normalize_reply_to, reply_receipt
     from dodaios.agent_chat.screen_reference import is_away
     from dodaios.agent_chat.service import SessionBusy
     from dodaios.tasks.context import client_timezone
 
+    norm_reply = normalize_reply_to(reply_to)
+    send_kwargs = _send_kwargs(tool_choices, norm_reply)
     queues = _queues(svc)
     if not _queueable(svc, session_id):
-        return await svc.send(session_id, text, attachments, tool_choices=tool_choices), ""
+        return await svc.send(session_id, text, attachments, **send_kwargs), ""
     pending = queues.setdefault(session_id, _ChatQueue())
     first = False
     released = False
@@ -396,7 +417,7 @@ async def send_or_queue(
         # overtake this message, even before the service reserves its seat.
         pending.starting = True
         try:
-            turn_id = await svc.send(session_id, text, attachments, tool_choices=tool_choices)
+            turn_id = await svc.send(session_id, text, attachments, **send_kwargs)
         except SessionBusy:  # The expected occupied seat becomes a visible queued message below.
             first = True
         else:
@@ -409,7 +430,8 @@ async def send_or_queue(
     if len(pending.items) >= MAX_QUEUED and not first:
         raise QueueFull(session_id)
     item = _Queued(
-        uuid.uuid4().hex, text, attachments, tool_choices, client_timezone.get(), is_away()
+        uuid.uuid4().hex, text, attachments, tool_choices, client_timezone.get(), is_away(),
+        reply_to=norm_reply,
     )
     # Recovery reads persisted notices off-thread. A generation fence detects
     # an admission that both starts and finishes while that snapshot is read.
@@ -419,11 +441,13 @@ async def send_or_queue(
     else:
         pending.items.append(item)
     _save(svc, session_id, item)
+    queued_payload = {"kind": "message_queued", "queue_id": item.queue_id,
+                      "text": _display_text(text, attachments)}
+    queued_payload.update({"reply_to": r} if (r := reply_receipt(norm_reply)) else {})
     await _notice(
         svc,
         session_id,
-        {"kind": "message_queued", "queue_id": item.queue_id,
-         "text": _display_text(text, attachments)},
+        queued_payload,
     )
     if pending.drain is None or pending.drain.done():
         pending.drain = asyncio.create_task(
@@ -469,7 +493,8 @@ async def _drain_loop(svc: Any, session_id: str, pending: _ChatQueue) -> None:
         try:
             with away_from_screen(head.away):
                 turn_id = await svc.send(
-                    session_id, head.text, head.attachments, tool_choices=head.tool_choices
+                    session_id, head.text, head.attachments,
+                    **_send_kwargs(head.tool_choices, head.reply_to),
                 )
         except SessionBusy:  # the seat is still taken: this message simply waits longer
             continue
@@ -604,6 +629,7 @@ def _requeue(svc: Any, session_id: str, queue_id: str, saved: dict[str, Any]) ->
     """Put a message saved before a restart back at the end of its chat's queue."""
     attachments = saved.get("attachments")
     tool_choices = saved.get("tool_choices")
+    raw_reply = saved.get("reply_to")
     item = _Queued(
         queue_id,
         str(saved.get("text") or ""),
@@ -611,6 +637,7 @@ def _requeue(svc: Any, session_id: str, queue_id: str, saved: dict[str, Any]) ->
         tool_choices if isinstance(tool_choices, list) else None,
         saved.get("timezone") if isinstance(saved.get("timezone"), str) else None,
         bool(saved.get("away")),
+        reply_to=raw_reply if isinstance(raw_reply, dict) else None,
     )
     pending = _queues(svc).setdefault(session_id, _ChatQueue())
     svc._society_send_generation = getattr(svc, "_society_send_generation", 0) + 1

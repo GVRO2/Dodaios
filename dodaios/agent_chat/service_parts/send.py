@@ -77,6 +77,7 @@ class _SendState:
     author: dict[str, str] | None
     background_result: bool
     allow_paid_fallback: bool = False
+    reply_to: dict[str, Any] | None = None
     # The seat the subscription probe picked; written once, by the seat phase.
     selected_runner: str | None = None
     light_command: LightCommand | None = None
@@ -251,6 +252,7 @@ class SendMixin(_HostBase):
         author: dict[str, str] | None = None,
         background_result: bool = False,
         allow_paid_fallback: bool = False,
+        reply_to: dict[str, Any] | None = None,
     ) -> str:
         """Persist the person's message and start the turn. Returns turn_id.
 
@@ -304,6 +306,7 @@ class SendMixin(_HostBase):
             author,
             background_result,
             allow_paid_fallback,
+            reply_to,
         )
         if await self._send_admit(st):
             return ""
@@ -565,6 +568,9 @@ class SendMixin(_HostBase):
             raise ValueError("empty message")
         # What the turn receives; ``text`` stays what the person typed so the
         # timeline shows their sentence rather than a page of extracted PDF.
+        from dodaios.agent_chat.reply_context import normalize_reply_to
+
+        st.reply_to = normalize_reply_to(st.reply_to)
         st.prompt_text = st.text
         st.prompt = _s.chat_attachments.compose(st.prompt_text, st.attached)
 
@@ -611,6 +617,13 @@ class SendMixin(_HostBase):
                 st.prompt = _s.chat_attachments.compose(st.prompt_text, st.attached)
                 if st.display_text is None:
                     st.display_text = st.text
+        if st.reply_to:
+            from dodaios.agent_chat.reply_context import compose_reply_prompt
+
+            st.prompt_text = compose_reply_prompt(st.prompt_text, st.reply_to)
+            st.prompt = _s.chat_attachments.compose(st.prompt_text, st.attached)
+            if st.display_text is None:
+                st.display_text = st.text
 
     async def _send_attach_pictures(self, st: _SendState) -> None:
         """Pictures go to the model or the CLI directly, and the lead chat registers them."""
@@ -909,6 +922,47 @@ class SendMixin(_HostBase):
             )
             raise
 
+    @staticmethod
+    def _user_message_payload(st: _SendState, receipt: dict | None) -> dict:
+        return {
+            # The full prompt: this is what was actually sent, and the
+            # API runner rebuilds the conversation from these events --
+            # storing only the sentence would lose the picture on the
+            # NEXT turn (runner_api.messages_from_events).
+            "text": st.prompt,
+            **(
+                {"origin": "control"} if st.control_owned and not st.direct_user else {}
+            ),
+            **({"origin": _s.BACKGROUND_ORIGIN} if st.background_result else {}),
+            **({"author": dict(st.author)} if st.author else {}),
+            **({"reply_to": receipt} if receipt else {}),
+            **(
+                {"tool_choices": [row.model_dump(mode="json") for row in st.selected]}
+                if st.selected
+                else {}
+            ),
+            # What the person typed, when it differs from the prompt.
+            # Absent on an ordinary message, so nothing changes there.
+            **(
+                {"typed": st.display_text if st.display_text is not None else st.text}
+                if st.attached or st.display_text is not None
+                else {}
+            ),
+            **(
+                {"attachments": _s._attachment_receipts(st.attached)}
+                if st.attached
+                else {}
+            ),
+            # The pictures a later message may still forward
+            # (attachments.refresh_handoffs); the receipts above
+            # lose their file references when they are shown.
+            **(
+                {"visual_references": st.visual_references}
+                if st.visual_references
+                else {}
+            ),
+        }
+
     async def _send_announce_turn(self, st: _SendState) -> None:
         """Store the message (or its delivery) and announce that the turn started."""
         session_id = st.session_id
@@ -925,48 +979,12 @@ class SendMixin(_HostBase):
                 session_id, st.incoming.message_id, "delivered", turn_id=st.turn_id
             )
         else:
+            from dodaios.agent_chat.reply_context import reply_receipt
+
+            receipt = reply_receipt(st.reply_to)
             await self._emit(
                 session_id,
-                _s.make_event(
-                    "user_message",
-                    {
-                        # The full prompt: this is what was actually sent, and the
-                        # API runner rebuilds the conversation from these events —
-                        # storing only the sentence would lose the picture on the
-                        # NEXT turn (runner_api.messages_from_events).
-                        "text": st.prompt,
-                        **(
-                            {"origin": "control"} if st.control_owned and not st.direct_user else {}
-                        ),
-                        **({"origin": _s.BACKGROUND_ORIGIN} if st.background_result else {}),
-                        **({"author": dict(st.author)} if st.author else {}),
-                        **(
-                            {"tool_choices": [row.model_dump(mode="json") for row in st.selected]}
-                            if st.selected
-                            else {}
-                        ),
-                        # What the person typed, when it differs from the prompt.
-                        # Absent on an ordinary message, so nothing changes there.
-                        **(
-                            {"typed": st.display_text if st.display_text is not None else st.text}
-                            if st.attached or st.display_text is not None
-                            else {}
-                        ),
-                        **(
-                            {"attachments": _s._attachment_receipts(st.attached)}
-                            if st.attached
-                            else {}
-                        ),
-                        # The pictures a later message may still forward
-                        # (attachments.refresh_handoffs); the receipts above
-                        # lose their file references when they are shown.
-                        **(
-                            {"visual_references": st.visual_references}
-                            if st.visual_references
-                            else {}
-                        ),
-                    },
-                ),
+                _s.make_event("user_message", self._user_message_payload(st, receipt)),
             )
         st.turn_started_emitted = True
         await self._emit(
