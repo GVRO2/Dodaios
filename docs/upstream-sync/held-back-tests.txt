@@ -24,7 +24,6 @@ module tests.unit.audio.test_capture_responsiveness
 module tests.unit.audio.test_dictation_cue_latency
 module tests.unit.audio.test_isolated_capture
 module tests.unit.audio.test_resample
-module tests.unit.briefs.test_fast_voice_spawn
 module tests.unit.computers.test_handoff_ssh
 module tests.unit.dictation.test_dictation_cue
 module tests.unit.dictation.test_preview_encoder
