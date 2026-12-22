@@ -35,6 +35,7 @@ from typing import Any, Final
 
 from dodaios.agent_chat import attachments as chat_attachments
 from dodaios.agent_chat import (
+    draft_cards,
     lead_compaction,
     limit_resume,
     plan_review,
@@ -240,7 +241,7 @@ def _questions_left_open(
     }
 
 
-DECISIONS: tuple[str, ...] = ("allow", "allow_always", "deny")
+DECISIONS: tuple[str, ...] = ("allow", "allow_always", "save_draft", "deny")
 #: Where a rule from the approval card lives: the agent's own rules or this chat.
 RULE_SCOPES: tuple[str, ...] = ("agent", "chat")
 #: How far an agent rule from the card reaches: this action, or the whole app.

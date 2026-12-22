@@ -1492,18 +1492,20 @@ class SendMixin(_HostBase):
             if fut is not None and not fut.done():
                 fut.set_result("cancel")
         self._cancel_questions(session_id)
-        if (
-            st.kit.turn_prompts
-            and st.light_command is None
-            and origin.direct_user
-            and st.control_runner is None
-            and not st.native_goal
-            and not st.run.detached
-        ):
-            try:
-                await self._open_turn_prompts(session_id, turn_id, st.runner)
-            except Exception:  # noqa: BLE001 — a missing card leaves the reply readable
-                _s.log.exception("agent chat: end-of-turn card failed for %s", turn_id)
+        if not st.run.detached:
+            if (
+                st.kit.turn_prompts
+                and st.light_command is None
+                and origin.direct_user
+                and st.control_runner is None
+                and not st.native_goal
+            ):
+                try:
+                    await self._open_turn_prompts(session_id, turn_id, st.runner)
+                except Exception:  # noqa: BLE001 — a missing card leaves the reply readable
+                    _s.log.exception("agent chat: end-of-turn card failed for %s", turn_id)
+            if st.light_command is None:
+                await self._open_end_of_turn_drafts(session_id, turn_id)
         if hasattr(self, "_controls"):
             await self._controls.turn_completed(
                 session_id, turn_id, origin.user_text, origin.direct_user, st.read_only

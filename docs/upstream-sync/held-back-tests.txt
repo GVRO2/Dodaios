@@ -11,7 +11,6 @@
 #   test <dotted.module>::<name>    one test is skipped, the rest of its file still runs
 module tests.unit.agent_chat.test_acp_turn_host
 module tests.unit.agent_chat.test_cloud_handover
-module tests.unit.agent_chat.test_draft_cards
 module tests.unit.agent_chat.test_factory_stream
 module tests.unit.agent_chat.test_fork_history
 module tests.unit.agent_chat.test_lead_turn_host_restart
@@ -49,7 +48,6 @@ module tests.unit.speech.test_live_words
 module tests.unit.speech.test_wake_russian
 module tests.unit.ui.web.test_attention_routes_import
 module tests.unit.agent_chat.test_cloud_desktop_resume
-module tests.unit.agent_chat.test_cloud_sync
 module tests.unit.marketplace.test_fast_plugin_connect
 module tests.unit.ui.test_electron_runtime
 test tests.contract.test_live_shell_access::test_deferred_shell_schema_and_index_share_one_voice_snapshot
