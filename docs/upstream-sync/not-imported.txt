@@ -14,10 +14,7 @@ dodaios/agent_chat/progress_caption.py
 dodaios/agent_chat/reply_context.py
 dodaios/agent_chat/runner_cli/cloud_history.py
 dodaios/agent_chat/runner_cli/cloud_patch.py
-dodaios/agent_chat/runner_cli/codex_title.py
 dodaios/agent_chat/runner_cli/reap.py
-dodaios/agent_chat/runner_cli/title_writes.py
-dodaios/agent_chat/runner_cli/titles.py
 dodaios/agent_chat/runner_cli/turn_models.py
 dodaios/agent_chat/speed_access.py
 dodaios/agent_chat/store_reviews.py
@@ -199,11 +196,9 @@ scripts/wake/offline_smoke.py
 scripts/wake/train.py
 tests/contract/test_live_shell_access.py
 tests/unit/agent_chat/test_acp_turn_host.py
-tests/unit/agent_chat/test_claude_native_titles.py
 tests/unit/agent_chat/test_cloud_desktop_resume.py
 tests/unit/agent_chat/test_cloud_handover.py
 tests/unit/agent_chat/test_cloud_sync.py
-tests/unit/agent_chat/test_codex_and_cloud_native_titles.py
 tests/unit/agent_chat/test_draft_cards.py
 tests/unit/agent_chat/test_factory_stream.py
 tests/unit/agent_chat/test_fast_ack.py
@@ -223,10 +218,6 @@ tests/unit/agent_chat/test_remote_follower.py
 tests/unit/agent_chat/test_reply_context.py
 tests/unit/agent_chat/test_speed_access.py
 tests/unit/agent_chat/test_thread_loop.py
-tests/unit/agent_chat/test_title_pending.py
-tests/unit/agent_chat/test_title_responsiveness.py
-tests/unit/agent_chat/test_title_watch_bounded.py
-tests/unit/agent_chat/test_title_writes.py
 tests/unit/agent_chat/test_turn_host_all_runners.py
 tests/unit/agent_chat/test_voice_chat_cards.py
 tests/unit/agent_chat/test_voice_hangup_continuation.py

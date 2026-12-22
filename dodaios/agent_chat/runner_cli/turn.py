@@ -1346,6 +1346,8 @@ async def _hosted_failover(
     *,
     started_work: Callable[[], bool],
     resume: str | None,
+    is_identity: bool = False,
+    bridge: Any | None = None,
 ) -> tuple[_Outcome, TurnHandle]:
     """Run seat failover and model fallback for a failed hosted turn."""
     if outcome.status != "error" or handle.cancel.is_set():
@@ -1407,6 +1409,39 @@ async def _hosted_failover(
     return outcome, handle
 
 
+def _hosted_plan_from_meta(turn_id: str, meta: dict[str, Any]) -> CliPlan:
+    shape = str(meta.get("shape") or "text")
+    codex_home = str(meta.get("codex_home") or "")
+    claude_config_dir = str(meta.get("claude_config_dir") or "")
+    resume = str(meta.get("vendor_session") or "") or None
+    env: dict[str, str] = {}
+    if codex_home:
+        env["CODEX_HOME"] = codex_home
+    if claude_config_dir:
+        env["CLAUDE_CONFIG_DIR"] = claude_config_dir
+    native_title = None
+    record_title = None
+    # Upstream also excludes Ollama seats here; this fork carries no Ollama
+    # provider rows yet (its own held-back cluster), so every codex shape qualifies.
+    if shape == "codex" and not meta.get("identity"):
+        from dodaios.agent_chat.runner_cli.codex import _codex_title_hooks
+
+        native_title, record_title = _codex_title_hooks(env, str(meta.get("model") or ""), None)
+    return CliPlan(
+        argv=[],
+        env=env,
+        stdin_text=None,
+        shape=shape if shape in _SHAPES else "text",
+        vendor_session=resume,
+        keep_stdin=bool(meta.get("keep_stdin")),
+        # Only its presence matters from here on: control requests are answered.
+        control_init="" if meta.get("control") else None,
+        discover=_kimi_session_after if meta.get("discover") else None,
+        native_title=native_title,
+        record_title=record_title,
+    )
+
+
 async def resume_hosted_cli_turn(handle: TurnHandle, proc: Any) -> str | None:
     """Carry on a thread turn whose CLI kept running in the turn host.
 
@@ -1419,21 +1454,10 @@ async def resume_hosted_cli_turn(handle: TurnHandle, proc: Any) -> str | None:
     """
     meta = dict(getattr(proc, "meta", {}) or {})
     runner = str(meta.get("runner") or "")
-    shape = str(meta.get("shape") or "text")
     started_at = float(meta.get("started_at") or time.time())
     codex_home = str(meta.get("codex_home") or "")
     resume = str(meta.get("vendor_session") or "") or None
-    plan = CliPlan(
-        argv=[],
-        env={"CODEX_HOME": codex_home} if codex_home else {},
-        stdin_text=None,
-        shape=shape if shape in _SHAPES else "text",
-        vendor_session=resume,
-        keep_stdin=bool(meta.get("keep_stdin")),
-        # Only its presence matters from here on: control requests are answered.
-        control_init="" if meta.get("control") else None,
-        discover=_kimi_session_after if meta.get("discover") else None,
-    )
+    plan = _hosted_plan_from_meta(handle.turn_id, meta)
     log.info(
         "agent chat %s: carrying on a %s turn the turn host kept running (%.0f s old)",
         handle.turn_id,
@@ -1471,6 +1495,8 @@ async def resume_hosted_cli_turn(handle: TurnHandle, proc: Any) -> str | None:
             tree=None,
             bridge=None,
             timeout_s=_TURN_TIMEOUT_S,
+            title_prompt=_hosted_user_text(handle),
+            is_identity=bool(meta.get("identity")),
         )
         outcome, handle = await _hosted_failover(
             handle,
@@ -1479,6 +1505,8 @@ async def resume_hosted_cli_turn(handle: TurnHandle, proc: Any) -> str | None:
             turn_seats,
             started_work=lambda: started_work,
             resume=resume,
+            is_identity=bool(meta.get("identity")),
+            bridge=None,
         )
     finally:
         _TURN_SEATS.reset(seats_token)
