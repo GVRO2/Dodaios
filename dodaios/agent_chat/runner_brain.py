@@ -650,6 +650,7 @@ async def run_brain_turn(
         except ValueError as exc:
             await finish("error", {}, str(exc))
             return
+    system_extra = "\n\n".join(filter(None, (system_extra, handle.progress_guide)))
     override = build_override(
         session,
         brain,

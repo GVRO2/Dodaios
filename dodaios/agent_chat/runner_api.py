@@ -193,6 +193,8 @@ class TurnHandle:
     channel_style: str = ""
     #: Compaction floor (``after_seq``) for reloading events on continuation waves.
     history_start: int | None = None
+    #: Only direct lead turns with a matching public caption filter.
+    progress_guide: str = ""
 
 
 async def _plain_images(handle: TurnHandle, brain: Any) -> tuple[Any, ...]:
@@ -559,6 +561,8 @@ def _api_system_prompt(
             )
             if standing.opened_by_agent(handle) and not standing.has_rules(system):
                 system += "\n\n" + standing.WORK_ORDER_RULES
+    if handle.progress_guide and not plain:
+        system += "\n\n" + handle.progress_guide
     if handle.output_language:
         system += reply_language_line(session.surface, handle.output_language)
     note = effort_note(provider, effort)
