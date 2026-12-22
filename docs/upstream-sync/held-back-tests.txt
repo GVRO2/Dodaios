@@ -46,7 +46,6 @@ module tests.unit.speech.test_live_words
 module tests.unit.speech.test_wake_russian
 module tests.unit.marketplace.test_fast_plugin_connect
 test tests.contract.test_live_shell_access::test_deferred_shell_schema_and_index_share_one_voice_snapshot
-module tests.unit.agent_chat.test_mid_thread_switch
 test tests.unit.agent_chat.test_voice_chat_cards::test_all_voice_engine_prompts_teach_chat_delivery_and_spoken_announcement
 test tests.unit.agent_chat.test_voice_chat_cards::test_call_message_notice_normalizes_local_image
 test tests.unit.agent_chat.test_voice_chat_cards::test_draft_resolved_in_chat_cancels_linked_voice_confirmation

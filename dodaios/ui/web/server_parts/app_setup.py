@@ -137,6 +137,10 @@ class AppSetupMixin(_HostBase):
         from ..cli_routes import router as cli_router
         from ..clip_routes import router as clip_router
         from ..clipboard_routes import router as clipboard_router
+        from ..command_center_routes import (
+            companies_router as command_center_companies_router,
+        )
+        from ..command_center_routes import router as command_center_router
         from ..commands_routes import router as commands_router
         from ..computer_use_routes import router as computer_use_router
         from ..computers_routes import router as computers_router
@@ -231,10 +235,6 @@ class AppSetupMixin(_HostBase):
         from ..workflows_routes import router as workflows_router
         from ..workspace_clis_routes import router as workspace_clis_router
         from ..workspace_routes import router as workspace_router
-        from ..command_center_routes import (
-            companies_router as command_center_companies_router,
-        )
-        from ..command_center_routes import router as command_center_router
 
         # Conductor is an external package in the same monorepo. Import
         # defensively — anyone who checks out the repo without conductor would
@@ -815,3 +815,6 @@ class AppSetupMixin(_HostBase):
         app.include_router(attention_router)
         app.include_router(status_light_router)
         app.include_router(agent_chat_router)
+        from ..agent_chat_switch_routes import router as agent_chat_switch_router
+
+        app.include_router(agent_chat_switch_router)

@@ -839,6 +839,10 @@ class AgentChatStore(
             "cloud_branch",
             "pending_move",
             "conversation_on",
+            "cli_title",
+            "started_by",
+            "last_message_ms",
+            "pending_handover",
         }
         updates = {k: v for k, v in fields.items() if k in allowed and v is not None}
         if not updates:
