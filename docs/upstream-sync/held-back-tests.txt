@@ -13,7 +13,6 @@ module tests.unit.agent_chat.test_acp_turn_host
 module tests.unit.agent_chat.test_cloud_handover
 module tests.unit.agent_chat.test_draft_cards
 module tests.unit.agent_chat.test_factory_stream
-module tests.unit.agent_chat.test_fast_ack
 module tests.unit.agent_chat.test_fork_history
 module tests.unit.agent_chat.test_lead_turn_host_restart
 module tests.unit.agent_chat.test_node_chat
