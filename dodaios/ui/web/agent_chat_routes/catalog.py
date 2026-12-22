@@ -20,6 +20,7 @@ from dodaios.agent_chat.permissions import (
     default_permission,
     ladder_key,
     permission_modes,
+    safest_mode,
 )
 from dodaios.agent_chat.subagent_transcripts import supports_subagent_discovery
 from dodaios.agent_chat.surface_kits import kit_for
@@ -151,6 +152,29 @@ def _devin_identity(row_id: str, installed: bool | None) -> dict[str, Any]:
     return result
 
 
+def _apply_coding_harness(
+    d: dict[str, Any], surface: str, row: Any, runner: str, ladder: str, prefs: Any
+) -> None:
+    from dodaios.agent_chat.catalog import OLLAMA_IDS
+
+    if surface == "agent" and row.id in OLLAMA_IDS:
+        d.update(
+            harness="Dodaios" if runner == "api" else row.label,
+            model_source_id="ollama",
+            harness_agent=row.harness_agent,
+            default_harness=row.default_harness,
+            models_source="curated",
+            curated_models=[],
+            label="Ollama",
+            default_permission_mode=safest_mode(ladder),
+            speed_picker=False,
+            cloud=None,
+            hidden_models=list(prefs.hidden("ollama")),
+            effort_levels=d["effort_levels"] if runner == "api" else [],
+            default_effort="",
+        )
+
+
 def _catalog_rows(
     surface: str, live_models: dict[str, list[dict[str, Any]]]
 ) -> list[dict[str, Any]]:
@@ -167,7 +191,10 @@ def _catalog_rows(
     agents = surface == agent_provider_prefs.AGENT_SURFACE
     plain = kit_for(surface).plain
     rows: list[dict[str, Any]] = []
-    for row in rows_for(surface):
+    from dodaios.agent_chat.catalog import OLLAMA_SEATS
+
+    seats = OLLAMA_SEATS if surface == "agent" else ()
+    for row in (*rows_for(surface), *seats):
         d = row.to_dict()
         runner = _r.resolve_runner(row.id, surface=surface)
         d["runner"] = runner
@@ -232,6 +259,7 @@ def _catalog_rows(
         if agents:
             d["enabled"] = prefs.enabled(row.id)
         d["hidden_models"] = list(prefs.hidden(row.id))
+        _apply_coding_harness(d, surface, row, runner, ladder, prefs)
         rows.append(d)
     return rows
 
