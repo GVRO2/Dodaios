@@ -23,7 +23,6 @@ module tests.unit.agent_chat.test_ollama_coding
 module tests.unit.agent_chat.test_opening_messages
 module tests.unit.agent_chat.test_prompt_suggestions
 module tests.unit.agent_chat.test_remote_follower
-module tests.unit.agent_chat.test_reply_context
 module tests.unit.agent_chat.test_thread_loop
 module tests.unit.agent_chat.test_turn_host_all_runners
 module tests.unit.agent_chat.test_voice_hangup_continuation
