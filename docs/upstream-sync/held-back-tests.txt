@@ -17,7 +17,6 @@ module tests.unit.agent_chat.test_fork_history
 module tests.unit.agent_chat.test_lead_turn_host_restart
 module tests.unit.agent_chat.test_node_chat
 module tests.unit.agent_chat.test_observer_snapshot
-module tests.unit.agent_chat.test_ollama_coding
 module tests.unit.agent_chat.test_opening_messages
 module tests.unit.agent_chat.test_remote_follower
 module tests.unit.agent_chat.test_turn_host_all_runners
