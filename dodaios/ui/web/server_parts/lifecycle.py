@@ -275,6 +275,11 @@ class LifecycleMixin(_HostBase):
                 )
 
         # These owners must settle before shutdown closes their registries.
+        # Where the provider-health sweep is kept across a restart (health_seed).
+        from dodaios.core.config import DATA_DIR
+
+        self.app.state.provider_health_seed_dir = DATA_DIR / "cache"
+
         self._schedule_registry_bootstraps()
 
         self._start_board_aggregator()
