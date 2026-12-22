@@ -49,7 +49,6 @@ from dodaios.agent_chat.runner_cli.agy import (
 from dodaios.agent_chat.runner_cli.base import (
     _CLAUDE_CODE_RUNNERS,
     _REMOTE_PLANNING,
-    _TURN_SEATS,
     CLI_BINARIES,
     CliPlan,
     CliUnavailable,
@@ -636,24 +635,22 @@ async def _run_cli_once(
         hosted = None
         if tree is None and plan.acp is None and _survives_restart(handle, identity):
             from dodaios.agent_chat import turn_host_client
+            from dodaios.agent_chat.runner_cli.turn import hosted_spawn_args, hosted_turn_meta
 
+            hosted_stdin, close_on = hosted_spawn_args(plan)
             hosted = await turn_host_client.spawn(
                 plan.argv,
                 cwd=str(cwd),
                 env=plan.env,
                 # The host writes the handshake and the prompt itself, so a
                 # restart between spawn and feed cannot leave the CLI waiting.
-                stdin=(
-                    (plan.control_init or "") + plan.stdin_text
-                    if plan.stdin_text is not None
-                    else None
-                ),
+                stdin=hosted_stdin,
                 keep_stdin=plan.keep_stdin,
-                meta=_hosted_meta(handle, runner, plan, cwd, started_at),
+                meta=hosted_turn_meta(handle, runner, plan, cwd, started_at, identity=identity),
                 # Claude Code keeps reading stdin after its result line. This
                 # process closes it once the turn is over; the host does when
                 # no app has read the turn for a while, so the CLI still ends.
-                close_stdin_on="result" if plan.keep_stdin and plan.shape == "claude" else "",
+                close_stdin_on=close_on,
                 cancel=handle.cancel,
             )
         if hosted is not None:
@@ -690,16 +687,22 @@ async def _run_cli_once(
 def _survives_restart(handle: TurnHandle, identity: Any) -> bool:
     """Whether this turn's CLI runs in the turn host and outlives an app restart.
 
-    Threads in the Agentic IDE (surface ``agent``) only: their CLI is a plain
-    coding agent whose whole turn is its own process. A turn running AS
-    Jarvis (``identity``), a goal or a tool-less helper turn depends on state
-    that lives in this process (MCP tool context, approval bridge, goal
-    control) and would lose it across a restart, so it stays a child here.
+    Coding threads (surface ``agent``, no assistant identity) and lead-assistant
+    CLI turns (surface ``jarvis``, including side threads) run in the turn host
+    so an app restart carries them on instead of aborting them. Native goal
+    turns, tool-less helper turns, and gateway-only task turns still run as
+    children of this process.
     """
     session = handle.session
+    surface = getattr(session, "surface", "")
+    if surface == "agent":
+        surface_ok = identity is None
+    elif surface == "jarvis":
+        surface_ok = True
+    else:
+        surface_ok = False
     return (
-        getattr(session, "surface", "") == "agent"
-        and identity is None
+        surface_ok
         and not getattr(handle, "goal_turn", False)
         and not getattr(handle, "tools_disabled", False)
         and not getattr(handle, "gateway_only", False)
@@ -709,21 +712,9 @@ def _survives_restart(handle: TurnHandle, identity: Any) -> bool:
 def _hosted_meta(
     handle: TurnHandle, runner: str, plan: CliPlan, cwd: Path, started_at: float
 ) -> dict[str, Any]:
-    """What a hosted turn needs to be carried on after an app restart."""
-    return {
-        "session_id": handle.session.session_id,
-        "turn_id": handle.turn_id,
-        "runner": runner,
-        "shape": plan.shape,
-        "keep_stdin": plan.keep_stdin,
-        "control": plan.control_init is not None,
-        "vendor_session": plan.vendor_session,
-        "discover": plan.discover is not None,
-        "codex_home": plan.env.get("CODEX_HOME", ""),
-        "seats": dict(_TURN_SEATS.get() or {}),
-        "cwd": str(cwd),
-        "started_at": started_at,
-    }
+    from dodaios.agent_chat.runner_cli.turn import hosted_turn_meta
+
+    return hosted_turn_meta(handle, runner, plan, cwd, started_at)
 
 
 async def _spawn_child(

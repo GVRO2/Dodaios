@@ -956,14 +956,6 @@ async def kill_session_turns(session_id: str) -> int:
     return killed
 
 
-def live_turn_ids() -> set[str]:
-    """Chat turn ids whose CLI runs in the host and is still being read."""
-    client = _client
-    if client is None or not client.connected:
-        return set()
-    return {str(cli.meta.get("turn_id") or "") for cli in client.live()} - {""}
-
-
 def live_processes() -> tuple[int, list[tuple[int, dict[str, Any]]]]:
     """The host's process id and every CLI it runs, each as ``(pid, meta)``.
 
@@ -983,6 +975,14 @@ def live_processes() -> tuple[int, list[tuple[int, dict[str, Any]]]]:
         if pid and turn.get("alive") and pid not in found:
             found[pid] = dict(turn.get("meta") or {})
     return client.host_pid, list(found.items())
+
+
+def live_turn_ids() -> set[str]:
+    """Chat turn ids whose CLI runs in the host and is still being read."""
+    client = _client
+    if client is None or not client.connected:
+        return set()
+    return {str(cli.meta.get("turn_id") or "") for cli in client.live()} - {""}
 
 
 def detach_all() -> None:

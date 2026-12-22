@@ -19,7 +19,6 @@ module tests.unit.agent_chat.test_node_chat
 module tests.unit.agent_chat.test_observer_snapshot
 module tests.unit.agent_chat.test_opening_messages
 module tests.unit.agent_chat.test_remote_follower
-module tests.unit.agent_chat.test_turn_host_all_runners
 module tests.unit.agent_chat.test_voice_hangup_continuation
 module tests.unit.agent_runtimes.test_acp_diff_blocks
 module tests.unit.agentic_ide.test_approved_folders

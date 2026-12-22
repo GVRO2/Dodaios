@@ -409,9 +409,35 @@ class RestoreMixin(_HostBase):
             else:
                 await asyncio.wrap_future(task)
 
-    def _may_be_hosted(self, session_id: str) -> bool:
+    def _turn_runner(self, session_id: str, turn_id: str) -> str:
+        """Runner recorded on ``turn_started`` for ``turn_id``, or ``""``."""
+        if not turn_id:
+            return ""
+        try:
+            events = self.store.list_events(session_id, tail=200)
+        except sqlite3.Error as exc:
+            _s.log.debug("agent chat %s: turn runner lookup failed: %s", session_id, exc)
+            return ""
+        for ev in reversed(events):
+            if ev.get("kind") != "turn_started":
+                continue
+            payload = ev.get("payload") or {}
+            if str(payload.get("turn_id") or "") == turn_id:
+                return str(payload.get("runner") or "")
+        return ""
+
+    def _may_be_hosted(self, session_id: str, turn_id: str = "") -> bool:
         session = self.store.get_session(session_id)
-        return session is not None and session.surface == "agent"
+        if session is None:
+            return False
+        if session.surface == "agent":
+            return True
+        if session.surface != "jarvis":
+            return False
+        runner = self._turn_runner(session_id, turn_id) if turn_id else ""
+        if not runner:
+            runner = _s.session_runner(session)
+        return runner != "brain" and _s.supports_cli_runner(runner)
 
     async def _reattach_hosted(self, orphans: list[tuple[str, str, int, int]]) -> None:
         """Carry on every open thread turn whose CLI the turn host still holds."""

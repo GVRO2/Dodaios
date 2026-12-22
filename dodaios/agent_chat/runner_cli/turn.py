@@ -1409,11 +1409,98 @@ async def _hosted_failover(
     return outcome, handle
 
 
+def hosted_spawn_args(plan: CliPlan) -> tuple[str | None, str]:
+    """Return ``(initial_stdin, close_stdin_on)`` for spawning ``plan`` in the turn host."""
+    if plan.acp is not None:
+        return plan.acp.opening_frame(), "acp_prompt"
+    stdin = (plan.control_init or "") + plan.stdin_text if plan.stdin_text is not None else None
+    close_on = "result" if plan.keep_stdin and plan.shape == "claude" else ""
+    return stdin, close_on
+
+
+def _temp_cleanup_path(plan: CliPlan) -> str:
+    """Path of a per-turn temp config file owned by ``plan.after_turn``, if any."""
+    import functools
+
+    cb = plan.after_turn
+    if isinstance(cb, functools.partial) and cb.func is dodaios_harness.remove_identity_file:
+        if cb.args and isinstance(cb.args[0], Path):
+            return str(cb.args[0])
+    return ""
+
+
+def hosted_turn_meta(
+    handle: TurnHandle,
+    runner: str,
+    plan: CliPlan,
+    cwd: Path,
+    started_at: float,
+    *,
+    identity: dodaios_harness.Identity | None = None,
+) -> dict[str, Any]:
+    """What a hosted turn needs to be carried on after an app restart."""
+    from dodaios.core.protocols import current_chat_turn
+    from dodaios.tasks.context import client_timezone
+
+    meta: dict[str, Any] = {
+        "session_id": handle.session.session_id,
+        "turn_id": handle.turn_id,
+        "surface": str(getattr(handle.session, "surface", "") or ""),
+        "runner": runner,
+        "provider": str(getattr(handle.session, "provider", "") or ""),
+        "model": str(getattr(handle.session, "model", "") or ""),
+        "shape": plan.shape,
+        "keep_stdin": plan.keep_stdin,
+        "control": plan.control_init is not None,
+        "vendor_session": plan.vendor_session,
+        "discover": plan.discover is not None,
+        "codex_home": plan.env.get("CODEX_HOME", ""),
+        "claude_config_dir": plan.env.get("CLAUDE_CONFIG_DIR", ""),
+        "seats": dict(_TURN_SEATS.get() or {}),
+        "cwd": str(cwd),
+        "started_at": started_at,
+        "identity": identity is not None,
+    }
+    if identity is not None and identity.path is not None:
+        meta["identity_path"] = str(identity.path)
+    temp_mcp = _temp_cleanup_path(plan)
+    if temp_mcp:
+        meta["temp_mcp_path"] = temp_mcp
+    output_lang = str(getattr(handle, "output_language", "") or "")
+    if output_lang:
+        meta["output_language"] = output_lang
+    stance = str(getattr(handle, "stance", "") or "")
+    if stance:
+        meta["stance"] = stance
+    tz = client_timezone.get()
+    if tz:
+        meta["timezone"] = tz
+    origin = current_chat_turn.get()
+    if origin is not None and origin.session_id == handle.session.session_id:
+        meta["turn_origin"] = {
+            "user_text": origin.user_text,
+            "direct_user": origin.direct_user,
+            "trace_id": origin.trace_id,
+            "span_id": origin.span_id,
+            "parent_span_id": origin.parent_span_id,
+            "origin": origin.origin,
+        }
+    if plan.acp is not None:
+        meta["acp"] = plan.acp.to_hosted_meta()
+    return meta
+
+
 def _hosted_plan_from_meta(turn_id: str, meta: dict[str, Any]) -> CliPlan:
     shape = str(meta.get("shape") or "text")
     codex_home = str(meta.get("codex_home") or "")
     claude_config_dir = str(meta.get("claude_config_dir") or "")
     resume = str(meta.get("vendor_session") or "") or None
+    acp_meta = meta.get("acp")
+    acp = None
+    if isinstance(acp_meta, dict):
+        from dodaios.agent_runtimes.acp import AcpTurn
+
+        acp = AcpTurn.from_hosted_meta(turn_id, acp_meta)
     env: dict[str, str] = {}
     if codex_home:
         env["CODEX_HOME"] = codex_home
@@ -1421,9 +1508,14 @@ def _hosted_plan_from_meta(turn_id: str, meta: dict[str, Any]) -> CliPlan:
         env["CLAUDE_CONFIG_DIR"] = claude_config_dir
     native_title = None
     record_title = None
-    # Upstream also excludes Ollama seats here; this fork carries no Ollama
-    # provider rows yet (its own held-back cluster), so every codex shape qualifies.
-    if shape == "codex" and not meta.get("identity"):
+    from dodaios.agent_chat.catalog import OLLAMA_IDS
+
+    if (
+        acp is None
+        and shape == "codex"
+        and not meta.get("identity")
+        and meta.get("provider") not in OLLAMA_IDS
+    ):
         from dodaios.agent_chat.runner_cli.codex import _codex_title_hooks
 
         native_title, record_title = _codex_title_hooks(env, str(meta.get("model") or ""), None)
@@ -1431,16 +1523,35 @@ def _hosted_plan_from_meta(turn_id: str, meta: dict[str, Any]) -> CliPlan:
         argv=[],
         env=env,
         stdin_text=None,
-        shape=shape if shape in _SHAPES else "text",
+        shape="acp" if acp is not None else (shape if shape in _SHAPES else "text"),
         vendor_session=resume,
         keep_stdin=bool(meta.get("keep_stdin")),
         # Only its presence matters from here on: control requests are answered.
         control_init="" if meta.get("control") else None,
         discover=_kimi_session_after if meta.get("discover") else None,
+        acp=acp,
         native_title=native_title,
         record_title=record_title,
     )
 
+
+def _hosted_is_identity(meta: dict[str, Any], session: Any) -> bool:
+    if "identity" in meta:
+        return bool(meta.get("identity"))
+    if getattr(session, "surface", "") != "jarvis":
+        return False
+    from dodaios.agent_chat.surface_kits import kit_for
+
+    jarvis_kit = kit_for("jarvis")
+    return bool(jarvis_kit.brain_runner and jarvis_kit.cli_seats)
+
+
+def _hosted_started_work(handle: TurnHandle) -> bool:
+    return any(
+        ev.get("kind") in {"tool_call", "text_delta", "assistant_message", "assistant_text"}
+        and str((ev.get("payload") or {}).get("turn_id") or "") == handle.turn_id
+        for ev in (getattr(handle, "history", ()) or ())
+    )
 
 async def resume_hosted_cli_turn(handle: TurnHandle, proc: Any) -> str | None:
     """Carry on a thread turn whose CLI kept running in the turn host.
