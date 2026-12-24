@@ -22,14 +22,12 @@ module tests.unit.audio.test_capture_responsiveness
 module tests.unit.audio.test_dictation_cue_latency
 module tests.unit.audio.test_isolated_capture
 module tests.unit.dictation.test_dictation_cue
-module tests.unit.dictation.test_preview_encoder
 module tests.unit.live.test_delegated_tool_conversation
 module tests.unit.live.test_native_tool_conversation
 module tests.unit.live.test_voice_action_latency_optimizations
 module tests.unit.live.test_voice_caption_context
 module tests.unit.live.test_voice_chat_agent_links
 module tests.unit.live.test_voice_latency_honesty_regressions
-module tests.unit.plugins.stt.test_fwhisper_background
 module tests.unit.plugins.wake.test_dodaios_provider
 module tests.unit.realtime.test_voice_handoff_latency
 module tests.unit.speech.test_dictation_shortcut_capture
