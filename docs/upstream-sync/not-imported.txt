@@ -3,11 +3,7 @@
 dodaios/agent_chat/cloud_sync.py
 dodaios/agent_chat/draft_cards.py
 dodaios/agent_chat/fast_ack.py
-dodaios/agent_chat/handoff.py
-dodaios/agent_chat/handoff_cloud.py
-dodaios/agent_chat/handoff_computer.py
 dodaios/agent_chat/handoff_store.py
-dodaios/agent_chat/handoff_workspace.py
 dodaios/agent_chat/memories_used.py
 dodaios/agent_chat/ollama_coding.py
 dodaios/agent_chat/progress_caption.py
@@ -113,7 +109,6 @@ dodaios/ui/web/frontend/src/components/agentic/threads/ThreadAutomation.test.tsx
 dodaios/ui/web/frontend/src/components/agentic/threads/ThreadAutomation.tsx
 dodaios/ui/web/frontend/src/components/agentic/threads/ThreadChangedFiles.tsx
 dodaios/ui/web/frontend/src/components/agentic/threads/ThreadGitActions.tsx
-dodaios/ui/web/frontend/src/components/agentic/threads/ThreadHandoff.test.tsx
 dodaios/ui/web/frontend/src/components/agentic/threads/ThreadHandoverChip.tsx
 dodaios/ui/web/frontend/src/components/agentic/threads/ThreadPickers.ollama.test.tsx
 dodaios/ui/web/frontend/src/components/agentic/threads/ThreadPromptRail.test.tsx
@@ -241,7 +236,6 @@ tests/unit/ci/test_dcr_discovery_canary.py
 tests/unit/ci/test_folio_mutation_check.py
 tests/unit/ci/test_review_pool.py
 tests/unit/clis/test_probe_snapshot.py
-tests/unit/computers/test_handoff_ssh.py
 tests/unit/computers/test_thread_move_over_ssh.py
 tests/unit/core/test_config_writer_realtime_drift_pin.py
 tests/unit/core/test_view_invalidation.py
