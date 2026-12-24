@@ -289,6 +289,37 @@ async def _name_model(svc: Any, session_id: str) -> None:
         _r.log.warning("agent chat %s: model not read", session_id, exc_info=True)
 
 
+def _recent_frame(store: Any, session_id: str) -> str:
+    """Only show complete, top-level message pairs from the current conversation."""
+    recent = []
+    for event in store.recent_chat_events(session_id):
+        payload = event["payload"]
+        if not isinstance(payload, dict) or payload.get("voice_transcript"):
+            recent = []
+            continue
+        if event["kind"] != "assistant_text":
+            if event["kind"] != "user_message" or any(
+                payload.get(key) for key in ("origin", "author", "steered")
+            ):
+                recent = []
+                continue
+        elif not recent or any(
+            payload.get(key) for key in ("agent_id", "media_only", "fast_ack")
+        ):
+            continue
+        recent.append(event)
+    if not recent:
+        return ""
+    return json.dumps({"type": "recent", "events": recent}, ensure_ascii=False)
+
+
+async def _send_recent(ws: WebSocket, store: Any, session_id: str) -> None:
+    if ws.query_params.get("recent") == "1" and hasattr(store, "recent_chat_events"):
+        frame = await asyncio.to_thread(_recent_frame, store, session_id)
+        if frame:
+            await ws.send_text(frame)
+
+
 async def _snapshot_events(
     ws: WebSocket, svc: Any, session: Any, after: int
 ) -> tuple[list[dict[str, Any]], int] | None:
@@ -310,7 +341,49 @@ async def _snapshot_events(
         events = await asyncio.to_thread(
             mark_archived_speech, events, getattr(ws.app.state, "session_store", None)
         )
-    return events, events[-1]["seq"] if events else after
+    last = events[-1]["seq"] if events else after
+    if after == 0 and ws.query_params.get("pages") == "1" and len(events) > 96:
+        # Voice archives need a whole-conversation pass to match legacy calls.
+        # Send the annotated result in small frames so parsing yields to input.
+        for start in range(0, len(events), 96):
+            frame = await asyncio.to_thread(
+                json.dumps, {"type": "history", "events": events[start : start + 96]},
+                separators=(",", ":"), ensure_ascii=False,
+            )
+            await ws.send_text(frame)
+        return [], last
+    return events, last
+
+
+async def _send_snapshot(
+    ws: WebSocket, svc: Any, session: Any, session_id: str, after: int
+) -> int | None:
+    """Send the snapshot frame; return its last seq, or None when the stream ends here."""
+    snapshot_data = await _snapshot_events(ws, svc, session, after)
+    if snapshot_data is None:
+        return None
+    events, last_seq = snapshot_data
+    current = await asyncio.to_thread(svc.store.get_session, session_id)
+    if current is None:
+        await ws.close(code=4404, reason="session not found")
+        return None
+    if current.cleared_seq > last_seq:
+        await ws.close(code=1013, reason="history changed; reconnect")
+        return None
+    d = current.to_dict()
+    d["running"] = _r._reported_running(svc, session_id)
+    d["pending_approvals"] = svc.pending_approvals(session_id)
+    d["pending_questions"] = svc.pending_questions(session_id)
+    # A long history can be many megabytes. Keep the same text frame as
+    # send_json, without serializing every tool result on the serving loop.
+    snapshot = await asyncio.to_thread(
+        json.dumps,
+        {"type": "snapshot", "session": d, "events": events},
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    await ws.send_text(snapshot)
+    return last_seq
 
 
 @router.websocket("/sessions/{session_id}/ws")
@@ -339,6 +412,8 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
     # Subscribe BEFORE reading the snapshot so nothing falls between the two.
     q = svc.subscribe(session_id)
     try:
+        if after == 0:
+            await _send_recent(ws, svc.store, session_id)
         if session.surface in ("jarvis", "society"):
             from dodaios.agent_chat.send_queue import close_orphans
 
@@ -346,28 +421,9 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
         ensure = getattr(svc, "ensure_remote_reattach", None)
         if callable(ensure):
             await ensure(session_id)
-        snapshot_data = await _snapshot_events(ws, svc, session, after)
-        if snapshot_data is None:
+        last_seq = await _send_snapshot(ws, svc, session, session_id, after)
+        if last_seq is None:
             return
-        events, last_seq = snapshot_data
-        current = await asyncio.to_thread(svc.store.get_session, session_id)
-        if current is None or current.cleared_seq > last_seq:
-            await ws.close(code=1013, reason="history changed; reconnect")
-            return
-        d = current.to_dict()
-        d["running"] = _r._reported_running(svc, session_id)
-        d["pending_approvals"] = svc.pending_approvals(session_id)
-        d["pending_questions"] = svc.pending_questions(session_id)
-        # A long history can be many megabytes. Keep the same text frame as
-        # send_json, without serializing every tool result on the serving loop.
-        snapshot = await asyncio.to_thread(
-            json.dumps,
-            {"type": "snapshot", "session": d, "events": events},
-            separators=(",", ":"),
-            ensure_ascii=False,
-        )
-        await ws.send_text(snapshot)
-        del snapshot, events
 
         async def _reader() -> None:
             # The client sends nothing meaningful; reading detects the close.
