@@ -15,29 +15,17 @@ class BlobStoreMixin:
 
     blobs: blob_offload.BlobStore | None
     _scans: session_reader.ReadConnection
+    _opening: session_reader.HistoryReader
+    _history: session_reader.HistoryReader
 
     def preload_events(self, session_id: str) -> list[dict[str, Any]] | None:
-        """Return only a complete, small visible transcript for speculative reads."""
-        with self._history.read() as conn:
-            floor = session_reader.cleared_seq(conn, session_id)
-            if conn.execute(
-                "SELECT 1 FROM agent_chat_events WHERE session_id = ? AND seq >= ? "
-                "ORDER BY seq LIMIT 1 OFFSET 128", (session_id, floor),
-            ).fetchone():
-                return None
-            rows = conn.execute(
-                "SELECT seq, ts_ms, kind, CASE WHEN length(CAST(payload AS BLOB)) <= ? "
-                "THEN CAST(payload AS BLOB) END AS payload FROM agent_chat_events "
-                "WHERE session_id = ? AND seq >= ? ORDER BY seq LIMIT 128",
-                (512 * 1024, session_id, floor),
-            ).fetchall()
-            remaining = 512 * 1024
-            for row in rows:
-                payload = row["payload"]
-                if payload is None or len(payload) > remaining or b'"_blobs"' in payload:
-                    return None
-                remaining -= len(payload)
-        return self._decode_event_rows(rows)
+        """Only complete small transcripts can seed the sidebar cache."""
+        rows = self._opening.preload(session_id)
+        return self._decode_event_rows(rows) if rows is not None else None
+
+    def recent_chat_events(self, session_id: str) -> list[dict[str, Any]]:
+        """Display-only rows. Never use these to resume a subscription."""
+        return self._decode_event_rows(self._opening.recent(session_id))
 
     def _decode_event_rows(
         self, rows: Sequence[sqlite3.Row], *, hydrate: bool = True
@@ -65,28 +53,5 @@ class BlobStoreMixin:
         return out
 
     def snapshot_page(self, session_id: str, after: int, through: int) -> tuple[str, int]:
-        """Encode one bounded history page, hydrating any offloaded payload text."""
-        parts: list[str] = []
-        size = 0
-        with self._scans.read() as conn:
-            cursor = conn.execute(
-                "SELECT seq, json_object('seq', seq, 'ts_ms', ts_ms, 'kind', kind, "
-                "'payload', json(CASE WHEN json_valid(payload) THEN payload ELSE '{}' END)) "
-                "FROM agent_chat_events WHERE session_id = ? AND seq > ? AND seq <= ? "
-                "AND seq >= (SELECT cleared_seq FROM agent_chat_sessions WHERE session_id = ?) "
-                "ORDER BY seq LIMIT 96",
-                (session_id, after, through, session_id),
-            )
-            try:
-                for seq, event in cursor:
-                    event = blob_offload.hydrate_json(event, self.blobs)
-                    parts.append(event)
-                    after = seq
-                    size += len(event)
-                    if size >= 512 * 1024:
-                        break
-            finally:
-                cursor.close()
-        if not parts:
-            return "", after
-        return '{"type":"history","events":[' + ",".join(parts) + "]}", after
+        """One ordered part of a coding thread's initial WebSocket snapshot."""
+        return self._history.page(session_id, after, through)

@@ -943,7 +943,7 @@ async def connect_start(
                 ),
             )
 
-    session = await start_connect_flow(handler, spec, plugin_id)
+        session = await start_connect_flow(handler, spec, plugin_id)
 
     registry = get_registry()
     registry.put(handler, session)

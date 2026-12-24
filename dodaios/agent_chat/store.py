@@ -117,6 +117,12 @@ CREATE TABLE IF NOT EXISTS agent_chat_thread_owners (
 );
 CREATE INDEX IF NOT EXISTS idx_agent_chat_sessions_updated
     ON agent_chat_sessions(updated_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_agent_chat_events_user_msg
+    ON agent_chat_events(session_id, ts_ms)
+    WHERE kind = 'user_message';
+CREATE INDEX IF NOT EXISTS idx_agent_chat_events_text_search
+    ON agent_chat_events(session_id, seq)
+    WHERE kind IN ('user_message', 'agent_message', 'assistant_text');
 CREATE TABLE IF NOT EXISTS jarvis_chat_selection (
     id          INTEGER PRIMARY KEY CHECK (id = 1),
     provider    TEXT NOT NULL,
@@ -410,8 +416,10 @@ class AgentChatStore(
             )
             self._conn.commit()
         self._sessions = session_reader.SessionReader(self._path, self._conn, self._lock)
+        self._opening = session_reader.HistoryReader(self._path, self._conn, self._lock)
         self._scans = session_reader.ReadConnection(self._path, self._conn, self._lock, _fold)
         self._history = session_reader.HistoryReader(self._path, self._conn, self._lock)
+        self._history.hydrate_json = lambda raw: blob_offload.hydrate_json(raw, self.blobs)
         self._voice = session_reader.ReadConnection(self._path, self._conn, self._lock)
         self._next_seq: dict[str, int] = {}
         self._has_user_message: set[str] = set()
@@ -522,6 +530,7 @@ class AgentChatStore(
 
     def close(self) -> None:
         self._sessions.close()
+        self._opening.close()
         self._scans.close()
         self._history.close()
         self._voice.close()
@@ -665,13 +674,7 @@ class AgentChatStore(
 
     def assistant_texts(self, session_id: str, *, limit: int = 300) -> list[tuple[int, str]]:
         """The newest ``limit`` messages the assistant wrote in a session, newest first."""
-        with self._history.read() as conn:
-            rows = conn.execute(
-                "SELECT ts_ms, json_extract(payload, '$.text') AS text FROM agent_chat_events "
-                "WHERE session_id = ? AND kind = 'assistant_text' ORDER BY seq DESC LIMIT ?",
-                (session_id, int(limit)),
-            ).fetchall()
-        return [(int(r["ts_ms"]), str(r["text"] or "")) for r in rows]
+        return self._history.assistant_texts(session_id, limit=limit)
 
     def title_is_automatic(self, session: AgentChatSession) -> bool:
         """Whether ``session``'s title is still the one its first message gave it.

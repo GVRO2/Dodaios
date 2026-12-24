@@ -25,7 +25,6 @@ dodaios/assets/wakeword/dodaios.npz
 dodaios/assets/wakeword/dodaios.sha256
 dodaios/audio/capture_host.py
 dodaios/audio/capture_io.py
-dodaios/audio/resample.py
 dodaios/core/wake_model.py
 dodaios/evals/proactive_eval.py
 dodaios/live/chat_handoff.py
@@ -202,7 +201,6 @@ tests/unit/agent_chat/test_memories_used.py
 tests/unit/agent_chat/test_mid_thread_switch.py
 tests/unit/agent_chat/test_model_default_effort.py
 tests/unit/agent_chat/test_node_chat.py
-tests/unit/agent_chat/test_observer_snapshot.py
 tests/unit/agent_chat/test_ollama_coding.py
 tests/unit/agent_chat/test_opening_messages.py
 tests/unit/agent_chat/test_progress_caption.py
@@ -233,9 +231,7 @@ tests/unit/api_v1/test_dodaios_api_v1.py
 tests/unit/audio/test_capture_responsiveness.py
 tests/unit/audio/test_dictation_cue_latency.py
 tests/unit/audio/test_isolated_capture.py
-tests/unit/audio/test_resample.py
 tests/unit/brain/test_lead_auto_delegation.py
-tests/unit/briefs/test_fast_voice_spawn.py
 tests/unit/ci/test_dcr_discovery_canary.py
 tests/unit/ci/test_folio_mutation_check.py
 tests/unit/ci/test_review_pool.py
@@ -254,7 +250,6 @@ tests/unit/live/test_voice_action_latency_optimizations.py
 tests/unit/live/test_voice_caption_context.py
 tests/unit/live/test_voice_chat_agent_links.py
 tests/unit/live/test_voice_latency_honesty_regressions.py
-tests/unit/marketplace/test_fast_plugin_connect.py
 tests/unit/marketplace/test_plugin_read_only.py
 tests/unit/perf/test_resource_optimizations.py
 tests/unit/perf/test_twenty_agent_responsiveness.py
