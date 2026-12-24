@@ -29,7 +29,6 @@ module tests.unit.live.test_voice_caption_context
 module tests.unit.live.test_voice_chat_agent_links
 module tests.unit.live.test_voice_latency_honesty_regressions
 module tests.unit.plugins.wake.test_dodaios_provider
-module tests.unit.realtime.test_voice_handoff_latency
 module tests.unit.speech.test_dictation_shortcut_capture
 module tests.unit.speech.test_wake_russian
 test tests.contract.test_live_shell_access::test_deferred_shell_schema_and_index_share_one_voice_snapshot
