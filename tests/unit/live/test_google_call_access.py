@@ -238,6 +238,7 @@ async def test_a_client_with_its_own_devices_is_muted_and_set_by_typing(monkeypa
         volume: Any = None,
         audio: Any = None,
         record: Any = None,
+        words: Any = None,
     ) -> None:
         assert harness is not None
         assert call == CallOptions(voice="Cleo", thinking_model="gemini-4-neon-high")
@@ -485,9 +486,9 @@ async def test_the_persons_choice_about_talking_over_reaches_the_microphone(
     built: list[bool] = []
 
     class Recorded(google_call_audio.CallAudio):
-        def __init__(self, pipe: Any, *, interruptions: bool) -> None:
+        def __init__(self, pipe: Any, *, interruptions: bool, server: Any = None) -> None:
             built.append(interruptions)
-            super().__init__(pipe, interruptions=interruptions)
+            super().__init__(pipe, interruptions=interruptions, server=server)
 
     monkeypatch.setattr(google_call_audio, "CallAudio", Recorded)
     cfg = config("subscription")
@@ -667,7 +668,9 @@ async def test_a_hang_up_ends_the_call_for_the_person_at_once(monkeypatch):
 
     assert await asyncio.wait_for(task, timeout=4.0) == pl.HANGUP_HOTKEY
     assert closed == []
-    assert pipe.published == []
+    from dodaios.core.events import RealtimeSessionReady
+
+    assert [type(event) for event in pipe.published] == [RealtimeSessionReady]
     assert pipe.sounded == 1
     assert all(not handlers for handlers in pipe._bus.handlers.values())
     # The client is kept until it has hung up, then its tools are closed too.
@@ -693,7 +696,12 @@ def _said() -> tuple[Any, ...]:
 async def test_what_was_said_is_filed_before_the_call_is_over(monkeypatch, no_bridge):
     """The chat's recap said that no conversation was recorded, after every call:
     the client keeps the words to itself until its voice chat stops."""
-    from dodaios.core.events import VoiceTurnCompleted, VoiceTurnStarted
+    from dodaios.core.events import (
+        RealtimeSessionReady,
+        VoiceTranscriptUpdated,
+        VoiceTurnCompleted,
+        VoiceTurnStarted,
+    )
     from dodaios.speech import pipeline as pl
 
     cfg = config("subscription")
@@ -703,6 +711,7 @@ async def test_what_was_said_is_filed_before_the_call_is_over(monkeypatch, no_br
     listening = asyncio.Event()
 
     async def client(_mgr: Any, _exe: str, report: Any, **options: Any) -> None:
+        options["controls"](SimpleNamespace(own_audio=True, model="Gemini account model"))
         await report("active")
         listening.set()
         try:
@@ -721,9 +730,17 @@ async def test_what_was_said_is_filed_before_the_call_is_over(monkeypatch, no_br
 
     assert await asyncio.wait_for(task, 2) == pl.HANGUP_HOTKEY
     # Filed before the call returned: turns that come after its end are filed nowhere.
+    captions = [event for event in pipe.published if isinstance(event, VoiceTranscriptUpdated)]
+    ready = pipe.published.pop(0)
+    assert isinstance(ready, RealtimeSessionReady) and ready.model == "Gemini account model"
+    pipe.published = [event for event in pipe.published if event not in captions]
     kinds = [type(event) for event in pipe.published]
     assert kinds == [VoiceTurnStarted, VoiceTurnCompleted, VoiceTurnStarted, VoiceTurnCompleted]
     first, second = pipe.published[1], pipe.published[3]
+    # The call's captions end as exactly what the client wrote down.
+    assert [(c.role, c.text) for c in captions][:2] == [
+        ("user", first.user_text), ("assistant", first.jarvis_text),
+    ]
     assert (first.user_text, first.jarvis_text) == (
         "Wie viel ist zwei plus zwei?", "Zwei plus zwei ist vier.",  # i18n-allow
     )
@@ -732,7 +749,7 @@ async def test_what_was_said_is_filed_before_the_call_is_over(monkeypatch, no_br
     )
     assert pipe.published[0].turn_index == 0 and pipe.published[2].turn_index == 1
     assert (first.user_lang, first.jarvis_lang) == ("de", "de")
-    assert (first.provider, first.model, first.tier) == ("gemini-live", "Gemini Live", "realtime")
+    assert (first.provider, first.model, first.tier) == ("gemini-live", ready.model, "realtime")
     # At the times the client recorded, not at the end of the call.
     assert [event.timestamp_ns for event in pipe.published] == [1_000, 2_000, 3_000, 9_000]
     # The next typed turn can tell a call that did something from one that only talked.
@@ -757,7 +774,7 @@ async def test_a_call_the_client_ended_files_its_text_without_a_second_goodbye(
     _call_with(monkeypatch, pipe, client)
 
     assert await google_subscription_call.run_subscription_call(pipe) == pl.HANGUP_HOTKEY
-    assert [event.turn_id for event in pipe.published] == [
+    assert [event.turn_id for event in pipe.published if hasattr(event, "turn_id")] == [
         "call-123-1", "call-123-1", "call-123-2", "call-123-2",
     ]
     # The session's own end sounds it and takes the surface away, as for every call.
@@ -908,10 +925,16 @@ async def test_google_voice_tools_auth_admit_invoke_and_revoke(tmp_path, monkeyp
     # The app's approval card stays the gate for a tool that changes something.
     assert opts["permissions"]["allow"] == [
         "mcp(dodaios/get_call_context)",
+        "mcp(dodaios/end_call)",
         "mcp(dodaios/get_weather)",
         "mcp(dodaios/send_mail)",
     ]
-    assert opts["permissions"]["deny"] == ["command(*)", "write_file(*)"]
+    assert {
+        "command(*)",
+        "write_file(*)",
+        "read_file(*)",
+        "edit_file(*)",
+    }.issubset(opts["permissions"]["deny"])
     # Plan mode drafted a plan instead of calling a tool.
     assert opts["agentMode"] == ""
     rules = (workspace / "AGENTS.md").read_text(encoding="utf-8")
@@ -1384,3 +1407,469 @@ async def test_voice_call_route_blocks_non_loopback_in_subscription_mode():
         await voice_call_routes.voice_call(req)
     assert exc.value.status_code == 403
     assert exc.value.detail == "google-voice-local-only"
+
+
+class _Held:
+    """A client held ready, as the standby hands it to a call."""
+
+    def __init__(self) -> None:
+        from dodaios.live.client_audio import ClientAudio
+
+        async def nothing(*_a: Any) -> None:
+            return None
+
+        self.server = ClientAudio(nothing, nothing, nothing)
+        self.client = SimpleNamespace(prepared=True)
+        self.bound: list[str] = []
+        self.closed = 0
+
+    def bind(self, call_id: str, used: list[tuple[int, str]]) -> None:
+        self.bound.append(call_id)
+
+    async def close(self) -> None:
+        self.closed += 1
+
+
+async def _held_call(monkeypatch, pipe: _FakePipe, client: Any) -> _Held:
+    from dodaios.speech import google_call_standby
+
+    held = _Held()
+    await held.server.start()
+    _call_with(monkeypatch, pipe, client)
+    rang: list[str] = []
+
+    async def ring(_pipe: Any, _played: Any = None) -> None:
+        rang.append("ring")
+
+    monkeypatch.setattr("dodaios.speech.realtime_session_runner.ring_until_cancelled", ring)
+    pipe.rang = rang  # type: ignore[attr-defined]
+
+    async def take(_terms: Any) -> _Held:
+        google_call_standby.standby.in_call = True
+        return held
+
+    monkeypatch.setattr(google_call_standby.standby, "take", take)
+    return held
+
+
+async def test_a_call_on_a_client_held_ready_is_open_at_once(monkeypatch, no_bridge):
+    """The client held ready only starts its voice: the call shows itself open as
+    soon as that has begun and keeps the person's words until the client hears."""
+    from dodaios.speech import google_call_audio, google_call_standby
+
+    pipe = _FakePipe(config("subscription"))
+    kept: list[float] = []
+    monkeypatch.setattr(google_call_audio.CallAudio, "keep_words",
+                        lambda self, after_s=0.0: kept.append(after_s))
+    seen: list[Any] = []
+
+    async def client(_mgr: Any, _exe: str, report: Any, **options: Any) -> None:
+        seen.append(options.get("client"))
+        options["controls"](_OwnAudio())
+        await report("early")
+        assert pipe.transitions[-1] == "LISTENING" and pipe.cues == 1
+        await report("active")
+        await report("ended")
+
+    held = await _held_call(monkeypatch, pipe, client)
+    await google_subscription_call.run_subscription_call(pipe)
+
+    assert seen == [held.client]
+    assert held.bound == ["call-123"] and held.closed == 1
+    # One "listening" and one cue, although both "early" and "active" came.
+    assert pipe.transitions.count("LISTENING") == 1 and pipe.cues == 1
+    assert kept and kept[0] > 0  # the cue's own sound is not kept
+    assert pipe.rang == []  # nothing to wait for: no ringback
+    assert google_call_standby.standby.in_call is False
+
+
+async def test_a_client_held_ready_that_gave_up_is_replaced_by_a_fresh_one(monkeypatch, no_bridge):
+    pipe = _FakePipe(config("subscription"))
+    calls: list[Any] = []
+
+    async def client(_mgr: Any, _exe: str, report: Any, **options: Any) -> None:
+        calls.append(options.get("client"))
+        if options.get("client") is not None:
+            options["record"](())
+            await report("stale")
+            return
+        await asyncio.sleep(0.05)  # a fresh client takes its time
+        options["controls"](_OwnAudio())
+        await report("active")
+        await report("ended")
+
+    held = await _held_call(monkeypatch, pipe, client)
+    await asyncio.wait_for(google_subscription_call.run_subscription_call(pipe), 5)
+
+    assert calls == [held.client, None]
+    assert held.closed == 1
+    # The fresh client was connected with the ringback, and then shown open.
+    assert pipe.rang == ["ring"]
+    assert pipe.transitions.count("LISTENING") == 1
+    assert pipe._last_realtime_start_error is None
+
+
+async def test_the_standby_hands_out_only_a_client_that_fits_the_call():
+    from dodaios.speech.google_call_standby import ReadyClient, Standby, Terms
+
+    closed: list[str] = []
+
+    class _Ready(ReadyClient):
+        @property
+        def alive(self) -> bool:
+            return True
+
+        async def close(self, record: Any = None) -> None:
+            closed.append(self.terms.language)
+
+    terms = Terms("de", "spoken", CallOptions())
+    keeper = Standby()
+    keeper._ready = _Ready(terms)
+    assert await keeper.take(terms) is not None
+    keeper.after_call()
+
+    # Another language: the client was told the wrong one, it is not used.
+    keeper._ready = _Ready(Terms("en", "spoken", CallOptions()))
+    assert await keeper.take(terms) is None
+    await asyncio.sleep(0)
+    await keeper.close()
+    assert closed == ["en"]
+
+
+async def test_a_call_waits_for_the_client_that_is_being_made_ready():
+    from dodaios.speech.google_call_standby import ReadyClient, Standby, Terms
+
+    terms = Terms("de", "chosen", CallOptions())
+    keeper = Standby()
+    made = asyncio.Event()
+
+    class _Ready(ReadyClient):
+        @property
+        def alive(self) -> bool:
+            return True
+
+    async def make() -> ReadyClient:
+        await made.wait()
+        keeper._ready = _Ready(terms)
+        return keeper._ready
+
+    keeper._making = asyncio.create_task(make())
+    taking = asyncio.create_task(keeper.take(terms))
+    await asyncio.sleep(0.05)
+    assert not taking.done()
+    made.set()
+    assert await asyncio.wait_for(taking, 2) is not None
+
+
+async def test_the_clients_row_does_not_say_when_the_app_speaks(monkeypatch, no_bridge):
+    """With the app's own speaker, what it plays says when the call speaks; the
+    row said so half a second off and the Dodaios Bar flickered."""
+    from dodaios.speech import pipeline as pl
+
+    pipe = _FakePipe(config("subscription"))
+
+    async def client(_mgr: Any, _exe: str, report: Any, **options: Any) -> None:
+        options["controls"](_OwnAudio())
+        await report("active")
+        await options["phase"]("speaking")
+        await options["phase"]("thinking")
+        await options["phase"]("listening")
+        await report("ended")
+
+    _call_with(monkeypatch, pipe, client)
+    await google_subscription_call.run_subscription_call(pipe)
+
+    assert pl.TurnTakingState.JARVIS_SPEAKING not in pipe.turn_states
+    assert pipe.turn_states[:2] == [pl.TurnTakingState.PROCESSING, pl.TurnTakingState.LISTENING]
+
+
+async def test_the_tools_of_a_client_held_ready_close_in_the_task_that_opened_them(monkeypatch):
+    """The tool server's task group must be left in the task that entered it; the
+    call that took the client over closed it from another (RuntimeError)."""
+    from contextlib import asynccontextmanager
+
+    from dodaios.live import antigravity_handoff
+    from dodaios.speech import google_voice_tools
+    from dodaios.speech.google_call_standby import ReadyClient, Terms
+
+    tasks: list[str] = []
+
+    @asynccontextmanager
+    async def fake_open(*_a: Any, **_kw: Any):
+        tasks.append(f"open in {id(asyncio.current_task())}")
+        try:
+            yield SimpleNamespace(bind=lambda *_: None)
+        finally:
+            tasks.append(f"close in {id(asyncio.current_task())}")
+
+    class _Client:
+        alive = True
+        workspace = None
+
+        def __init__(self, *_a: Any, **_kw: Any) -> None:
+            pass
+
+        async def start(self) -> str:
+            return "eligible"
+
+        async def prepare(self) -> bool:
+            return True
+
+        async def close(self, _record: Any = None) -> None:
+            return None
+
+    monkeypatch.setattr(google_voice_tools.GoogleVoiceTools, "open", fake_open)
+    monkeypatch.setattr(antigravity_handoff, "VoiceClient", _Client)
+    ready = ReadyClient(Terms("de", "chosen", CallOptions()))
+    assert await asyncio.create_task(ready.prepare(config("subscription"), "/usr/bin/agy"))
+    # The call runs in a task of its own and closes the client from there.
+    await asyncio.create_task(ready.close())
+    opened, closed = (entry.split(" in ")[1] for entry in tasks)
+    assert tasks[0].startswith("open") and tasks[1].startswith("close")
+    assert opened == closed
+
+
+async def test_a_call_takes_over_a_client_once_it_was_told_who_it_is():
+    """Waiting for the answer to its opening as well took longer than a fresh
+    client, which starts its voice while that answer comes."""
+    from dodaios.speech.google_call_standby import ReadyClient, Standby, Terms
+
+    terms = Terms("de", "chosen", CallOptions())
+    keeper = Standby()
+    candidate = ReadyClient(terms)
+    candidate.client = SimpleNamespace(alive=True, opened=asyncio.Event(), prepared=False)
+    keeper._candidate = candidate
+    keeper._making = asyncio.create_task(asyncio.Event().wait())
+    taking = asyncio.create_task(keeper.take(terms))
+    await asyncio.sleep(0.1)
+    assert not taking.done()
+    candidate.client.opened.set()
+    assert await asyncio.wait_for(taking, 2) is candidate
+    # It is the call's now: the standby does not hand it out again or close it.
+    assert candidate.taken
+    keeper._making.cancel()
+
+
+async def test_a_client_taken_over_before_it_was_ready_is_connected_with_the_ringback(
+    monkeypatch, no_bridge,
+):
+    pipe = _FakePipe(config("subscription"))
+
+    async def client(_mgr: Any, _exe: str, report: Any, **options: Any) -> None:
+        await asyncio.sleep(0.05)  # its voice starts once the opening is answered
+        options["controls"](_OwnAudio())
+        await report("active")
+        await report("ended")
+
+    held = await _held_call(monkeypatch, pipe, client)
+    held.client.prepared = False
+    await google_subscription_call.run_subscription_call(pipe)
+    assert pipe.rang == ["ring"]
+    assert pipe.transitions.count("LISTENING") == 1
+
+
+async def test_a_client_left_behind_by_a_hard_end_is_removed_at_the_next_start(
+    monkeypatch, tmp_path,
+):
+    """A client held ready runs while nobody calls; an app ended hard takes it
+    along before it could clean up. Its conversation stayed in the person's client."""
+    from dodaios.live import antigravity_handoff, client_record
+    from dodaios.speech import google_call_standby
+
+    monkeypatch.setattr(google_call_standby, "_notes", lambda: tmp_path / "ready.json")
+    root = tmp_path / "dodaios-google-voice-abc"
+    workspace = root / "conversation"
+    workspace.mkdir(parents=True)
+    other = tmp_path / "somewhere" / "conversation"
+    other.mkdir(parents=True)
+    google_call_standby._note(workspace, "/usr/bin/agy")
+    google_call_standby._note(other, "/usr/bin/agy")
+    forgotten: list[tuple[str, str]] = []
+
+    async def conversation_in(path: Any) -> str:
+        return "conv-1" if path == workspace else "conv-2"
+
+    async def forget(executable: str, conversation: str, _env: Any) -> None:
+        forgotten.append((executable, conversation))
+
+    monkeypatch.setattr(client_record, "conversation_in", conversation_in)
+    monkeypatch.setattr(client_record, "forget", forget)
+    monkeypatch.setattr(antigravity_handoff, "_client_env", dict)
+
+    await google_call_standby._forget_left_behind()
+
+    assert forgotten == [("/usr/bin/agy", "conv-1")]
+    assert not root.exists()
+    # A folder the system already removed still has its conversation in the client.
+    google_call_standby._note(workspace, "/usr/bin/agy")
+    await google_call_standby._forget_left_behind()
+    assert forgotten[-1] == ("/usr/bin/agy", "conv-1")
+    # Only the app's own call folders are ever removed.
+    assert other.exists()
+    assert google_call_standby._noted() == {}
+
+
+async def test_desktop_call_appshots_reach_only_its_tool_calls():
+    from dodaios.appshot import delivery
+    from dodaios.core.image_references import get_store, scope_for
+    from dodaios.core.voice_tool_context import voice_tool_scope
+
+    tools = GoogleVoiceTools(config("subscription"), "shot-call", "en", _FakeBridge())
+    tools.admitted = True
+    delivery.desktop_call_opened(tools.call_id)
+    try:
+        for image in (b"first", b"second"):
+            assert await delivery.deliver_to_live(image, "image/png", "selected area")
+        context = await tools.invoke("get_call_context", {})
+        first, second = context["available_images"]
+        assert first["id"] != second["id"]
+        with voice_tool_scope(tools.call_id):
+            scope = scope_for({}, "new-tool-trace")
+            assert get_store().resolve(scope, [second["id"]])[0].data == b"second"
+        assert not get_store().available("live:another-call")
+    finally:
+        delivery.desktop_call_closed(tools.call_id)
+    assert not get_store().available(scope)
+
+
+async def test_google_subscription_reported_exchange_and_confirmed_hangup(
+    monkeypatch, no_bridge,
+):
+    """Real call: 'Okay, ciao, hang off' -> 'Mach ich', later 'Hallo' stays connected;
+    only a separate explicit yes to the host confirmation disconnects and releases audio."""
+    from dodaios.core.events import VoiceTranscriptUpdated
+    from dodaios.sessions.constants import HANGUP_VOICE_PATTERN
+    from dodaios.speech import pipeline as pl
+
+    cfg = config("subscription")
+    cfg.brain.reply_language = "de"
+    pipe = _FakePipe(cfg)
+    pipe.language = "de"
+    listening = asyncio.Event()
+    client_closed = asyncio.Event()
+    words_cb: list[Any] = []
+
+    async def client(_mgr: Any, _exe: str, report: Any, **options: Any) -> None:
+        options["controls"](_OwnAudio())
+        words_cb.append(options["words"])
+        await report("active")
+        listening.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            client_closed.set()
+
+    _call_with(monkeypatch, pipe, client)
+    task = asyncio.create_task(google_subscription_call.run_subscription_call(pipe))
+    await asyncio.wait_for(listening.wait(), 2)
+    words = words_cb[0]
+
+    # Reported turn 1: code-switched hang-up, client just replies "Mach ich" without end_call.
+    await words("", "Okay, ciao, hang off", "Mach ich")  # i18n-allow
+    assert not task.done()
+    questions = [
+        e.text for e in pipe.published
+        if isinstance(e, VoiceTranscriptUpdated) and e.role == "assistant"
+        and "auflegen" in e.text.lower()  # i18n-allow
+    ]
+    assert questions == ["Möchtest du wirklich auflegen?"]  # i18n-allow
+
+    # Reported turn 2: greeting "Hallo" resets pending hang-up; call stays connected.
+    await words("", "Hallo", "Ich lege jetzt auf.")  # i18n-allow
+    await asyncio.sleep(0.05)
+    assert not task.done()
+    assert pipe.microphone.closed == 0
+
+    # Turn 3 + Turn 4: new hang-up request -> question -> separate explicit "Ja" -> disconnect!
+    await words("", "Okay, ciao, hang off", "Mach ich")  # i18n-allow
+    assert not task.done()
+    await words("", "Ja", "")  # i18n-allow
+    reason = await asyncio.wait_for(task, 3)
+    assert reason == HANGUP_VOICE_PATTERN
+    assert pipe.microphone.closed == 1
+    assert pipe.turn_states[-1] is pl.TurnTakingState.IDLE
+    await asyncio.wait_for(client_closed.wait(), 2)
+
+
+async def test_google_voice_tools_end_call_requires_confirmation_and_keeps_inflight_bg_work(
+    tmp_path, monkeypatch,
+):
+    """GoogleVoiceTools exposes end_call with host confirmation, refuses greetings/unrelated
+    turns, triggers real disconnect on separate yes, and leaves running background tools alive."""
+    from dodaios.live import identity
+
+    bg_started, bg_release = asyncio.Event(), asyncio.Event()
+
+    class _SlowBridge(_FakeBridge):
+        async def execute_client_tool(
+            self, name: str, arguments: dict[str, Any], *, client_prompt: str = "",
+        ) -> tuple[str, dict[str, Any]]:
+            if name == "send_mail":
+                bg_started.set()
+                await bg_release.wait()
+            return await super().execute_client_tool(name, arguments, client_prompt=client_prompt)
+
+    monkeypatch.setattr(identity, "live_identity", lambda _cfg: "Identity rules")
+    asked: list[str] = []
+    disconnected: list[str] = []
+
+    async def on_ask(question: str) -> None:
+        asked.append(question)
+
+    async def on_confirm() -> None:
+        disconnected.append("confirmed")
+
+    tools = GoogleVoiceTools(
+        config("subscription"), "call-hang", "de", _SlowBridge(),
+        on_ask_hangup=on_ask, on_confirm_hangup=on_confirm,
+    )
+    workspace = tmp_path / "conversation"
+    workspace.mkdir()
+    tools.configure(workspace, {})
+    await tools.admit(workspace)
+
+    # Start background work before hang-up.
+    (workspace / ".agents" / "tool-request.json").write_text(
+        _hook_note("send_mail", _briefing('[1] user: "Send the report"')),
+        encoding="utf-8",
+    )
+    bg_task = asyncio.create_task(tools.invoke("send_mail", {"to": "anna"}))
+    await asyncio.wait_for(bg_started.wait(), 2)
+
+    # Greeting must never request or confirm hang-up.
+    (workspace / ".agents" / "tool-request.json").write_text(
+        _hook_note("end_call", _briefing('[2] user: "Hallo"')),  # i18n-allow
+        encoding="utf-8",
+    )
+    refused = await tools.invoke("end_call", {})
+    assert refused["success"] is False
+    assert not disconnected
+
+    # Code-switched hang-up requests confirmation in German.
+    (workspace / ".agents" / "tool-request.json").write_text(
+        _hook_note("end_call", _briefing('[3] user: "Okay, ciao, hang off"')),
+        encoding="utf-8",
+    )
+    first = await tools.invoke("end_call", {})
+    assert first["success"] is False and first.get("confirmation_required") is True
+    assert first.get("question") == "Möchtest du wirklich auflegen?"  # i18n-allow
+    assert asked == ["Möchtest du wirklich auflegen?"]  # i18n-allow
+    assert not disconnected
+
+    # Separate explicit "Ja" triggers actual disconnect callback.
+    (workspace / ".agents" / "tool-request.json").write_text(
+        _hook_note("end_call", _briefing(
+            '[3] user: "Okay, ciao, hang off"',
+            '[4] talker: "Möchtest du wirklich auflegen?"',  # i18n-allow
+            '[5] user: "Ja"',  # i18n-allow
+        )),
+        encoding="utf-8",
+    )
+    confirmed = await tools.invoke("end_call", {})
+    assert confirmed["success"] is True
+    assert disconnected == ["confirmed"]
+
+    # Revoking tools on call teardown must not cancel already-running background work.
+    tools.revoke()
+    bg_release.set()
+    assert (await asyncio.wait_for(bg_task, 2))["success"] is True
