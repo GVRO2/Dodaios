@@ -61,6 +61,14 @@ from dodaios.agent_chat.usage_telemetry import (
     is_plausible_context,
     normalize_usage,
 )
+from dodaios.agent_runtimes.acp_diff import (  # noqa: F401  # noqa: F401  # noqa: F401
+    _ACP_DIFF_MAX_ITEMS,
+    _ACP_DIFF_MAX_SOURCE_CHARS,
+    _ACP_DIFF_PATCH_CAP,
+    _ACP_DIFF_TEXT_CAP,
+    _acp_diff_blocks,
+    _compact_acp_diff,
+)
 from dodaios.core.mcp_names import CLI_TOOL_PREFIX, TOOLS_SERVER_NAMES, cli_tool_name
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
@@ -288,6 +296,7 @@ def _content_text(content: Any) -> str:
     return ""
 
 
+
 @dataclass(slots=True)
 class AcpTurn:
     """State of one ACP turn; mirrors the CLI runner's per-shape state fields."""
@@ -450,6 +459,15 @@ class AcpTurn:
     def from_hosted_meta(cls, turn_id: str, data: Mapping[str, Any]) -> AcpTurn:
         """Rebuild an ``AcpTurn`` from :meth:`to_hosted_meta` after a restart."""
         return _acp_turn_from_hosted_meta(cls, turn_id, data)
+
+    @staticmethod
+    def is_prompt_response(obj: dict[str, Any]) -> bool:
+        """Only the reply to session/prompt ends the turn, even after session/cancel."""
+        return (
+            obj.get("id") == _PROMPT_ID
+            and "method" not in obj
+            and ("result" in obj or "error" in obj)
+        )
 
     def opening_frame(self) -> str:
         """The first request, written as soon as the process is there.

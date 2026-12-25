@@ -9,13 +9,11 @@
 #
 #   module <dotted.module>          the whole file is skipped before it is imported
 #   test <dotted.module>::<name>    one test is skipped, the rest of its file still runs
-module tests.unit.agent_chat.test_acp_turn_host
 module tests.unit.agent_chat.test_factory_stream
 module tests.unit.agent_chat.test_lead_turn_host_restart
 module tests.unit.agent_chat.test_node_chat
 module tests.unit.agent_chat.test_remote_follower
 module tests.unit.agent_chat.test_voice_hangup_continuation
-module tests.unit.agent_runtimes.test_acp_diff_blocks
 module tests.unit.agentic_ide.test_approved_folders
 module tests.unit.agentic_ide.test_review_work
 module tests.unit.audio.test_capture_responsiveness
