@@ -600,18 +600,6 @@ async def _run_cli_once(
     tree = None
     #: Where a remote thread's folder went for this turn (``remote.Placement``).
     moved: Any = None
-    if (
-        placement is None
-        and plan.proc is None
-        and (
-            getattr(handle, "goal_turn", False)
-            or (session.surface == "society" and session.permission_mode == "plan")
-            or plan.acp is not None
-        )
-    ):
-        from dodaios.core.process_tree import make_process_tree
-
-        tree = make_process_tree("chat-controlled-cli")
     proc: Any
     if plan.proc is not None:
         proc = plan.proc
@@ -633,7 +621,7 @@ async def _run_cli_once(
             return _Outcome("error", remote_err, {}, None, None)
     else:
         hosted = None
-        if tree is None and plan.acp is None and _survives_restart(handle, identity):
+        if tree is None and _survives_restart(handle, identity):
             from dodaios.agent_chat import turn_host_client
             from dodaios.agent_chat.runner_cli.turn import hosted_spawn_args, hosted_turn_meta
 
@@ -659,6 +647,14 @@ async def _run_cli_once(
             _release_plan(plan)
             return _Outcome("cancelled", None, {}, None, None)
         else:
+            if (
+                getattr(handle, "goal_turn", False)
+                or (session.surface == "society" and session.permission_mode == "plan")
+                or plan.acp is not None
+            ):
+                from dodaios.core.process_tree import make_process_tree
+
+                tree = make_process_tree("chat-controlled-cli")
             proc = await _rc._spawn_child(plan, cwd, tree, runner)
             if isinstance(proc, _Outcome):
                 return proc
@@ -841,6 +837,20 @@ def _turn_telemetry(
     )
 
 
+class _ReplayAcpIO:
+    """No-op ``AcpIO`` for replaying lines a restarted app already handled."""
+
+    async def write(self, frame: dict[str, Any]) -> None:
+        del frame
+
+    async def emit(self, event: dict[str, Any]) -> None:
+        del event
+
+    async def ask(self, call_id: str, name: str, args: dict[str, Any], summary: str) -> str:
+        del call_id, name, args, summary
+        return "cancel"
+
+
 async def _drive_cli(
     handle: TurnHandle,
     proc: Any,
@@ -937,6 +947,34 @@ async def _drive_cli(
         kept_conversation[0] = named
         handle.on_conversation(str(named))
 
+    async def _handle_acp_object(obj: dict[str, Any], replay: bool) -> None:
+        """Feed one decoded ACP object to the turn, live or replayed."""
+        nonlocal grace_kill
+        if not replay and (_provider_error() or handle.cancel.is_set()):
+            # Do not present a runtime's synthetic error prose as an
+            # assistant answer, or process tools after the failure.
+            return
+        # A replayed line rebuilds state through a no-op IO: nothing
+        # reaches the chat twice, the prompt answer settles as live.
+        await plan.acp.on_message(obj, replay_acp_io if replay else acp_io)
+        _keep_conversation()
+        await _sync_cli_title(handle, session, kept_title, getattr(state, "cli_title", ""))
+        if plan.acp.saw_result:
+            if tracker is not None:
+                # Last look at its children while the runtime still
+                # lives: once it exits, detached ones are orphans.
+                tracker.snapshot()
+            # The prompt answered; closing stdin lets the runtime exit.
+            # One that keeps running anyway (a child holding the pipe)
+            # is ended so the chat is not held busy by a finished turn.
+            _close_stdin()
+            if grace_kill is None:
+                grace_kill = asyncio.get_running_loop().call_later(
+                    _rc._ACP_EXIT_GRACE_S, _kill, proc
+                )
+            _note_settled()
+        return
+
     async def _pump_stdout() -> None:
         nonlocal grace_kill, status, error_text
         assert proc.stdout is not None
@@ -984,7 +1022,7 @@ async def _drive_cli(
                 continue
             if not isinstance(obj, dict):
                 continue
-            if replay:
+            if replay and plan.acp is None:
                 if obj.get("type") not in ("control_request", "control_response"):
                     translate(obj, state)
                     _keep_conversation()
@@ -993,27 +1031,7 @@ async def _drive_cli(
                     _note_settled()
                 continue
             if plan.acp is not None:
-                if _provider_error() or handle.cancel.is_set():
-                    # Do not present a runtime's synthetic error prose as an
-                    # assistant answer, or process tools after the failure.
-                    continue
-                await plan.acp.on_message(obj, acp_io)
-                _keep_conversation()
-                await _sync_cli_title(handle, session, kept_title, getattr(state, "cli_title", ""))
-                if plan.acp.saw_result:
-                    if tracker is not None:
-                        # Last look at its children while the runtime still
-                        # lives: once it exits, detached ones are orphans.
-                        tracker.snapshot()
-                    # The prompt answered; closing stdin lets the runtime exit.
-                    # One that keeps running anyway (a child holding the pipe)
-                    # is ended so the chat is not held busy by a finished turn.
-                    _close_stdin()
-                    if grace_kill is None:
-                        grace_kill = asyncio.get_running_loop().call_later(
-                            _rc._ACP_EXIT_GRACE_S, _kill, proc
-                        )
-                    _note_settled()
+                await _handle_acp_object(obj, replay)
                 continue
             if plan.control_init is not None:
                 if obj.get("type") == "control_request":
@@ -1430,6 +1448,7 @@ async def _drive_cli(
             return str(decision)
 
     acp_io = _AcpIO()
+    replay_acp_io = _ReplayAcpIO()
     gate_decider = None
     if plan.acp is not None:
         from dodaios.agent_runtimes import native_gate
