@@ -10,7 +10,6 @@
 #   module <dotted.module>          the whole file is skipped before it is imported
 #   test <dotted.module>::<name>    one test is skipped, the rest of its file still runs
 module tests.unit.agent_chat.test_factory_stream
-module tests.unit.agent_chat.test_lead_turn_host_restart
 module tests.unit.agent_chat.test_node_chat
 module tests.unit.agent_chat.test_remote_follower
 module tests.unit.agent_chat.test_voice_hangup_continuation
@@ -27,6 +26,7 @@ module tests.unit.live.test_delegated_tool_conversation
 module tests.unit.live.test_native_tool_conversation
 module tests.unit.live.test_voice_action_latency_optimizations
 test tests.contract.test_live_shell_access::test_deferred_shell_schema_and_index_share_one_voice_snapshot
+test tests.unit.agent_chat.test_lead_turn_host_restart::test_use_mcp_base_overrides_every_runner_mcp_config
 test tests.unit.agent_chat.test_voice_chat_cards::test_all_voice_engine_prompts_teach_chat_delivery_and_spoken_announcement
 test tests.unit.agent_chat.test_voice_chat_cards::test_call_message_notice_normalizes_local_image
 test tests.unit.agent_chat.test_voice_chat_cards::test_draft_resolved_in_chat_cancels_linked_voice_confirmation

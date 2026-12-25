@@ -299,7 +299,7 @@ class RestoreMixin(_HostBase):
                 if has_loop:
                     deferred_remote.append((session_id, turn_id, started_ms, last_ms, remote_rec))
                 continue
-            if self._may_be_hosted(session_id):
+            if self._may_be_hosted(session_id, turn_id):
                 if has_loop:
                     if hosted_possible is None:
                         hosted_possible = turn_host_client.may_hold_turns()
@@ -527,14 +527,29 @@ class RestoreMixin(_HostBase):
             _s.log.info("agent chat: carried on %d thread turn(s) across a restart", resumed)
 
     def _resume_hosted_turn(self, session_id: str, run: _Running, proc: Any) -> None:
-        """Run the rest of a reattached thread turn as this session's task."""
+        """Run the rest of a reattached thread or lead turn as this session's task."""
         from dodaios.agent_chat.runner_cli import resume_hosted_cli_turn
 
         session = self.store.get_session(session_id)
         assert session is not None
         turn_id = run.turn_id
-        runner = str((getattr(proc, "meta", {}) or {}).get("runner") or "")
+        meta = dict(getattr(proc, "meta", {}) or {})
+        runner = str(meta.get("runner") or "")
         kit = _s.kit_for(session.surface)
+        if session.surface == "jarvis":
+            from dodaios.agent_chat import side_threads
+
+            parent = side_threads.parent_of(self, session_id)
+            if parent:
+                from dodaios.core.image_references import register_chat_parent
+
+                register_chat_parent(session_id, parent)
+                if isinstance(getattr(self, "_always_allowed", None), dict):
+                    self._always_allowed[session_id] = self.always_allowed(parent)
+        bus = self._bus()
+        as_jarvis = bool(meta.get("identity")) or (
+            session.surface == "jarvis" and kit.brain_runner and kit.cli_seats
+        )
         handle = _s.TurnHandle(
             session=session,
             turn_id=turn_id,
@@ -545,9 +560,11 @@ class RestoreMixin(_HostBase):
             cancel=run.cancel,
             history=self.store.list_events(session_id),
             assistant_name=self._assistant_name(),
-            bus=self._bus(),
+            bus=bus,
             surface=session.surface,
-            stance=session.permission_mode if kit.uses_stance else "",
+            stance=str(meta.get("stance") or "")
+            or (session.permission_mode if kit.uses_stance else ""),
+            output_language=str(meta.get("output_language") or ""),
             control_service=self,
             # The CLI still reads its stdin after the restart: without this, a
             # message sent mid-turn could not reach it, and "Send now" stopped
@@ -557,6 +574,10 @@ class RestoreMixin(_HostBase):
         )
         superseded = self._hold_unanswered_approvals(session_id, turn_id, handle.history)
         left_open = _s._questions_left_open(turn_id, handle.history)
+        resume_kwargs: dict[str, Any] = {}
+        if as_jarvis:
+            resume_kwargs["bridge"] = self._bridge_for(bus)
+            resume_kwargs["always_allowed"] = self.always_allowed(session_id)
         self._launch_resumed_turn(
             session=session,
             run=run,
@@ -564,7 +585,7 @@ class RestoreMixin(_HostBase):
             kit=kit,
             superseded=superseded,
             left_open=left_open,
-            resume_coro=resume_hosted_cli_turn(handle, proc),
+            resume_coro=resume_hosted_cli_turn(handle, proc, **resume_kwargs),
             task_name=f"agent-chat-{turn_id[:8]}",
             crash_label="reattached",
         )
@@ -643,27 +664,72 @@ class RestoreMixin(_HostBase):
                     ),
                 )
             finally:
-                if self._running.get(session_id) is run:
-                    self._running.pop(session_id, None)
-                await self._make_waiting_move(session_id)
-                for aid in self.pending_approvals(session_id):
-                    fut = self._approvals.pop(aid, None)
-                    self._approval_session.pop(aid, None)
-                    if fut is not None and not fut.done():
-                        fut.set_result("cancel")
-                for key in [k for k in self._unanswered if k[:2] == (session_id, turn_id)]:
-                    self._unanswered.pop(key, None)
-                self._cancel_questions(session_id)
-                if finished:
-                    if kit.turn_prompts:
-                        try:
-                            await self._open_turn_prompts(session_id, turn_id, runner)
-                        except Exception:  # noqa: BLE001 — missing card, reply stays readable
-                            _s.log.exception("agent chat: end-of-turn card failed for %s", turn_id)
-                    await self._open_end_of_turn_drafts(session_id, turn_id)
+                await self._cleanup_resumed_turn(session, run, runner, kit, finished=finished)
 
         run.task = asyncio.create_task(_carry_on(), name=task_name)
         run.ready.set()
+
+    async def _cleanup_resumed_turn(
+        self,
+        session: Any,
+        run: _Running,
+        runner: str,
+        kit: Any,
+        *,
+        finished: bool,
+    ) -> None:
+        session_id = session.session_id
+        turn_id = run.turn_id
+        if session.surface in ("jarvis", "society") and not run.detached:
+            from dodaios.society.browser.tool import stop_chat_browser
+
+            await stop_chat_browser(session_id)
+        if self._running.get(session_id) is run:
+            self._running.pop(session_id, None)
+        await self._make_waiting_move(session_id)
+        for aid in self.pending_approvals(session_id):
+            fut = self._approvals.pop(aid, None)
+            self._approval_session.pop(aid, None)
+            if fut is not None and not fut.done():
+                fut.set_result("cancel")
+        for key in [k for k in self._unanswered if k[:2] == (session_id, turn_id)]:
+            self._unanswered.pop(key, None)
+        self._cancel_questions(session_id)
+        await self._finish_resumed_prompts(session_id, turn_id, runner, kit, finished)
+        if not run.detached:
+            await self._finish_resumed_lead_hooks(session, turn_id, finished=finished)
+
+    async def _finish_resumed_lead_hooks(
+        self, session: Any, turn_id: str, *, finished: bool
+    ) -> None:
+        if session.surface != "jarvis":
+            return
+        session_id = session.session_id
+        if finished:
+            _s.lead_compaction.schedule_after_turn(self, session)
+        from dodaios.agent_chat import side_threads
+
+        if side_threads.is_side_thread(self, session_id):
+            await side_threads.on_turn_ended(self, session_id)
+        if hasattr(self, "_controls"):
+            read_only = session.permission_mode in ("plan", "read-only")
+            await self._controls.turn_completed(session_id, turn_id, "", True, read_only)
+
+    async def _finish_resumed_prompts(
+        self, session_id: str, turn_id: str, runner: str, kit: Any, finished: bool
+    ) -> None:
+        """Emit end-of-turn question/plan/draft cards once a resumed turn finishes."""
+        if not finished:
+            return
+        if kit.turn_prompts:
+            try:
+                await self._open_turn_prompts(session_id, turn_id, runner)
+            except Exception:  # broad-except: a missing card leaves the reply readable
+                _s.log.exception("agent chat: end-of-turn card failed for %s", turn_id)
+        try:
+            await self._open_end_of_turn_drafts(session_id, turn_id)
+        except Exception:  # broad-except: a missing draft card leaves the reply readable
+            _s.log.exception("agent chat: draft card failed for %s", turn_id)
 
     async def _reattach_remote_turns(
         self, items: list[tuple[str, str, int, int, dict[str, Any]]]
