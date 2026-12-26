@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from dodaios.agent_chat import context_handover
+from dodaios.agent_chat import context_handover, runner_cli
 from dodaios.agent_chat import model_fallback as mf
 from dodaios.agent_chat import provider_failover as pf
 from dodaios.agent_chat.runner_cli import turn as turn_mod
@@ -105,6 +105,38 @@ def _patch_env(
         ),
     )
     monkeypatch.setattr(pf, "_collect_usage_for_platforms", lambda _platforms: {})
+
+
+def test_failover_model_comes_from_target_accounts_catalog(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        runner_cli,
+        "read_codex_models",
+        lambda **_kwargs: [
+            {"id": "gpt-6-astra"},
+            {"id": "gpt-6-sol"},
+            {"id": "gpt-6-luna"},
+        ],
+    )
+
+    assert pf.target_model_for("codex-cli", "claude-opus-5-6") == "gpt-6-sol"
+    assert pf.target_model_for("codex-cli", "claude-sonnet-5-6") == "gpt-6-astra"
+    assert pf.target_model_for("codex-cli", "claude-haiku-5-6") == "gpt-6-luna"
+
+
+def test_failover_uses_runner_default_when_catalog_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(runner_cli, "read_codex_models", lambda **_kwargs: None)
+
+    assert pf.target_model_for("codex-cli", "claude-opus-5-6") == ""
+
+    def unavailable(**_kwargs: Any) -> None:
+        raise RuntimeError("CLI unavailable")
+
+    monkeypatch.setattr(runner_cli, "read_codex_models", unavailable)
+    assert pf.target_model_for("codex-cli", "claude-opus-5-6") == ""
 
 
 def test_preemptive_switch_respects_per_provider_threshold(monkeypatch: pytest.MonkeyPatch) -> None:

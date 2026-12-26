@@ -455,7 +455,9 @@ def _model_tier(model: str) -> str:
     low = (model or "").strip().lower()
     if not low:
         return "flagship"
-    if any(tok in low for tok in ("haiku", "mini", "nano", "flash", "lite", "terra", "small")):
+    if any(
+        tok in low for tok in ("haiku", "mini", "nano", "flash", "lite", "terra", "luna", "small")
+    ):
         return "fast"
     if any(tok in low for tok in ("sonnet", "astra", "medium", "balanced")):
         return "balanced"
@@ -468,6 +470,19 @@ def target_model_for(target_runner: str, source_model: str = "") -> str:
     """Pick a tier-matched model on *target_runner* for *source_model*."""
     tier = _model_tier(source_model)
     chain = mf.chain_for(target_runner)
+    if target_runner == "codex-cli":
+        from dodaios.agent_chat import runner_cli
+
+        try:
+            models = runner_cli.read_codex_models()
+        except (OSError, RuntimeError, ValueError) as exc:
+            log.debug("provider_failover: target catalog unavailable (%s)", type(exc).__name__)
+            return ""
+        if not models:
+            return ""
+        offered = [str(row["id"]) for row in models]
+        preferred = [model for model in chain if model in offered] or offered
+        return next((model for model in preferred if _model_tier(model) == tier), preferred[0])
     if chain:
         if tier == "flagship":
             return chain[0]
@@ -557,6 +572,16 @@ def mark_exhausted(
         _STATE.exhausted[platform] = max(deadline, _STATE.exhausted.get(platform, 0.0))
         _save_state_locked()
         return _STATE.exhausted[platform]
+
+
+def clear_exhausted(platform_or_runner: str) -> None:
+    """Allow an explicit provider selection to retry a previously refused seat."""
+    platform = platform_for_id(platform_or_runner)
+    with _LOCK:
+        _ensure_loaded_locked()
+        if platform in _STATE.exhausted:
+            _STATE.exhausted.pop(platform)
+            _save_state_locked()
 
 
 def is_exhausted(platform_or_runner: str, *, now: float | None = None) -> bool:
