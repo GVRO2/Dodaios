@@ -1,4 +1,4 @@
-# Upstream 77c9e6838c whole-file changes deferred by the 2026-12-26 merge.
+# Upstream 0b5168eded whole-file changes deferred by the 2026-12-26 merge.
 # Compare against merge base e3317e9982. Port by feature; preserve fork-only behavior.
 # README.md and CHANGELOG.md are deliberately retained under the repository policy.
 CHANGELOG.md
@@ -28,6 +28,7 @@ dodaios/agent_chat/handoff_brief.py
 dodaios/agent_chat/handoff_cloud.py
 dodaios/agent_chat/handoff_computer.py
 dodaios/agent_chat/handoff_workspace.py
+dodaios/agent_chat/limit_resume.py
 dodaios/agent_chat/mid_thread_switch.py
 dodaios/agent_chat/parked_work.py
 dodaios/agent_chat/runner_api.py
@@ -64,6 +65,7 @@ dodaios/agent_chat/subagent_transcripts.py
 dodaios/agent_chat/team/engine.py
 dodaios/agent_chat/team/port.py
 dodaios/agent_chat/terminal_activity.py
+dodaios/agent_chat/thread_state.py
 dodaios/agent_chat/thread_visuals.py
 dodaios/agent_chat/turn_completion.py
 dodaios/agent_chat/turn_file_report.py
@@ -129,6 +131,7 @@ dodaios/computers/this_machine.py
 dodaios/core/agent_brief.py
 dodaios/core/coding_plan.py
 dodaios/core/config.py
+dodaios/core/config_writer.py
 dodaios/core/delegated_work.py
 dodaios/orchestrator/async_tools.py
 dodaios/orchestrator/jobs.py
@@ -137,6 +140,7 @@ dodaios/plugins/tts/__init__.py
 dodaios/plugins/tts/grok_voice_tts.py
 dodaios/skills/builtin/agent-brief/SKILL.md
 dodaios/skills/builtin/agent-brief/references/failure-modes.md
+dodaios/tasks/runner.py
 dodaios/terminal/pty_host.py
 dodaios/terminal/pty_host_client.py
 dodaios/ui/dodaiosbar/monitor_fit.py
@@ -146,6 +150,8 @@ dodaios/ui/web/agent_chat_routes/__init__.py
 dodaios/ui/web/agent_chat_routes/files.py
 dodaios/ui/web/agent_chat_routes/handoff.py
 dodaios/ui/web/agent_chat_routes/models.py
+dodaios/ui/web/agent_chat_routes/queue.py
+dodaios/ui/web/agent_chat_routes/threads.py
 dodaios/ui/web/agent_chat_routes/turns.py
 dodaios/ui/web/agentic_ide_routes.py
 dodaios/ui/web/code_review_routes.py
@@ -191,6 +197,7 @@ dodaios/ui/web/frontend/src/components/agentchat/textBlock.ts
 dodaios/ui/web/frontend/src/components/agentchat/traceActivity.ts
 dodaios/ui/web/frontend/src/components/agentchat/traceEntries.ts
 dodaios/ui/web/frontend/src/components/agentchat/turnFiles.ts
+dodaios/ui/web/frontend/src/components/agentchat/turnLimit.ts
 dodaios/ui/web/frontend/src/components/agentchat/usePromptSuggestion.ts
 dodaios/ui/web/frontend/src/components/agentic/ProjectConnectDialog.test.tsx
 dodaios/ui/web/frontend/src/components/agentic/ProjectConnectDialog.tsx
@@ -200,6 +207,7 @@ dodaios/ui/web/frontend/src/components/agentic/editor/editorGutter.css
 dodaios/ui/web/frontend/src/components/agentic/editor/fileKinds.ts
 dodaios/ui/web/frontend/src/components/agentic/editor/filePrefetch.ts
 dodaios/ui/web/frontend/src/components/agentic/pullRequestStates.ts
+dodaios/ui/web/frontend/src/components/agentic/sidePanel/AgentsOverview.tsx
 dodaios/ui/web/frontend/src/components/agentic/sidePanel/IdeSidePanel.tsx
 dodaios/ui/web/frontend/src/components/agentic/sidePanel/IdeSidePanelContent.tsx
 dodaios/ui/web/frontend/src/components/agentic/sidePanel/browser/ideBrowserLinks.ts
@@ -229,6 +237,10 @@ dodaios/ui/web/frontend/src/components/agentic/sidePanel/pullRequest/pullRequest
 dodaios/ui/web/frontend/src/components/agentic/sidePanel/pullRequest/pullRequestParts.tsx
 dodaios/ui/web/frontend/src/components/agentic/sidePanel/pullRequest/useInlineConfirm.ts
 dodaios/ui/web/frontend/src/components/agentic/sidePanel/sidePanelTabs.tsx
+dodaios/ui/web/frontend/src/components/agentic/sidePanel/subscriptions/SeatSwitch.test.tsx
+dodaios/ui/web/frontend/src/components/agentic/sidePanel/subscriptions/SeatSwitch.tsx
+dodaios/ui/web/frontend/src/components/agentic/threads/LimitResume.test.tsx
+dodaios/ui/web/frontend/src/components/agentic/threads/LimitResume.tsx
 dodaios/ui/web/frontend/src/components/agentic/threads/MagicWordText.tsx
 dodaios/ui/web/frontend/src/components/agentic/threads/QueuedMessages.tsx
 dodaios/ui/web/frontend/src/components/agentic/threads/StartedByBadge.tsx
@@ -236,10 +248,14 @@ dodaios/ui/web/frontend/src/components/agentic/threads/ThreadCallPictures.test.t
 dodaios/ui/web/frontend/src/components/agentic/threads/ThreadChangedFiles.tsx
 dodaios/ui/web/frontend/src/components/agentic/threads/ThreadComposer.test.tsx
 dodaios/ui/web/frontend/src/components/agentic/threads/ThreadComposer.tsx
+dodaios/ui/web/frontend/src/components/agentic/threads/ThreadFind.test.tsx
+dodaios/ui/web/frontend/src/components/agentic/threads/ThreadFind.tsx
 dodaios/ui/web/frontend/src/components/agentic/threads/ThreadHandoff.test.tsx
 dodaios/ui/web/frontend/src/components/agentic/threads/ThreadHandoff.tsx
+dodaios/ui/web/frontend/src/components/agentic/threads/ThreadNoticeLines.tsx
 dodaios/ui/web/frontend/src/components/agentic/threads/ThreadOverview.tsx
 dodaios/ui/web/frontend/src/components/agentic/threads/ThreadPickers.modelStars.test.tsx
+dodaios/ui/web/frontend/src/components/agentic/threads/ThreadPromptRail.tsx
 dodaios/ui/web/frontend/src/components/agentic/threads/ThreadQuestionPanel.tsx
 dodaios/ui/web/frontend/src/components/agentic/threads/ThreadRecall.test.tsx
 dodaios/ui/web/frontend/src/components/agentic/threads/ThreadSelectionQuote.test.tsx
@@ -261,15 +277,20 @@ dodaios/ui/web/frontend/src/components/agentic/threads/chatPathDrag.test.ts
 dodaios/ui/web/frontend/src/components/agentic/threads/chatPathDrag.ts
 dodaios/ui/web/frontend/src/components/agentic/threads/openPathBeside.test.ts
 dodaios/ui/web/frontend/src/components/agentic/threads/openPathBeside.ts
+dodaios/ui/web/frontend/src/components/agentic/threads/sentDraft.ts
 dodaios/ui/web/frontend/src/components/agentic/threads/subagents.test.ts
 dodaios/ui/web/frontend/src/components/agentic/threads/subagents.ts
 dodaios/ui/web/frontend/src/components/agentic/threads/threadFilePaths.test.ts
 dodaios/ui/web/frontend/src/components/agentic/threads/threadFilePaths.ts
+dodaios/ui/web/frontend/src/components/agentic/threads/threadFind.css
 dodaios/ui/web/frontend/src/components/agentic/threads/threadMessageActions.tsx
+dodaios/ui/web/frontend/src/components/agentic/threads/threadModel.ts
 dodaios/ui/web/frontend/src/components/agentic/threads/threadOverviewModel.ts
 dodaios/ui/web/frontend/src/components/agentic/threads/threadPictures.ts
 dodaios/ui/web/frontend/src/components/agentic/threads/threadTreeParts.tsx
 dodaios/ui/web/frontend/src/components/agentic/threads/turnFileDiff.ts
+dodaios/ui/web/frontend/src/components/agentic/threads/usePromptRecall.test.tsx
+dodaios/ui/web/frontend/src/components/agentic/threads/usePromptRecall.ts
 dodaios/ui/web/frontend/src/components/agentic/threads/useSubagentDiscovery.ts
 dodaios/ui/web/frontend/src/components/agentic/useSessionGitHub.test.tsx
 dodaios/ui/web/frontend/src/components/agentic/useSessionGitHub.ts
@@ -303,10 +324,13 @@ dodaios/ui/web/frontend/src/i18n/locales/providers/zh.json
 dodaios/ui/web/frontend/src/i18n/locales/pt.json
 dodaios/ui/web/frontend/src/i18n/locales/zh.json
 dodaios/ui/web/frontend/src/index.css
+dodaios/ui/web/frontend/src/lib/agentAccountsApi.ts
 dodaios/ui/web/frontend/src/lib/agentActivityApi.ts
+dodaios/ui/web/frontend/src/lib/agentChatApi.ts
 dodaios/ui/web/frontend/src/lib/appZoom.ts
 dodaios/ui/web/frontend/src/lib/dragSort.ts
 dodaios/ui/web/frontend/src/lib/gitApi.ts
+dodaios/ui/web/frontend/src/lib/limitResumeApi.ts
 dodaios/ui/web/frontend/src/lib/mermaidRender.test.ts
 dodaios/ui/web/frontend/src/lib/mermaidRender.ts
 dodaios/ui/web/frontend/src/lib/providerOrder.ts
@@ -362,6 +386,7 @@ dodaios/ui/web/frontend/src/views/codeReview/api.ts
 dodaios/ui/web/frontend/src/views/codeReview/review.css
 dodaios/ui/web/frontend/src/views/folio/Runs.tsx
 dodaios/ui/web/provider_routes.py
+dodaios/ui/web/server_parts/boot_stacks.py
 external-licenses/THIRD_PARTY_NOTICES.txt
 external-licenses/inventory.json
 pyproject.toml
@@ -401,6 +426,7 @@ tests/unit/agent_chat/test_brief_transport.py
 tests/unit/agent_chat/test_cli_lifecycle.py
 tests/unit/agent_chat/test_cloud_turn_parity.py
 tests/unit/agent_chat/test_engineering_route.py
+tests/unit/agent_chat/test_limit_resume.py
 tests/unit/agent_chat/test_prompt_suggestions.py
 tests/unit/agent_chat/test_restart_waits_for_chat_turns.py
 tests/unit/agent_chat/test_send_characterization.py
