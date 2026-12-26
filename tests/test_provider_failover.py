@@ -61,9 +61,12 @@ class _FakeSession:
 
 
 @pytest.fixture(autouse=True)
-def _clean_failover_state(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def _clean_failover_state(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(pf, "_state_path", lambda: tmp_path / "provider_failover_state.json")
     pf.reset(clear_disk=True)
+    mf.reset()
+    yield
+    mf.reset()
 
 
 def _patch_env(
@@ -139,6 +142,135 @@ def test_failover_uses_runner_default_when_catalog_unavailable(
     assert pf.target_model_for("codex-cli", "claude-opus-5-6") == ""
 
 
+def test_failover_peer_tier_and_skips_limited_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert pf.target_model_for("claude-cli", "gpt-6-sol") == "claude-opus-5-5"
+    assert pf.target_model_for("claude-cli", "gpt-6-astra") == "claude-sonnet-5-5"
+    assert pf.target_model_for("claude-cli", "claude-fable-5-2") == "claude-fable-5-2"
+    assert pf.target_model_for("claude-cli", "") == "claude-fable-5-2"
+
+    hit = mf.LimitHit(kind="usage", family="Fable", resets_at=9_999_999_999.0, source="stream")
+    mf.note_limited("claude-cli", "", "claude-fable-5-2", hit)
+    assert pf.target_model_for("claude-cli", "claude-fable-5-2") == "claude-opus-5-5"
+    assert pf.target_model_for("claude-cli", "") == "claude-opus-5-5"
+
+
+def test_family_only_limit_does_not_poison_whole_platform(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_env(monkeypatch, order=["claude", "codex"], wait_s=0)
+    session = _FakeSession(provider="claude-api", model="claude-fable-5-2")
+    msg = (
+        "Fable 5.2 requires usage credits. Switch to another model, or manage usage credits "
+        "at https://claude.ai/settings/usage?from=cc_cli_limit_message, to continue."
+    )
+    sig = mf.LimitSignal(rejected=True, rate_limited=True, resets_at=1_900_000_000.0)
+    monkeypatch.setattr(mf, "enabled", lambda: True)
+
+    decision = pf.choose_reactive_target(
+        session,
+        current_runner="claude-cli",
+        error=msg,
+        signal=sig,
+        usage_by_platform={},
+        now=10_000.0,
+    )
+    assert decision is None
+    assert not pf.is_exhausted("claude", now=10_000.0)
+    assert mf.limited_until("claude-cli", "", "claude-fable-5-2") is not None
+
+    # Even with same-runner fallback disabled, a single-family limit must not ban all of Claude.
+    mf.reset()
+    monkeypatch.setattr(mf, "enabled", lambda: False)
+    decision_disabled = pf.choose_reactive_target(
+        session,
+        current_runner="claude-cli",
+        error=msg,
+        signal=sig,
+        usage_by_platform={},
+        now=10_000.0,
+    )
+    assert decision_disabled is not None
+    assert decision_disabled.to_runner == "codex-cli"
+    assert not pf.is_exhausted("claude", now=10_000.0)
+
+
+@pytest.mark.asyncio
+async def test_failover_target_runs_same_runner_model_fallback_before_bouncing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_env(monkeypatch, order=["codex", "claude", "grok"], wait_s=0)
+    monkeypatch.setattr(mf, "enabled", lambda: True)
+    monkeypatch.setattr(pf, "capture_git_checkpoint", lambda *_a: "")
+    monkeypatch.setattr(
+        pf,
+        "target_model_for",
+        lambda runner, _src="": "claude-fable-5-2" if runner == "claude-cli" else "grok-4.7",
+    )
+    calls: list[tuple[str, str]] = []
+    emitted: list[dict[str, Any]] = []
+
+    async def fake_emit(ev: dict[str, Any]) -> None:
+        emitted.append(ev)
+
+    async def fake_run(
+        handle: Any, _prompt: str, target_runner: str, _conversation: str | None
+    ) -> turn_mod._Outcome:
+        calls.append((target_runner, handle.session.model))
+        if target_runner == "claude-cli" and handle.session.model == "claude-fable-5-2":
+            return turn_mod._Outcome(
+                status="error",
+                error="Fable 5.2 requires usage credits. Switch to another model.",
+                usage={},
+                cost_usd=None,
+                vendor_session="cl-vs-1",
+                limit=mf.LimitSignal(rejected=True, rate_limited=True, resets_at=1_900_000_000.0),
+            )
+        return turn_mod._Outcome(
+            status="done",
+            error=None,
+            usage={},
+            cost_usd=None,
+            vendor_session="cl-vs-1",
+        )
+
+    session = _FakeSession(session_id="bounce-sess", provider="codex", model="gpt-6-sol")
+    handle = SimpleNamespace(
+        session=session,
+        turn_id="t-bounce",
+        cancel=asyncio.Event(),
+        emit=fake_emit,
+        control_service=None,
+        history=[{"kind": "user_message", "payload": {"text": "Continue"}}],
+    )
+    failed = turn_mod._Outcome(
+        status="error",
+        usage={},
+        cost_usd=None,
+        vendor_session="cx-1",
+        error="Usage limit reached",
+        limit=mf.LimitSignal(usage_limit=True, resets_at=20_000.0),
+    )
+
+    out, moved_handle, final_runner = await turn_mod._continue_on_fallback_provider(
+        handle,  # type: ignore[arg-type]
+        failed,
+        "codex-cli",
+        started_work=lambda: True,
+        run_on_runner=fake_run,
+        raw_prompt="Continue",
+        resume="cx-1",
+    )
+
+    assert out.status == "done"
+    assert final_runner == "claude-cli"
+    assert moved_handle.session.model == "claude-opus-5-5"
+    assert calls == [
+        ("claude-cli", "claude-fable-5-2"),
+        ("claude-cli", "claude-opus-5-5"),
+    ]
+    assert not pf.is_exhausted("claude")
+
+
 def test_preemptive_switch_respects_per_provider_threshold(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch_env(monkeypatch, thresholds={"codex": 90.0, "claude": 95.0})
     session = _FakeSession(provider="codex", model="gpt-6.2-sol")
@@ -156,7 +288,7 @@ def test_preemptive_switch_respects_per_provider_threshold(monkeypatch: pytest.M
     assert decision.reason == "threshold"
     assert decision.to_runner == "claude-cli"
     assert decision.to_platform == "claude"
-    assert decision.to_model == "claude-fable-5-2"  # flagship tier matched
+    assert decision.to_model == "claude-opus-5-5"  # peer tier matched (tier 1)
 
 
 def test_preemptive_switch_weekly_threshold_split(monkeypatch: pytest.MonkeyPatch) -> None:
