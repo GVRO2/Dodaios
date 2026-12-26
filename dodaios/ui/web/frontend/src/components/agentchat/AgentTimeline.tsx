@@ -23,6 +23,7 @@ import { BrowserTakeoverNotice } from "./BrowserTakeoverNotice";
 import { SeatTroubleNotice } from "./SeatTroubleNotice";
 import { StandingPausedNotice, StandingProposalCard } from "./StandingProposalCard";
 import { TasksCapturedCard } from "./reminders/TasksCapturedCard";
+import { PROACTIVE_INSIGHT_KIND, ProactiveInsightCard } from "./ProactiveInsightCard";
 import { foldReminderNotices, REMINDER_DUE_KIND, ReminderDueMessage } from "./reminders/ReminderDueMessage";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { effortLabel } from "./AgentComposer";
@@ -403,6 +404,7 @@ export function AgentTimeline({
       // A reminder or appointment that came due: the assistant says it, with Done / Open right under it.
       if (item.kind === REMINDER_DUE_KIND) return <ReminderDueMessage key={item.id} item={item} />;
       if (PROACTIVE_KINDS.has(item.kind)) return <ProactiveMessage key={item.id} item={item} />;
+      if (item.kind === PROACTIVE_INSIGHT_KIND) return <ProactiveInsightCard key={item.id} item={item} />;
       if (item.kind === "tasks_captured") return <TasksCapturedCard key={item.id} item={item} />;
       if (item.kind === "standing_proposal") return <StandingProposalCard key={item.id} item={item} />;
       if (item.kind === "standing_paused") return <StandingPausedNotice key={item.id} item={item} />;

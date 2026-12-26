@@ -18,6 +18,7 @@ import {
 import { blobToPcm16k, canRecord, startRecording } from "./audio";
 import { el, newOperationId, urlBase64ToUint8Array, type AppOptions, type State } from "./app_state";
 import { renderRows } from "./rows";
+import { INSIGHT_TARGETS, insightRequest } from "./insights";
 import { language, t } from "./strings";
 
 const POLL_ACTIVE_MS = 3000;
@@ -550,6 +551,21 @@ export class PhoneApp {
     await this.refreshChat(true);
   }
 
+  private async settleInsight(work: () => Promise<void>): Promise<void> {
+    try {
+      await work();
+      this.setNote("");
+    } catch (cause) {
+      if (cause instanceof Unpaired) {
+        this.state.note = t("unpaired");
+        this.renderPairing();
+        return;
+      }
+      this.setNote(cause instanceof ApiError ? cause.message : t("send_failed"));
+    }
+    await this.refreshChat(true);
+  }
+
   private async speakRow(rowId: string): Promise<void> {
     const text = this.chatTexts.get(rowId);
     if (!text || this.state.busy === "speaking") return;
@@ -825,7 +841,7 @@ export class PhoneApp {
 
   private onClick(event: Event): void {
     const target = (event.target as HTMLElement).closest<HTMLElement>(
-      "[data-action],[data-approve],[data-speak]",
+      `[data-action],[data-approve],[data-speak],${INSIGHT_TARGETS}`,
     );
     if (!target) {
       // Option picks are handled by onChange; nothing else to do here.
@@ -833,6 +849,11 @@ export class PhoneApp {
     }
     if (target.dataset.speak) {
       void this.speakRow(target.dataset.speak);
+      return;
+    }
+    const insight = insightRequest(this.options.api, target);
+    if (insight) {
+      void this.settleInsight(insight);
       return;
     }
     if (target.dataset.approve !== undefined) {
