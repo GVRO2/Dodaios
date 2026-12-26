@@ -54,7 +54,7 @@ import time
 from collections.abc import Awaitable, Callable, Hashable
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 import anyio
 from anyio import CapacityLimiter
@@ -396,6 +396,11 @@ def _status_cache(request: Request) -> _StatusCache:
         cache = _StatusCache()
         state.agentic_git_status_cache = cache
     return cache
+
+
+def forget_status_answers(request: Request) -> None:
+    """Something changed on GitHub from this app: no kept answer predates it."""
+    _status_cache(request).clear()
 
 
 def _read_ahead_allowed() -> bool:
@@ -1000,6 +1005,21 @@ def bind_github_repository(req: BindingRequest) -> dict:
         raise HTTPException(status_code=500, detail="The choice could not be saved.") from exc
     git_overview.clear_cache()
     return {"ok": True, "repo": req.repo.strip()}
+
+
+class ProjectSourceRequest(BaseModel):
+    source: Literal["new", "url"]
+    value: str = Field(..., min_length=1, max_length=2048)
+
+
+@router.post("/projects", summary="Initialize or clone into a new project folder")
+def start_project(req: ProjectSourceRequest) -> dict:
+    try:
+        return {"folder": str(github_clone.start_project(req.value, remote=req.source == "url"))}
+    except GitError as exc:
+        raise _fail(exc) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=422, detail="Could not create project folder.") from exc
 
 
 class CloneRequest(BaseModel):

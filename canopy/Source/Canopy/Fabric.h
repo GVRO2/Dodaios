@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "Graphics.h"
 #include "GameFramework/Actor.h"
 #include "Components/SceneComponent.h"
 
@@ -45,6 +46,7 @@ struct Library
     TArray<Joint> Nodes;
     TArray<Instance> Parts;
     TMap<FString, Fixture> Marks;
+    TArray<TArray<uint8>> Airspace;
     TMap<FString, TArray<T>> Luminaires;
     TMap<FString, UStaticMesh*> Neighbors;
     UStaticMesh* Spray = nullptr;
@@ -54,7 +56,7 @@ struct Placement
 {
     USceneComponent* Parent = nullptr;
     TArray<USceneComponent*> Pivots;
-    TArray<UStaticMeshComponent*> Pieces;
+    TArray<UStaticMeshComponent*> Pieces, Articulated;
 };
 FVector Point(double X, double Y, double Z);
 FString Serial(const TCHAR* Prefix, int I);
@@ -63,6 +65,7 @@ class Fabric
 public:
     explicit Fabric(UWorld* Space);
     ~Fabric();
+    bool SurfacesReady() const { return bSurfacesReady; }
     Library* Load(const FString& Name);
     bool Contains(const FString& Name) const { return Libraries.Contains(Name); }
     Library* Receive(const FString& Code);
@@ -76,6 +79,7 @@ public:
     USceneComponent* Pivot(USceneComponent* Parent, const T& Rel);
     UInstancedStaticMeshComponent* Movers(UStaticMesh* Geometry);
     AActor* Host;
+    const Graphics Quality;
     USceneComponent* Root;
     UMaterialInstanceDynamic* Finish(const FString& Type) const;
     FString Home;
@@ -83,6 +87,9 @@ public:
     int32 DrawSets = 0;
 
 private:
+    bool bSurfacesReady = false;
+    void Configure(UStaticMeshComponent* Part, USceneComponent* Anchor, UStaticMesh* Mesh, bool Glass,
+                   bool CaptureOnly = false) const;
     TMap<FString, TUniquePtr<Library>> Libraries;
     TMap<FString, UMaterialInstanceDynamic*> Materials;
     TArray<UStaticMesh*> Held;

@@ -117,6 +117,15 @@ Features still open, grouped by the reason they were held back:
 
 ## Incremental ports after the first merge
 
+- **2026-12-26 upstream merge candidate:** upstream `0b5168eded` changed 642 paths
+  since the shared base `e3317e9982`. This candidate applies changes to 176 of those
+  paths and keeps 466 whole-file changes for feature-level reconciliation in
+  `docs/upstream-sync/held-back-2026-12-26.txt`. The held areas include the fork's
+  chat, coding-agent runtime, frontend, engineering briefs, coding plans, and release assets.
+  The 42 paths changed after `77c9e6838c` belong to the IDE thread-continuity
+  feature and are retained at the fork's current versions. This is a candidate
+  until its gates and tests pass; the ledger does not mark those features imported.
+
 - **Chat blob offload:** large tool output now uses upstream's compressed,
   content-addressed blob files with a resumable boot-queue migration. The integration is
   fork-native: `AgentChatStore` keeps its own event methods, `store_blob.py` carries the

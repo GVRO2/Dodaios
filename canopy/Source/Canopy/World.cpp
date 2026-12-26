@@ -1,5 +1,7 @@
 #include "World.h"
 #include "River.h"
+#include "Freight.h"
+#include "Components/StaticMeshComponent.h"
 #include "Neighbors.h"
 #include "DeskBrowser.h"
 #include "Workshop.h"
@@ -49,6 +51,8 @@ void Setting::Rearrange(UWorld* Space, Film& Camera, int32 Id, double Seconds)
     Daylight.Reset();
     Water.Reset();
     Residents.Reset();
+    Guide.Reset();
+    Cargo.Reset();
     Draw.ClearStage();
     Landscape = Placement();
     Raceway = Placement();
@@ -63,7 +67,8 @@ void Setting::Rearrange(UWorld* Space, Film& Camera, int32 Id, double Seconds)
     Rail = Route();
     Exhibited.Reset();
     Ready = false;
-    Arrived = Seconds;
+    Arrived = LastShuttleTime = Seconds;
+    ShuttleDelay = 0.;
     Build(Space, Camera, Id);
     if (Ready && !Current.IsEmpty())
     {
@@ -75,6 +80,8 @@ void Setting::Rearrange(UWorld* Space, Film& Camera, int32 Id, double Seconds)
 }
 void Setting::Build(UWorld* Space, Film& Camera, int32 Id)
 {
+    if (!Draw.SurfacesReady())
+        return;
     static const TCHAR* Environments[] = {TEXT("redwood"), TEXT("circuit"), TEXT("harbor"), TEXT("mesa")};
     Daylight = MakeUnique<Light>(Draw, Camera.Lens);
     Shell = Draw.Load(Id == 2 ? TEXT("loft") : TEXT("campus"));
@@ -122,30 +129,47 @@ void Setting::Build(UWorld* Space, Film& Camera, int32 Id)
         Rail.Read(Beyond, TEXT("Grove_"), true);
         if (Beyond)
         {
-            Water = MakeUnique<River>(Draw, *Beyond);
+            Water = MakeUnique<River>(Draw, *Beyond, Landscape);
             Residents = MakeUnique<Neighbors>(Draw, *Beyond);
         }
     }
     if (Id == 1)
     {
         Circuit.Read(Beyond, TEXT("Track_"), true);
+        RaceTime = LastRaceTime = Arrived;
         Raceway = Draw.Place(Apex, T::Identity, true);
     }
     if (!Desktop)
         Desktop = MakeShared<DeskBrowser>();
-    Screens =
-        MakeUnique<Monitors>(Space, Draw.Host, Draw.Finish(TEXT("Display")), Draw.Finish(TEXT("Viewport")), *Desktop);
+    if (!Board)
+        Board = MakeShared<DeskBrowser>();
+    Screens = MakeUnique<Monitors>(Space, Draw.Host, Draw.Finish(TEXT("Display")), Draw.Finish(TEXT("Viewport")),
+                                   *Desktop, *Board);
     auto* Studio = Draw.Load(TEXT("review"));
     Draw.Place(Studio);
     Conference = MakeUnique<Review>(Draw, Studio);
-    People = MakeUnique<Team>(Draw, Desks, Shell, *Screens, Studio);
+    People = MakeUnique<Team>(Draw, Desks, Shell, *Screens, Studio, AirService);
+    People->Mice(Desks, Fixtures);
     Press = MakeUnique<Publication>(*this);
     Line = MakeUnique<Workshop>(*this);
+    Guide = MakeUnique<Neighbors>(Draw, Desks->Neighbors);
     Camera.Site(Id, Desks);
+    Camera.Spawn = Shell->Marks.FindChecked(TEXT("WalkA_00")).Location.GetLocation();
+    // Clear the stair landing and the oncoming walkers behind the guide.
+    if (Id == 2)
+        Camera.Spawn.X += 175.;
+    else
+        Camera.Spawn.Y += 300.;
     Camera.Landscape = Beyond;
     Camera.Studio = Studio;
     Camera.Obstacle(Studio);
+    Camera.Obstacle(Draw.Load(TEXT("instruments")));
+    if (Id == 1 && Draw.Contains(TEXT("pitlane")))
+        Camera.Obstacle(Draw.Load(TEXT("pitlane")));
+    if (Id == 3 && Draw.Contains(TEXT("sandstone")))
+        Camera.Obstacle(Draw.Load(TEXT("sandstone")));
     Camera.Obstacle(Shell);
+    Camera.Obstacle(Beyond);
     Camera.Obstacle(Ledger);
     if (Id != 2)
         Camera.Obstacle(Draw.Load(TEXT("garden")));
@@ -211,6 +235,7 @@ void Setting::Train(double Seconds, Film& Camera)
         else if (Bone.Name == TEXT("GroveFerry") && Water)
         {
             Water->Advance(Local, Pivot, Camera);
+            Daylight->SetFerryLights(Camera.Scene == TEXT("ferry") ? Camera.FerryLights : -1);
         }
         else if (Bone.Name == TEXT("HarborExpress"))
         {
@@ -294,6 +319,7 @@ void Setting::Step(double Seconds, Film& Camera)
     if (Press)
         Press->ProcessSheet(Seconds, Production.Paper);
     People->Production(Production);
+    Camera.Pilot.Bodies.Reset();
     People->Update(Seconds, Camera);
     if (Residents)
         Residents->Update(Seconds - Arrived, Camera);
@@ -307,7 +333,25 @@ void Setting::Step(double Seconds, Film& Camera)
     }
     if (Raceway.Parent && Circuit.Length > 0.)
     {
-        const double Travel = 1910. * Seconds + 422. - 340. * FMath::Sin(Seconds * 1.09);
+        const auto Along = [](double Time) { return 1910. * Time + 422. - 340. * FMath::Sin(Time * 1.09); };
+        const double Elapsed = FMath::Max(0., Seconds - LastRaceTime);
+        LastRaceTime = Seconds;
+        // Bound each swept segment even at the fastest scene clock. Stop
+        // before the nose reaches the guide, and resume without catching up.
+        const int Steps = Camera.Scene == TEXT("player") ? FMath::Max(1, FMath::CeilToInt(Elapsed * 50.)) : 1;
+        for (int I = 0; I < Steps; ++I)
+        {
+            const double Next = RaceTime + Elapsed / Steps;
+            if (Camera.Scene == TEXT("player"))
+            {
+                const T Predicted = Circuit.Travel(Along(Next));
+                const V Local = Predicted.InverseTransformPosition(Camera.Pilot.Feet);
+                if (FMath::Abs(Local.X) < 157. && Local.Y > 0. && Local.Y < 315. && FMath::Abs(Local.Z) < 172.)
+                    break;
+            }
+            RaceTime = Next;
+        }
+        const double Travel = Along(RaceTime);
         auto At = Circuit.Travel(Travel);
         Raceway.Parent->SetRelativeTransform(At);
         for (int I = 0; I < Raceway.Pivots.Num(); ++I)
@@ -320,13 +364,22 @@ void Setting::Step(double Seconds, Film& Camera)
     }
     if (Tug.Parent && Van)
     {
-        double Shuttle = FMath::Fmod(Seconds + 11., 61.) / 30.5;
+        double Shuttle = FMath::Fmod(Seconds - ShuttleDelay + 11., 61.) / 30.5;
         double X = FMath::SmoothStep(.11, 1., Shuttle > 1. ? 2. - Shuttle : Shuttle);
         auto* A = Van->Marks.Find(TEXT("Van_000"));
         auto* B = Van->Marks.Find(TEXT("Van_128"));
         if (A && B)
         {
             auto Location = FMath::Lerp(A->Location.GetLocation(), B->Location.GetLocation(), X);
+            // Reserve the chassis footprint plus the guide's shoulder clearance.
+            const V Margin(222., 110., 175.);
+            const FBox Next(Location - Margin, Location + Margin);
+            if (Camera.Scene == TEXT("player") && Camera.ShuttleBounds.IsValid && Next.IsInside(Camera.Pilot.Feet))
+                ShuttleDelay += Seconds - LastShuttleTime;
+            else
+                Camera.ShuttleBounds = Next;
+            LastShuttleTime = Seconds;
+            Location = Camera.ShuttleBounds.GetCenter();
             Tug.Parent->SetRelativeLocation(Location);
             for (int I = 0; I < Tug.Pivots.Num(); ++I)
                 if (Tug.Pivots[I] && Van->Nodes[I].Name.ToString().StartsWith(TEXT("tire")))
@@ -334,6 +387,15 @@ void Setting::Step(double Seconds, Film& Camera)
         }
     }
     Train(Seconds, Camera);
+    if (Camera.Scene == TEXT("player") || Cargo)
+    {
+        for (const auto* Set : {&Landscape, &Fixtures, &Raceway, &Books})
+            for (const auto* Piece : Set->Articulated)
+                if (Piece->IsVisible())
+                    Camera.Pilot.Bodies.Add(Piece->Bounds.GetBox());
+        for (const auto* Piece : Hero.Pieces)
+            Camera.Pilot.Bodies.Add(Piece->Bounds.GetBox());
+    }
 }
 World::World(UWorld* InSpace) : Space(InSpace), Camera(InSpace), Photos(InSpace)
 {
@@ -408,7 +470,7 @@ void World::Change(int32 Id)
         Floor = MakeUnique<Setting>(Space, Camera, Id);
         if (Floor->Ready)
             PrepareTravel();
-        if (Floor->Desktop && FApp::CanEverRender())
+        if (Floor->Board && FApp::CanEverRender())
             FirstDisplayDeadline = FPlatformTime::Seconds() + 16.;
     }
     Ready = Floor->Ready;
@@ -469,6 +531,11 @@ void World::Control(const J& Message)
         Change(Wanted);
     if (HasReceipt)
         CameraReceipt = int32(Incoming);
+    if (Op == TEXT("flight") && Floor && Floor->People && Camera.Scene == TEXT("kestrel"))
+    {
+        Floor->People->Aviator.command(Message);
+        return;
+    }
     if (Op == TEXT("frame"))
     {
         Latest = Message;
@@ -555,11 +622,13 @@ void World::Report()
     J M = MakeShared<FJsonObject>();
     M->SetStringField(TEXT("type"), TEXT("stats"));
     M->SetNumberField(TEXT("map"), Map);
+    if (Floor && !Floor->Draw.SurfacesReady())
+        M->SetBoolField(TEXT("materialError"), true);
     // Keep ticking the scene and the browser under the loading illustration.
     // Only the first reveal needs to wait for an authorized desk paint.
     if (Ready && FirstDisplayDeadline > 0.)
     {
-        if (Floor->Desktop && Floor->Desktop->Serial() > 0)
+        if (Floor->Board && Floor->Board->Serial() > 0)
         {
             FirstDisplayDeadline = 0.;
             UE_LOG(LogTemp, Display, TEXT("Canopy entry: workstation paint confirmed"));
@@ -578,6 +647,8 @@ void World::Report()
     }
     M->SetNumberField(TEXT("scene"), SceneTime);
     M->SetStringField(TEXT("view"), Camera.Scene);
+    if (Camera.Scene == TEXT("ferry") && Floor && Floor->Water)
+        Floor->Water->Report(M, Camera);
     M->SetNumberField(TEXT("time"), Time);
     M->SetNumberField(TEXT("speed"), Rate);
     M->SetNumberField(TEXT("frame"), Frames);
@@ -605,6 +676,8 @@ void World::Report()
     M->SetBoolField(TEXT("drift"), Camera.Drift);
     if (Floor && Floor->People)
     {
+        if (Camera.Scene == TEXT("kestrel"))
+            M->SetObjectField(TEXT("flight"), Floor->People->Aviator.report());
         M->SetNumberField(TEXT("triangles"), double(Floor->Draw.Triangles));
         M->SetNumberField(TEXT("volumes"), FMath::Clamp(Floor->Recorded, 0, 72));
         M->SetStringField(TEXT("object"), Floor->Exhibited);
@@ -615,6 +688,10 @@ void World::Report()
                 M->SetNumberField(TEXT("progress"), Floor->Line->Progress(Floor->Exhibited));
         }
         M->SetArrayField(TEXT("pins"), Camera.Pins(Floor->People->Spots));
+        TArray<TSharedPtr<FJsonValue>> Near;
+        for (int32 Seat : Floor->Screens->Near())
+            Near.Add(MakeShared<FJsonValueNumber>(Seat));
+        M->SetArrayField(TEXT("near"), MoveTemp(Near));
     }
     if (auto* Viewport = Space->GetGameViewport(); Viewport && Viewport->Viewport)
     {
@@ -663,9 +740,15 @@ void World::Tick(float DeltaSeconds)
     if (Floor && Floor->People)
     {
         Floor->Step(SceneTime, Camera);
-        Camera.Move(DT);
+        if (Camera.Scene == TEXT("player") && !Floor->Cargo)
+            Floor->Cargo = MakeUnique<Freight>(Floor->Draw.Host, *Floor->Desks, Camera);
+        if (Floor->Cargo)
+            Floor->Cargo->Update(Camera, Paused);
+        Camera.Move(DT, Floor->Cargo.Get());
+        Floor->Guide->Play(Camera, DT);
         Floor->Daylight->Update(SceneTime, Time, Map, Camera.Now.Range);
-        Floor->Screens->Tick(SceneTime, Camera);
+        Floor->People->Reflect(Floor->Draw, Camera.Eye, Time);
+        Floor->Screens->Tick(SceneTime, Paused ? 0. : Rate, Camera);
         Floor->Press->Update(SceneTime, Camera);
         Floor->Conference->Update(SceneTime, Camera.Eye);
     }

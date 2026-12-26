@@ -23,7 +23,7 @@ import aiohttp
 from aiohttp import web
 
 from station import PAGES
-from station.control import Seats, Tunnel, parse_command
+from station.control import Seats, Tunnel, parse_command, valid_helm
 from station.delivery import Shelf, catalogue_busy
 from station.history import History
 from station.impressions import MAX_IMAGE, SUFFIXES, PrintError
@@ -33,7 +33,7 @@ from station.linked import linked_workspaces
 from station.observation import StudioFeed
 from station.outputs import Deliveries
 from station.photos import PhotoError, Photos
-from station.process import DIMENSIONS, Game
+from station.process import DIMENSIONS, PROFILES, Game
 from station.production import MEDIA, SOLIDS, Production
 from station.setup_copy import verified_setup
 from station.stream import Signalling, emit, packets
@@ -47,6 +47,7 @@ APPS = frozenset(
 )
 MAX_MODEL = 64 * 1024 * 1024
 DESK_VIEWS = frozenset(("seat", "trio", "tools", "files", "face", "code", "hands"))
+NEAR_DESKS = 6
 CAMERAS = DESK_VIEWS | {"view", "pick", "team", "map"}
 
 
@@ -92,6 +93,7 @@ class Station:
         self.args.captures = None
         self.closed = asyncio.Event()
         self.controllers = set()
+        self.pilot = None
         self.surfaces = {}
         self.feed = None
         self.roots = allowed_roots(args.base)
@@ -105,6 +107,8 @@ class Station:
         self.camera_pending = None
         self.camera_sent_at = 0.0
         self.camera_supported = False
+        # Occupied desks around the camera, nearest first. Reported by the game.
+        self.near: tuple[int, ...] = ()
         self.selected_uid = ""
         self._displayed = None
         self._holding = False
@@ -239,6 +243,8 @@ class Station:
             "phase_game": self.game.state,
             **self.game.status(),
             "quality": self.game.resolution,
+            "graphics": self.game.graphics,
+            "profiles": PROFILES,
             "extra": self.expose,
             "eco": self.eco,
             "model": self.model,
@@ -325,10 +331,17 @@ class Station:
             raise web.HTTPBadRequest()
         if op == "quality":
             quality = request.query.get("mode", "")
-            if quality not in DIMENSIONS:
+            preset = request.query.get("preset")
+            if quality not in DIMENSIONS or (
+                preset is not None and (preset not in PROFILES or PROFILES[preset][0] != quality)
+            ):
                 raise web.HTTPBadRequest()
+            if preset is not None:
+                self.game.graphics = preset
+                self.eco = PROFILES[preset][1] == 30
             self.game.resolution = quality
             if not self.game.alive:
+                await self.publish(self.status())
                 return web.json_response(self.status())
         self.operation = op
         self.action = asyncio.create_task(self.perform(op))
@@ -345,7 +358,7 @@ class Station:
                 operation = getattr(self.game.installer, op)
                 await asyncio.to_thread(operation)
             elif op in ("quality", "restart"):
-                await self.game.launch()
+                await self.launch_renderer()
         except InstallError as err:
             LOG.warning("Package action failed: %s", err.code)
         except OSError as err:
@@ -698,6 +711,19 @@ class Station:
                         await self.publish(self.status())
             await asyncio.sleep(0.60)
 
+    async def launch_renderer(self):
+        # Camera receipts belong to one renderer and its private datagram
+        # endpoint. Waiting for an old receipt blocks the first desk frame,
+        # which the new renderer needs before it can report readiness.
+        self.stats = {}
+        self.stats_at = 0.0
+        self.camera_supported = False
+        self.camera_pending = None
+        self.camera_serial = 0
+        self.selected_uid = ""
+        self._displayed = None
+        await self.game.launch()
+
     async def screen(self, request):
         if not web.WebSocketResponse().can_prepare(request).ok:
             raise web.HTTPBadRequest()
@@ -711,17 +737,11 @@ class Station:
             and not self.game.stopping
             and not (self.load and not self.load.done())
         ):
-            self.stats = {}
-            self.camera_supported = False
-            self.camera_pending = None
-            self.camera_serial = 0
-            self.selected_uid = ""
-            self._displayed = None
             self.game.software_profile = request.query.get("profile") == "compat"
             zone = request.query.get("map")
             if zone in ("0", "1", "2", "3"):
                 self.game.zone = int(zone)
-            self.load = asyncio.create_task(self.game.launch())
+            self.load = asyncio.create_task(self.launch_renderer())
         try:
             return await self.gate.connect_viewer(request)
         finally:
@@ -747,9 +767,13 @@ class Station:
             clear()
 
     def revoke_selection(self):
+        if self.pilot is not None:
+            self.bus.send({"type": "flight", "value": "cancel"})
+        self.pilot = None
         self.forget_windows()
         self.stats = {}
         self.stats_at = 0.0
+        self.near = ()
         self.camera_pending = None
         self.selected_uid = ""
         self.redact()
@@ -865,6 +889,33 @@ class Station:
                 if not cmd:
                     continue
                 op = cmd["type"]
+                if op == "flight":
+                    if (
+                        not self.game.alive
+                        or self.game.stopping
+                        or self.camera_pending
+                        or self.stats.get("view") != "kestrel"
+                    ):
+                        continue
+                    if self.pilot is None and cmd["value"] == "board":
+                        self.pilot = ws
+                    if self.pilot is not ws:
+                        continue
+                    self.bus.send(cmd)
+                    if cmd["value"] == "cancel":
+                        self.pilot = None
+                    continue
+                if (
+                    self.pilot is not None
+                    and self.pilot is not ws
+                    and op in ("pause", "rate", "pan", "orbit", "zoom", "rise")
+                ):
+                    continue
+                if op in CAMERAS and self.pilot is not None:
+                    if self.pilot is not ws:
+                        continue
+                    self.bus.send({"type": "flight", "value": "cancel"})
+                    self.pilot = None
                 if op == "detail" or (
                     self._holding and op in ("pan", "zoom", "rise", "orbit", "drift")
                 ):
@@ -937,6 +988,9 @@ class Station:
                 if op in CAMERAS or op in ("lang", "detail"):
                     self.recheck.set()
         finally:
+            if self.pilot is ws:
+                self.pilot = None
+                self.bus.send({"type": "flight", "value": "cancel"})
             self.controllers.discard(ws)
             self.surfaces.pop(ws, None)
             if not self.controllers:
@@ -983,6 +1037,12 @@ class Station:
         if not self.game.alive or self.game.stopping:
             return
         if not isinstance(event, dict) or event.get("type") != "stats":
+            return
+        if event.get("materialError") is True and event.get("ready") is False:
+            if self.game.state != "materials":
+                self.revoke_selection()
+                self.game.state = "materials"
+                LOG.error("Unreal could not load the campus materials for this renderer")
             return
         ticket = event.get("cameraSerial")
         if ticket is not None and (type(ticket) is not int or not 0 <= ticket <= 2**31 - 1):
@@ -1043,6 +1103,14 @@ class Station:
                 or event.get("ready") is not False
             ):
                 return
+        near = event.get("near", [])
+        if (
+            not isinstance(near, list)
+            or len(near) > NEAR_DESKS
+            or any(type(i) is not int or i not in range(38) for i in near)
+            or len(set(near)) != len(near)
+        ):
+            return
         marks = event.get("pins", [])
         if (
             not isinstance(marks, list)
@@ -1056,6 +1124,8 @@ class Station:
             )
         ):
             return
+        if ("ferryView" in event or "helm" in event) and not valid_helm(event):
+            return
         work_sample = event.get("workshop")
         # A detached renderer runs at a reduced frame rate until idle
         # shutdown. Accept only ticketed machine checkpoints in that window.
@@ -1064,6 +1134,7 @@ class Station:
             if event.get("ready") and self.production.report(work_sample):
                 self.production_frame()
             return
+        flight_data = event.get("flight")
         event = {
             key: value
             for key, value in event.items()
@@ -1074,6 +1145,8 @@ class Station:
                 "ready",
                 "selected",
                 "view",
+                "ferryView",
+                "helm",
                 "time",
                 "scene",
                 "speed",
@@ -1153,6 +1226,47 @@ class Station:
             if self.production.report(work_sample):
                 self.production_frame()
             event["workshop"] = self.production.public()
+        flight = flight_data
+        if flight is not None and self.game.alive and event.get("view") == "kestrel":
+            if not isinstance(flight, dict):
+                return
+            flight = {"limit": 510, **flight}
+            allowed = {
+                "stage",
+                "lens",
+                "rpm",
+                "power",
+                "tilt",
+                "fuel",
+                "heat",
+                "height",
+                "speed",
+                "climb",
+                "roll",
+                "pitch",
+                "heading",
+                "home",
+                "limit",
+                "bearing",
+                "impact",
+                "air",
+                "stall",
+                "hot",
+                "boost",
+            }
+            if set(flight) != allowed or not all(
+                type(v) is bool
+                if k in {"air", "stall", "hot", "boost"}
+                else type(v) in (float, int) and math.isfinite(v) and abs(v) < 100000
+                for k, v in flight.items()
+            ):
+                return
+            event["flight"] = flight
+            if flight["stage"] == 0 and self.stats.get("flight", {}).get("stage"):
+                self.pilot = None
+        if tuple(near) != self.near:
+            self.near = tuple(near)
+            self.recheck.set()
         self.stats = event
         self.stats_at = time.monotonic()
         if self.game.alive and not self.game.stopping:
@@ -1190,7 +1304,15 @@ class Station:
                         else -1
                     )
                     uid = self.selected_uid if seat >= 0 and self.expose else ""
-                    snapshot = await asyncio.to_thread(self.feed.frame, [uid] if uid else [])
+                    # A walk past the desks shows the same excerpts as a visit.
+                    # The person's source switch governs both.
+                    around = {
+                        i: self.seats.identity(i)
+                        for i in self.near
+                        if self.expose and i != seat and self.render_attached()
+                    }
+                    watched = [i for i in (uid, *around.values()) if i]
+                    snapshot = await asyncio.to_thread(self.feed.frame, watched)
                 if self._holding:
                     # A read that was already running when the camera moved
                     # may revoke continuity. It can never grant a new seat.
@@ -1231,6 +1353,8 @@ class Station:
                 preview = snapshot["excerpts"].get(uid)
                 if uid:
                     delay = 0.24
+                elif around:
+                    delay = 0.35
                 elif any(r and r.get("active") for r in rows):
                     delay = 0.55
                 if uid and preview and visible[seat]:
@@ -1260,9 +1384,21 @@ class Station:
                 self._displayed = self._desk_key() if projecting else None
                 self._displayed_at = time.monotonic()
                 self._holding = False
+                # Commands and neighbouring desks exist only in the picture. The
+                # receiver keeps the edit of the one desk a person selected.
+                scene = list(visible)
+                for i, actor in {seat: uid, **around}.items():
+                    if actor and scene[i] and scene[i]["id"] == actor:
+                        preview = snapshot["excerpts"].get(actor)
+                        scene[i] = {
+                            **scene[i],
+                            **({"excerpt": preview} if preview else {}),
+                            "work": snapshot["work"].get(actor, []),
+                        }
                 self.bus.send(
                     {
                         **self.frame,
+                        "agents": scene,
                         "words": {
                             **self.words.get(self.language, {}),
                             "language": self.language,
