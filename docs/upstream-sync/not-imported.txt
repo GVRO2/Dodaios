@@ -1,21 +1,10 @@
 # Files upstream added between merge base 231d7adab and 69d0640f47 that this fork does not carry.
 # Port by feature, not by file, and delete a line once its feature lands.
 dodaios/agent_chat/cloud_sync.py
-dodaios/agent_chat/draft_cards.py
-dodaios/agent_chat/fast_ack.py
-dodaios/agent_chat/handoff_store.py
-dodaios/agent_chat/memories_used.py
-dodaios/agent_chat/ollama_coding.py
-dodaios/agent_chat/progress_caption.py
 dodaios/agent_chat/runner_cli/cloud_history.py
 dodaios/agent_chat/runner_cli/cloud_patch.py
 dodaios/agent_chat/runner_cli/reap.py
 dodaios/agent_chat/runner_cli/turn_models.py
-dodaios/agent_chat/speed_access.py
-dodaios/agent_chat/store_reviews.py
-dodaios/agent_chat/store_search.py
-dodaios/agent_chat/store_selection.py
-dodaios/agent_chat/thread_loop.py
 dodaios/agent_chat/turn_host_mcp_proxy.py
 dodaios/agent_chat/voice_chat_cards.py
 dodaios/agent_chat/voice_continuation.py
@@ -192,23 +181,16 @@ tests/unit/agent_chat/test_acp_turn_host.py
 tests/unit/agent_chat/test_cloud_desktop_resume.py
 tests/unit/agent_chat/test_cloud_handover.py
 tests/unit/agent_chat/test_cloud_sync.py
-tests/unit/agent_chat/test_draft_cards.py
 tests/unit/agent_chat/test_factory_stream.py
-tests/unit/agent_chat/test_fast_ack.py
 tests/unit/agent_chat/test_fork_history.py
 tests/unit/agent_chat/test_lead_turn_host_restart.py
-tests/unit/agent_chat/test_memories_used.py
 tests/unit/agent_chat/test_mid_thread_switch.py
 tests/unit/agent_chat/test_model_default_effort.py
 tests/unit/agent_chat/test_node_chat.py
-tests/unit/agent_chat/test_ollama_coding.py
 tests/unit/agent_chat/test_opening_messages.py
-tests/unit/agent_chat/test_progress_caption.py
 tests/unit/agent_chat/test_prompt_suggestions.py
 tests/unit/agent_chat/test_provider_health_seed.py
 tests/unit/agent_chat/test_remote_follower.py
-tests/unit/agent_chat/test_speed_access.py
-tests/unit/agent_chat/test_thread_loop.py
 tests/unit/agent_chat/test_turn_host_all_runners.py
 tests/unit/agent_chat/test_voice_chat_cards.py
 tests/unit/agent_chat/test_voice_hangup_continuation.py
