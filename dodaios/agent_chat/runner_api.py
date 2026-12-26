@@ -432,6 +432,12 @@ def messages_from_events(
                 flush()
                 out.append(BrainMessage(role="assistant", content=text))
             continue
+        if kind == "notice" and payload.get("kind") == _recall.PROACTIVE_INSIGHT_KIND:
+            text = _recall.insight_replay(int(ev.get("seq") or 0), payload, with_id=recall_ids)
+            if text:
+                flush()
+                out.append(BrainMessage(role="assistant", content=text))
+            continue
         if (
             kind == "notice"
             and payload.get("kind") in {"memory_tidy", "agents_retired"}

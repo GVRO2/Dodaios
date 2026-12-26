@@ -15,16 +15,12 @@ dodaios/assets/wakeword/dodaios.sha256
 dodaios/audio/capture_host.py
 dodaios/audio/capture_io.py
 dodaios/core/wake_model.py
-dodaios/evals/proactive_eval.py
 dodaios/live/chat_handoff.py
 dodaios/live/chat_link_delivery.py
 dodaios/live/hangup_control.py
 dodaios/live/reply_watch.py
 dodaios/plugins/wake/dodaios_provider.py
 dodaios/plugins/wake/playback_reference.py
-dodaios/proactive/__init__.py
-dodaios/proactive/engine.py
-dodaios/proactive/synthesizer.py
 dodaios/qa/__init__.py
 dodaios/qa/dev_client.py
 dodaios/qa/evaluator.py
@@ -55,7 +51,6 @@ dodaios/ui/web/frontend/src/components/agentchat/MessageHoverActions.tsx
 dodaios/ui/web/frontend/src/components/agentchat/NetworkResumeLine.test.tsx
 dodaios/ui/web/frontend/src/components/agentchat/NetworkResumeLine.tsx
 dodaios/ui/web/frontend/src/components/agentchat/NodeChat.test.tsx
-dodaios/ui/web/frontend/src/components/agentchat/ProactiveInsightCard.test.tsx
 dodaios/ui/web/frontend/src/components/agentchat/actionCard/OutboundDraftCard.test.tsx
 dodaios/ui/web/frontend/src/components/agentchat/actionCard/OutboundDraftCard.tsx
 dodaios/ui/web/frontend/src/components/agentchat/attachedMemories.ts
@@ -237,10 +232,6 @@ tests/unit/perf/test_resource_optimizations.py
 tests/unit/perf/test_twenty_agent_responsiveness.py
 tests/unit/plugins/stt/test_fwhisper_background.py
 tests/unit/plugins/wake/test_dodaios_provider.py
-tests/unit/proactive/test_engine.py
-tests/unit/proactive/test_proactive_eval_harness.py
-tests/unit/proactive/test_spine_and_routes.py
-tests/unit/proactive/test_synthesizer.py
 tests/unit/qa/test_dodaios_qa_harness.py
 tests/unit/realtime/test_agent_order_guards.py
 tests/unit/realtime/test_mcp_image_content.py
