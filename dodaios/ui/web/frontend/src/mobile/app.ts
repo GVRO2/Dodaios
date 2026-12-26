@@ -18,6 +18,7 @@ import {
 import { blobToPcm16k, canRecord, startRecording } from "./audio";
 import { el, newOperationId, urlBase64ToUint8Array, type AppOptions, type State } from "./app_state";
 import { renderRows } from "./rows";
+import { INSIGHT_TARGETS, insightRequest } from "./insights";
 import { language, t } from "./strings";
 
 const POLL_ACTIVE_MS = 3000;
@@ -550,38 +551,6 @@ export class PhoneApp {
     await this.refreshChat(true);
   }
 
-  private async actInsightOption(target: HTMLElement): Promise<void> {
-    const insightId = target.dataset.insightId ?? "";
-    const prompt = (target.dataset.insightPrompt ?? "").trim();
-    const category = target.dataset.insightCategory ?? "";
-    if (target instanceof HTMLButtonElement) target.disabled = true;
-    await this.settleInsight(async () => {
-      if (prompt) await this.options.api.sendMessage(prompt);
-      if (insightId) {
-        await this.options.api.insightFeedback(insightId, {
-          outcome: "acted",
-          option_id: target.dataset.insightOption ?? "",
-          option_label: target.dataset.insightLabel ?? "",
-          ...(category ? { category } : {}),
-        });
-      }
-    });
-  }
-
-  private async sendInsightFeedback(target: HTMLElement): Promise<void> {
-    const insightId = target.dataset.insightId ?? "";
-    const raw = target.dataset.insightFeedback ?? "";
-    const category = target.dataset.insightCategory ?? "";
-    const outcome =
-      raw === "less_like_this" || raw === "not_useful" || raw === "snoozed" ? raw : "dismissed";
-    if (target instanceof HTMLButtonElement) target.disabled = true;
-    await this.settleInsight(async () => {
-      if (insightId) {
-        await this.options.api.insightFeedback(insightId, { outcome, ...(category ? { category } : {}) });
-      }
-    });
-  }
-
   private async settleInsight(work: () => Promise<void>): Promise<void> {
     try {
       await work();
@@ -872,7 +841,7 @@ export class PhoneApp {
 
   private onClick(event: Event): void {
     const target = (event.target as HTMLElement).closest<HTMLElement>(
-      "[data-action],[data-approve],[data-speak],[data-insight-option],[data-insight-feedback]",
+      `[data-action],[data-approve],[data-speak],${INSIGHT_TARGETS}`,
     );
     if (!target) {
       // Option picks are handled by onChange; nothing else to do here.
@@ -882,12 +851,9 @@ export class PhoneApp {
       void this.speakRow(target.dataset.speak);
       return;
     }
-    if (target.dataset.insightOption !== undefined) {
-      void this.actInsightOption(target);
-      return;
-    }
-    if (target.dataset.insightFeedback !== undefined) {
-      void this.sendInsightFeedback(target);
+    const insight = insightRequest(this.options.api, target);
+    if (insight) {
+      void this.settleInsight(insight);
       return;
     }
     if (target.dataset.approve !== undefined) {
