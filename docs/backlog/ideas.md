@@ -23,7 +23,7 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 - Status: Idea
 - Slug: (set at specify)
 - Added: 2026-12-19
-- Updated: 2026-12-19
+- Updated: 2026-12-26
 - PR: none
 - Idea: The owner cannot see the Grok agent's limits. Show its usage limits the same
   way every other agent shows them. Starting point: `_grok_build_usage` in
@@ -31,6 +31,7 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 - Skipped stages: none
 - Log:
   - 2026-12-19: added.
+  - 2026-12-26: selected next; installed CLI 2.0.21 documents a read-only JSON plan-usage command, but the local query returned no payload. Contract validation remains open.
 
 ## BL-002 · Usage resets for Claude, as Codex has
 
