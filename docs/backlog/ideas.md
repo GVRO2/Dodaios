@@ -32,6 +32,7 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 - Log:
   - 2026-12-19: added.
   - 2026-12-26: selected next; installed CLI 2.0.21 documents a read-only JSON plan-usage command, but the local query returned no payload. Contract validation remains open.
+  - 2026-12-26: `grok usage --json` (CLI 2.0.21, unified login) now returns `status`, `plan`, `period`, `usedPercent`, `resetsAt`, `payAsYouGo` and `partialFailure`; it starts Grok's background service on demand. Sizing signals: 1 PR, ~1 week, no new module/API/migration, no breaking change.
 
 ## BL-002 · Usage resets for Claude, as Codex has
 
