@@ -118,8 +118,8 @@ Features still open, grouped by the reason they were held back:
 ## Incremental ports after the first merge
 
 - **2026-12-26 upstream merge candidate:** upstream `77c9e6838c` changed 616 paths
-  since the shared base `e3317e9982`. This candidate applies changes to 196 of those
-  paths and keeps 420 whole-file changes for feature-level reconciliation in
+  since the shared base `e3317e9982`. This candidate applies changes to 176 of those
+  paths and keeps 440 whole-file changes for feature-level reconciliation in
   `docs/upstream-sync/held-back-2026-12-26.txt`. The held areas include the fork's
   chat, coding-agent runtime, frontend, engineering briefs, coding plans, and release assets. This is a candidate
   until its gates and tests pass; the ledger does not mark those features imported.

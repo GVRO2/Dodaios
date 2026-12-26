@@ -1,8 +1,12 @@
 """Per-provider model catalog — the live model list behind the API-Keys model
 picker.
 
-The picker shows the full catalog. Only an automatic selection needs a
-current list; after a failed refresh, mark the cached models stale.
+Where :mod:`dodaios.brain.frontier_resolver` queries a provider's ``/v1/models``
+endpoint and distils it down to the single frontier pick per tier, this module
+returns the *whole* catalog so the desktop UI can offer a searchable dropdown.
+The two share the same upstream endpoints but answer different questions
+(``frontier_resolver`` = "what is the newest model?"; ``model_catalog`` = "what
+are all of them, so the user can pick one?").
 
 Design goals (maintainer mandate 2026-06-20):
 - **Always current.** The list comes from the provider's own catalog, so a model
@@ -14,7 +18,11 @@ Design goals (maintainer mandate 2026-06-20):
 - **Honest source.** Every result carries ``source`` ∈ {``live``, ``cache``,
   ``static``} so the UI never pretends a stale fallback is the live catalog.
 
-The disk cache defaults to six hours, capped per provider below.
+Cache: ``data/model_catalog_cache.json``, default TTL 6 h (shorter than the
+frontier resolver's 24 h — fresher is better for a list the user browses), with
+``force_refresh`` to bypass it on an explicit "refresh" click. OpenRouter is a
+special case: its public catalog changes daily, so its cache lifetime is capped
+at five minutes even when the general TTL is longer.
 """
 
 from __future__ import annotations
@@ -167,7 +175,6 @@ class CatalogResult:
     source: str  # "live" | "cache" | "static" | "curated"
     fetched_at: float
     selects: str = "model"  # what the picker writes: "model" | "voice"
-    stale: bool = False
 
 
 def _ids(ids: list[str]) -> list[ModelInfo]:
@@ -1726,10 +1733,6 @@ class ModelCatalog:
     @staticmethod
     def _present(provider: str, models: list[ModelInfo]) -> tuple[ModelInfo, ...]:
         """Filter to brain-usable models, then order newest/frontier first."""
-        # NIM retired this exact deployment. Old disk caches can still list
-        # it. Do not suppress similarly named models on other providers.
-        if provider == "nvidia":
-            models = [m for m in models if m.id != "nvidia/nemotron-3-super-120b-a12b"]
         return tuple(sort_models(provider, filter_brain_models(models)))
 
     # -- public API ----------------------------------------------------
@@ -1790,8 +1793,7 @@ class ModelCatalog:
 
         async with self._lock:
             cached = self._cache.get(provider)
-            use_cache = not force_refresh and provider not in self._fetch_failed_at
-            if cached and use_cache and self._is_fresh(provider, cached[0]):
+            if cached and not force_refresh and self._is_fresh(provider, cached[0]):
                 return CatalogResult(
                     provider,
                     self._present(provider, cached[1]),
@@ -1817,7 +1819,6 @@ class ModelCatalog:
                         "cache",
                         cached[0],
                         "model",
-                        stale=True,
                     )
                 static = self._static_fallback(provider)
                 if provider in DISCOVERY_PROVIDERS:
