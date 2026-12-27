@@ -291,6 +291,27 @@ def test_preemptive_switch_respects_per_provider_threshold(monkeypatch: pytest.M
     assert decision.to_model == "claude-opus-5-5"  # peer tier matched (tier 1)
 
 
+def test_fresh_healthy_usage_retries_legacy_exhausted_platform(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_env(monkeypatch, order=["claude", "codex"])
+    pf.mark_exhausted("claude", 20_000.0, now=10_000.0)
+    usages = {
+        "claude": [_FakeUsage(windows=[_FakeWindow("session", 0.0), _FakeWindow("weekly", 41.0)])],
+        "codex": [_FakeUsage(windows=[_FakeWindow("session", 10.0)])],
+    }
+
+    decision = pf.check_preemptive_switch(
+        _FakeSession(provider="claude-api", model="claude-opus-5-6"),
+        current_runner="claude-cli",
+        usage_by_platform=usages,
+        now=10_100.0,
+    )
+
+    assert decision is None
+    assert not pf.is_exhausted("claude", now=10_100.0)
+
+
 def test_preemptive_switch_weekly_threshold_split(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch_env(
         monkeypatch,

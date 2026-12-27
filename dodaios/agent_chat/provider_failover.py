@@ -930,6 +930,10 @@ def check_preemptive_switch(
         current_platform, usages.get(current_platform, []), now=moment
     )
     over = _exceeds_threshold(current_platform, overall, weekly, hysteresis=0.0)
+    if over is None and overall is not None and is_exhausted(current_platform, now=moment):
+        # A fresh healthy seat reading supersedes a persisted platform-wide refusal.
+        # A model-specific refusal is handled after the runner actually responds.
+        clear_exhausted(current_platform)
     if over is None and not is_exhausted(current_platform, now=moment):
         return None
 
