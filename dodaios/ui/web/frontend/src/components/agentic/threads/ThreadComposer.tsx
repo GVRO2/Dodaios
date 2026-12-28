@@ -465,9 +465,7 @@ export function ThreadComposer({
   // The agent answered and only waits for its background tasks (shells,
   // monitors, sub-agents): it has nothing to do, so the box is open the way
   // it is between turns. A message goes straight to the agent, never into
-  // the queue. The button is still Stop while the box is empty — an
-  // unreachable turn must always be stoppable — and becomes the send arrow
-  // once there is something to send.
+  // the queue; an empty box still shows Stop so the turn can always end.
   const free = running && steers && live !== null && waitsInBackground(live);
   const working = running && !free;
   // A thread moves to another coding agent between turns, and the new one is handed
