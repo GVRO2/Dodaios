@@ -2780,7 +2780,8 @@ textarea:not(:focus)::selection {
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="hidden"]),
   textarea,
   select,
-  [contenteditable="true"] {
+  [contenteditable="true"],
+  [contenteditable="true"][role="textbox"] {
     font-size: 16px;
   }
 }
