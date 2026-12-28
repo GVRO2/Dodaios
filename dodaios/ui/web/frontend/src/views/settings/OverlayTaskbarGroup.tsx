@@ -11,10 +11,9 @@ import { useBarFollowCursor } from "@/hooks/useBarFollowCursor";
 import { BarSizeGroup } from "@/views/settings/BarSizeGroup";
 import { useMuteMusic } from "@/hooks/useMuteMusic";
 import { useSoundEffects } from "@/hooks/useSoundEffects";
-import { useSpeakCalls } from "@/hooks/useSpeakCalls";
 import { useRestartApp } from "@/hooks/useRestartApp";
-import { useCallView } from "@/store/callView";
 import { useEventStore } from "@/store/events";
+import { OrbOnlyCallRow, SpeakCallsRow } from "@/views/settings/CallBehaviorRows";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -78,49 +77,6 @@ function ToggleRow({
           onCheckedChange={onToggle}
         />
       }
-    />
-  );
-}
-
-function OrbOnlyCallRow() {
-  const t = useT();
-  const orbOnly = useCallView((s) => s.orbOnly);
-  const setOrbOnly = useCallView((s) => s.setOrbOnly);
-  return (
-    <ToggleRow
-      title={t("settings_view.orb_only_call.title")}
-      description={t("settings_view.orb_only_call.description")}
-      checked={orbOnly}
-      onToggle={setOrbOnly}
-    />
-  );
-}
-
-function SpeakCallsRow() {
-  const t = useT();
-  const { enabled, loading, setEnabled } = useSpeakCalls();
-  const pushToast = useEventStore((s) => s.pushToast);
-  const [saving, setSaving] = useState(false);
-
-  async function onToggle(next: boolean) {
-    setSaving(true);
-    try {
-      await setEnabled(next);
-      pushToast("success", t("voice_call.voice_saved_next_call"));
-    } catch (e) {
-      pushToast("error", (e as Error).message);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <ToggleRow
-      title={t("settings_view.speak_calls.title")}
-      description={t("settings_view.speak_calls.description")}
-      checked={enabled ?? false}
-      disabled={loading || saving}
-      onToggle={onToggle}
     />
   );
 }
