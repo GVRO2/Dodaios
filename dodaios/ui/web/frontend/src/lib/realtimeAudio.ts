@@ -575,6 +575,12 @@ export class RealtimeAudioClient {
       this.startupNode?.port.postMessage({ type: "suspend" });
       this.startupPreroll = [];
       this.startupPrerollBytes = 0;
+      if (changed) {
+        this.inputActivity.reset();
+        this.inputLevel = 0;
+        this.cb.onInputLevel?.(0);
+        this.sendMediaLevels(true);
+      }
     } else if (changed && !this.inputStopped) {
       this.startupNode?.port.postMessage({ type: this.ready ? "start" : "resume" });
     }
@@ -875,6 +881,8 @@ export class RealtimeAudioClient {
         this.startupNode?.port.postMessage({ type: "suspend" });
         this.stopInput();
         this.webRtcTransport.close();
+        // A server that closed without "audio_closed" will never send it.
+        this.finalized?.();
         fail(new Error(event.reason || "Voice connection closed"));
         if (!this.intentionalClose) {
           this.cb.onStatus?.("disconnected", { code: event.code, reason: event.reason });
