@@ -10,11 +10,11 @@ feature_size: XL
 
 ## 1. Context
 
-The owner requests three capabilities inspired by the reference assistant: speaker recognition, low-latency desktop Pilot, and native Android device control. Extend the fork, preserve the existing brain, POAV, voice and restricted mobile companion. See [survey](survey.md) for pinned evidence. Three independently shippable epics, one shared safety contract. Scope XL/full because new optional inference, execution path, native application, credential scope and persistence span multiple modules and PRs.
+The owner requests three capabilities inspired by the reference assistant: speaker recognition, low-latency desktop Pilot, and native Android device control. Extend the fork, preserve the existing brain, POAV, voice and restricted mobile companion. See [survey](survey.md) for pinned evidence. Three independently shippable epics, one shared safety contract. Delivery order: the shared foundation (T01–T02, which carries the Operation, receipt and approval contract), then voice identity (T03–T08), then desktop Pilot (T09–T14), then native Android (T15–T24). Each stream is released on its own acceptance criteria and evidence; AC-26 and §7 apply per stream. Scope XL/full because new optional inference, execution path, native application, credential scope and persistence span multiple modules and PRs.
 
 ## 2. Goals
 
-- Local opt-in speaker recognition with multiple consenting profiles and unknown-safe fallback.
+- Local opt-in speaker recognition with multiple consenting profiles and unknown-safe fallback; a match selects that speaker's personal memory and context inside the current authenticated session.
 - Stream safe desktop actions incrementally using existing POAV, preserving visual verification, approvals and cancellation.
 - Native Android companion with scoped pairing, voice/chat, deterministic device functions and a separately activated accessibility Pilot.
 - No required paid API, new always-on service, mandatory model download or startup regression. Existing provider policy remains authoritative; offline only when installed models and chosen routes actually support it.
@@ -28,7 +28,7 @@ The owner requests three capabilities inspired by the reference assistant: speak
 
 ### US-01: Enroll and manage voices
 
-**As the** owner and consenting household member, **I want** to enroll, inspect, disable and erase a local voice profile, **so that** Nelson can personalize without sharing audio.
+**As the** owner and consenting household member, **I want** to enroll, inspect, disable and erase a local voice profile, **so that** Nelson can personalize without sharing audio. The owner manages every profile; any household member can also erase their own voice profile without the owner.
 
 ### US-02: Recognize the current speaker
 
@@ -44,11 +44,11 @@ The owner requests three capabilities inspired by the reference assistant: speak
 
 ### US-05: Pair a native Android companion
 
-**As the** device owner, **I want** to pair and revoke one phone with scoped permissions, **so that** the phone can use the existing assistant without broad desktop authority.
+**As the** device owner, **I want** to pair several phones, each with its own scoped permissions, and revoke each one independently, **so that** the phone can use the existing assistant without broad desktop authority.
 
 ### US-06: Use native phone commands
 
-**As the** phone owner, **I want** to request supported local operations and receive verified outcomes, **so that** simple actions do not need a cloud model.
+**As the** phone owner, **I want** to request supported local operations and receive verified outcomes, **so that** matched device commands run without any model, local or cloud.
 
 ### US-07: Use Android Pilot
 
@@ -70,7 +70,7 @@ Given disabled or absent speaker verification, when ordinary voice starts, then 
 
 ### AC-03 (US-01) — Delete and revoke
 
-Given an enrolled profile, when its owner or authorized admin deletes/revokes it, then matching stops before success is shown, cached embeddings and session hints are invalidated, key material/ciphertext is removed as applicable, and backup restore cannot reactivate it without fresh consent; replay is idempotent.
+Given an enrolled profile, when the owner deletes/revokes it in the authenticated session, or any speaker says the erase-my-voice command and the turn matches that profile, then delete only that voice profile with no further confirmation (erasure only removes access; a false match at worst erases a profile that must be re-enrolled); in either case then matching stops before success is shown, cached embeddings and session hints are invalidated, key material/ciphertext is removed as applicable, and backup restore cannot reactivate it without fresh consent; replay is idempotent.
 
 ### AC-04 (US-02) — Multi-speaker matching
 
@@ -78,15 +78,15 @@ Given two or more consented profiles in the same permitted household, when a usa
 
 ### AC-05 (US-02) — Degraded recognition
 
-Given short speech, silence, noisy overlap, playback, unavailable model, deadline or malformed embedding, when identification is requested, then return explicit unknown/unavailable and omit private recall; the stop/mute path remains usable independently.
+Given short speech, silence, noisy overlap, playback, unavailable model, deadline or malformed embedding, when identification is requested, then return explicit unknown/unavailable and select no speaker's personal memory; the stop/mute path remains usable independently.
 
 ### AC-06 (US-02) — Identity is not authority
 
-Given an enrolled voice, recorded replay or synthesized imitation, when a protected operation or private data is requested, then existing authenticated principal and scoped authorization remain mandatory; voice match, spoken yes and model-proposed identity cannot elevate access or replace independent confirmation.
+Given an enrolled voice, recorded replay or synthesized imitation, when a protected operation or private data is requested, then existing authenticated principal and scoped authorization remain mandatory; a voice match only selects the matched speaker's personal memory inside the current principal's session (AC-07), and voice match, spoken yes and model-proposed identity cannot elevate access, reach another principal's data, approve an action or replace independent confirmation.
 
 ### AC-07 (US-02) — Session isolation
 
-Given a changed or ambiguous speaker, simultaneous endpoints or a revoked profile, when a new turn starts, then invalidate stale identity context, isolate memory by authorized scope and bind results to current turn and device; do not expose another person's private memory.
+Given a changed or ambiguous speaker, simultaneous endpoints or a revoked profile, when a new turn starts, then invalidate stale identity context, use the matched speaker's personal memory only for a matched result and no personal memory for unknown, ambiguous or unavailable, and bind results to current turn and device; never expose a different speaker's personal memory.
 
 ### AC-08 (US-03) — Explicit mode and compatibility
 
@@ -94,7 +94,7 @@ Given default settings or an unsupported OS/headless session, when Pilot is requ
 
 ### AC-09 (US-03) — Bounded stream parser
 
-Given fragmented streaming output, when a complete allowlisted command with valid typed arguments arrives, then validate exactly one bounded action; incomplete/oversized/unknown/invalid lines perform zero actions; never eval or interpret shell text.
+Given fragmented streaming output, when a complete allowlisted command with valid typed arguments arrives, then validate exactly one bounded action; once that action mutates anything, discard every remaining streamed line and request the next step from the model against the new observation; incomplete/oversized/unknown/invalid lines perform zero actions; never eval or interpret shell text.
 
 ### AC-10 (US-03) — Observe-act-verify
 
@@ -106,11 +106,11 @@ Given repeated command, crash after dispatch or connection retry, when the same 
 
 ### AC-12 (US-04) — Risk confirmation
 
-Given send/post/delete/install/purchase or other protected effect, when a command is proposed, then apply existing risk policy and show exact target and arguments, require fresh authenticated one-time approval bound to operation digest, expiry and current observation; denial/expiry/change causes no action.
+Given send/post/delete/install/purchase or other protected effect, when a command is proposed, then apply existing risk policy and show exact target and arguments on the device where the effect will happen (desktop for Pilot, phone for Android Pilot), and require a fresh one-time approval by an explicit click inside that device's already authenticated session, bound to operation digest, current observation and a 60-second expiry; an approval from another device, a spoken yes or a model answer never counts; denial, expiry or any change causes no action.
 
 ### AC-13 (US-04) — Immediate stop
 
-Given active Pilot, when Esc, visible Stop, human mouse takeover, device lock or session revocation occurs, then cancel queued/streaming actions, release input lease and restore cursor/UI; late callbacks cannot actuate; report any already dispatched uncertain action.
+Given active Pilot, when Esc, visible Stop, human mouse takeover (physical pointer movement above 8 px from Pilot's last position, or any physical click or key, with Pilot's own synthetic input excluded), device lock or session revocation occurs, then cancel queued/streaming actions, release input lease, leave the cursor where the person put it and remove Pilot overlays; late callbacks cannot actuate; report any already dispatched uncertain action.
 
 ### AC-14 (US-04) — Untrusted UI
 
@@ -134,7 +134,7 @@ Given supported OS capability and direct user request, when opening an allowlist
 
 ### AC-19 (US-06) — Voice and local inference
 
-Given foreground app and granted microphone, when the user presses talk, then visibly capture and stop audio, route to configured local/paired provider only, and handle permission denial/timeout; optional on-device model remains separately gated by measured capability, explicit download and privacy settings.
+Given foreground app and granted microphone, when the user presses talk, then visibly capture and stop audio, route to the paired desktop, which applies its existing provider policy and may use a cloud provider; disclose this on the phone before pairing completes and keep matched device commands (AC-18) on the phone, and handle permission denial/timeout; optional on-device model remains separately gated by measured capability, explicit download and privacy settings.
 
 ### AC-20 (US-07) — Accessibility consent
 
@@ -177,12 +177,34 @@ Provisional engineering targets, not measured claims. Baselines and hardware rec
 | NFR-05 | Stop-to-no-new-actuation p95 <= 150 ms desktop / <= 250 ms Android measured with monotonic clock; no new action after cancellation generation increment; already dispatched OS actions may be uncertain. |
 | NFR-06 | Android API 30+ initially proposed; validate emulator plus physical devices at minimum and current supported OS, including permission denial, lock, network loss, process death; no background mic or accessibility automation. |
 | NFR-07 | Credentials, embeddings, audio and sensitive UI data excluded from logs, crash reports, analytics and default export; TLS for remote access; opt-in capture; least privilege, deletion and backup restore tested. |
-| NFR-08 | Local/unit suites offline and deterministic; no personal app, real accounts, paid API or production phone in CI. Scope parity: Windows feature first, macOS/Linux capability gating without regression, Android standalone optional. |
+| NFR-08 | Local/unit suites offline and deterministic; no personal app, real accounts, paid API or production phone in CI. Scope parity: desktop Pilot ships on Windows first, macOS/Linux capability gating without regression; the Android companion is optional for every install and no desktop feature requires it. |
 
 ## 7. KPIs and release criteria
 
 Compare median first-action and task success vs existing POAV across at least 30 identical fixture runs per mode; collect error/stop percentiles and unauthorized actuation count (target zero). Measure genuine/impostor recognition on consented held-out data, not training clips. Track phone pairing success and offline recovery on representative devices. No release without AC coverage, current commit evidence, security review, license review and owner-approved live-device test. No claimed gain without measurements.
 
 ## 8. Decisions requiring review
+
+### Owner decisions (clarify, 2026-12-31)
+
+- A speaker match selects that speaker's personal memory inside the current authenticated session. The owner accepts that a convincing replay or imitation of a household member's voice can expose that member's personal memory within the owner's session; it never reaches protected operations, secrets, settings or another principal. Per-speaker memory partitions are new scope: `design` and `data-model` must be revisited for them before voice tasks start.
+- Several phones can be paired at once, each with its own credential, scopes and independent revocation.
+- Streams ship in the order foundation, voice, Pilot, Android, each released on its own criteria.
+- Risky actions are approved by a click on the device where they happen, inside its authenticated session; no re-authentication per approval and no cross-device approval.
+- After one Pilot action mutates the screen, the rest of the streamed plan is discarded and the model is asked again with the new observation.
+- Phone input follows the desktop's provider policy, cloud included; the phone discloses this at pairing.
+- The owner manages all voice profiles; any speaker can erase their own voice profile by voice, without the owner. "Authorized admin" means the owner.
+- Human takeover is a physical move above 8 px or any physical click or key, excluding Pilot's own input; the cursor stays where the person left it.
+
+### Deferred by clarify (2026-12-31)
+
+| Question | Owner | Due |
+|---|---|---|
+| Recognition threshold: one-time release gate on a project dataset, or per-install calibration; who disables personalization at runtime; how locales other than pt-BR are covered (AC-04, NFR-03) | Tech lead + QA | Before voice task T05 |
+| Trust anchor and reach of phone pairing: LAN-only with a QR-pinned self-signed certificate, or CA/overlay with off-LAN use; meaning of "cross-origin" for a native client (AC-15, NFR-07) | Security + mobile | Before Android task T15 |
+| Source of each allowlist (commands, apps, protected apps), whether the owner can edit it, and whether typing then Enter counts as a send (AC-09, AC-10, AC-18, AC-21, AC-22) | Security | Before Pilot task T09 |
+| What a household is (all profiles on one install, or an entity with membership) and which inputs feed identification: desktop mic only, or phone and Pilot voice too (AC-04, AC-07, AC-19) | Tech lead | Before voice task T03 |
+
+### Draft defaults
 
 Names, Kotlin/Compose instead of Tauri, feature flags, Android API floor, provisional latency and recognition targets and native pairing protocol are design defaults for review, not owner approval of real permissions or data collection. Android offline model is optional after capability proof, not required for MVP. No implementation or deployment in this documentation change.
