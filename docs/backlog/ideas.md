@@ -71,7 +71,7 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 - Slug: devin-usage-limits
 - Added: 2026-12-19
 - Updated: 2026-12-31
-- PR: none
+- PR: #177
 - Idea: The Devin limit display is of almost no use today. It does not show the
   accumulated value of its second limit, and it does not show when the owner has run
   out of quota. Show both limits with their totals and a clear quota-exceeded state.
@@ -123,7 +123,7 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 - Slug: sidebar-thread-filters
 - Added: 2026-12-29
 - Updated: 2026-12-31
-- PR: none
+- PR: #177
 - Idea: The unified sidebar's project/thread list becomes hard to scan as active
   conversations accumulate. Add filters for the threads shown there: in-progress
   work, flagged threads (using the existing thread-flag kinds), and additional
@@ -145,7 +145,7 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 - Slug: limit-resume-provider-picker
 - Added: 2026-12-30
 - Updated: 2026-12-31
-- PR: #172
+- PR: #172, #177
 - Idea: When a provider quota is exhausted and the owner chooses to switch to Devin,
   the replacement session starts in Code mode even though Bypass mode was selected.
   Fix the failover handoff so the selected permission mode survives the provider
