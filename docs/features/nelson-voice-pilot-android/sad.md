@@ -123,7 +123,7 @@ sequenceDiagram
       Policy->>POAV: Dispatch once
       POAV-->>Pilot: Verified effect or uncertain
     else denied, stale or cancelled
-      Policy-->>Pilot: No actuation; reobserve or stop
+      Policy-->>Pilot: No actuation, reobserve or stop
     end
   end
   Owner->>Pilot: Stop or mouse takeover

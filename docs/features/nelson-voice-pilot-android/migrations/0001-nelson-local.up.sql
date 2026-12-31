@@ -13,7 +13,7 @@ CREATE TABLE nelson_voice_template (
  key_ref TEXT NOT NULL, algorithm TEXT NOT NULL CHECK(algorithm='AES-256-GCM'),
  dimensions INTEGER NOT NULL CHECK(dimensions=256), created_ms INTEGER NOT NULL
 );
-CREATE TABLE nelson_voice_revocation (
+CREATE TABLE IF NOT EXISTS nelson_voice_revocation (
  profile_id TEXT PRIMARY KEY NOT NULL, scope_id TEXT NOT NULL,
  revision INTEGER NOT NULL CHECK(revision>=1), revoked_ms INTEGER NOT NULL
 );

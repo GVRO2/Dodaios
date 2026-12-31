@@ -5,9 +5,16 @@
     "version": "0.1.0",
     "description": "Proposed route names; existing restricted PWA and desktop APIs unchanged. Owner session CSRF and native proof enforced by implementation."
   },
+  "servers": [
+    {
+      "url": "/",
+      "description": "The Dodaios web origin"
+    }
+  ],
   "paths": {
     "/api/nelson/native/pair/challenge": {
       "post": {
+        "summary": "Create a one-use phone pairing challenge",
         "operationId": "createNativeChallenge",
         "security": [
           {
@@ -111,6 +118,7 @@
     },
     "/api/nelson/native/pair/redeem": {
       "post": {
+        "summary": "Redeem a pairing challenge for device credentials",
         "operationId": "redeemNativeChallenge",
         "security": [],
         "parameters": [
@@ -221,6 +229,7 @@
     },
     "/api/nelson/native/token/refresh": {
       "post": {
+        "summary": "Refresh a paired phone credential",
         "operationId": "refreshNativeCredential",
         "security": [
           {
@@ -324,6 +333,7 @@
     },
     "/api/nelson/native/devices/{id}": {
       "delete": {
+        "summary": "Revoke one paired phone",
         "operationId": "revokeNativeDevice",
         "security": [
           {
@@ -426,6 +436,7 @@
     },
     "/api/nelson/native/session": {
       "get": {
+        "summary": "Read the paired phone session and its scopes",
         "operationId": "getNativeSession",
         "security": [
           {
@@ -508,6 +519,7 @@
     },
     "/api/nelson/native/turn": {
       "post": {
+        "summary": "Send a chat or voice turn from the paired phone",
         "operationId": "submitNativeTurn",
         "security": [
           {
@@ -611,6 +623,7 @@
     },
     "/api/nelson/native/operations/{id}": {
       "get": {
+        "summary": "Read the receipt of one native operation",
         "operationId": "getNativeOperation",
         "security": [
           {
@@ -704,6 +717,7 @@
     },
     "/api/nelson/native/stop": {
       "post": {
+        "summary": "Stop all running work for the paired phone",
         "operationId": "cancelNativeSession",
         "security": [
           {
