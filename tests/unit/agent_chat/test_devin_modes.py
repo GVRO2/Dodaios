@@ -153,6 +153,7 @@ def test_both_entries_offer_devins_own_modes_and_start_in_code(runner: str) -> N
         ("plan", "claude-cli", "plan"),
         ("default", "claude-cli", "ask"),
         ("auto", "claude-cli", "accept-edits"),
+        ("auto", "", "accept-edits"),
     ],
 )
 def test_a_thread_carries_its_permission_stance_to_devin(
