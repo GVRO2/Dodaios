@@ -598,8 +598,9 @@ def _apply_personal(args: argparse.Namespace) -> int:
         return 3
     thresholds = Thresholds(float(chosen["min_similarity"]), float(chosen["min_margin"]))
     write_personal_thresholds(thresholds, path=args.config)
-    print(f"Speaker recognition is on for this computer (similarity "
-          f"{thresholds.min_similarity}, margin {thresholds.min_margin}), not validated.")
+    print(f"Household thresholds saved (similarity {thresholds.min_similarity}, "
+          f"margin {thresholds.min_margin}), not validated. Voice enrollment is unlocked; "
+          "live conversations do not use speaker identity until turn integration is ready.")
     return 0
 
 
