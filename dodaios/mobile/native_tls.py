@@ -15,6 +15,9 @@ from __future__ import annotations
 import datetime
 import hashlib
 import logging
+import os
+import ssl
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -108,4 +111,27 @@ def load_or_create(directory: Path, secrets: SecretStore) -> Identity:
     return Identity(pem, fingerprint)
 
 
-__all__ = ["CERT_NAME", "KEY_SLOT", "Identity", "load_or_create"]
+def server_context(directory: Path, secrets: SecretStore) -> tuple[ssl.SSLContext, str]:
+    """A TLS server context for the native listener, and the fingerprint phones pin.
+
+    ``ssl`` loads a key only from a file, so the key passes through a private
+    temporary folder that is gone before this returns.
+    """
+    identity = load_or_create(directory, secrets)
+    key_pem = secrets.get(KEY_SLOT)
+    if not key_pem:
+        raise RuntimeError("The companion's TLS key is not in the credential store.")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    with tempfile.TemporaryDirectory(prefix="dodaios-native-tls-") as private:
+        cert_path = Path(private) / "cert.pem"
+        key_path = Path(private) / "key.pem"
+        cert_path.write_bytes(identity.certificate_pem)
+        descriptor = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "w", encoding="ascii") as handle:
+            handle.write(key_pem)
+        context.load_cert_chain(cert_path, key_path)
+    return context, identity.sha256
+
+
+__all__ = ["CERT_NAME", "KEY_SLOT", "Identity", "load_or_create", "server_context"]

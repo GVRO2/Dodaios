@@ -1,18 +1,20 @@
 """Pairing and grant routes of the native Nelson companion (BL-010 T15).
 
-The challenge, list and revoke routes sit behind the owner's session like any
-desktop route. Redeem and refresh carry no owner session: they authenticate
-inside the handler, only over HTTPS from the local network, with a one-use
-challenge or the phone's own token and device-key proof. A PWA phone token is
-never accepted here, and a native token is accepted nowhere else.
+``router`` (challenge, devices, revoke, listener) sits on the desktop app
+behind the owner's session like any desktop route. ``phone_router`` (redeem,
+refresh) is served only by the native HTTPS listener on the local network,
+which serves nothing else: those routes authenticate inside the handler with a
+one-use challenge or the phone's own token and device-key proof. A PWA phone
+token is never accepted here, and a native token is accepted nowhere else.
 """
 
 from __future__ import annotations
 
 import logging
+import ssl
 import threading
 import uuid
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, Request
 from fastapi.responses import JSONResponse
@@ -20,16 +22,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from dodaios.core.paths import user_data_dir
 from dodaios.mobile.native_grants import NativeGrantError, NativeGrantStore
-from dodaios.ui.web.mobile_routes import _client_is_private
 
 log = logging.getLogger("dodaios.ui.web.native_routes")
 
 router = APIRouter(tags=["nelson-native"])
+phone_router = APIRouter(tags=["nelson-native-phone"])
 
 _STORE: NativeGrantStore | None = None
 _STORE_LOCK = threading.Lock()
-#: ``https://<lan address>:<port>`` of the native listener while it runs.
-_LISTENER_ORIGIN: str | None = None
 
 
 def get_native_grants() -> NativeGrantStore:
@@ -47,17 +47,17 @@ def set_native_grants(store: NativeGrantStore | None) -> None:
         _STORE = store
 
 
-def set_listener_origin(origin: str | None) -> None:
-    """Called by the native HTTPS listener when it starts and stops."""
-    global _LISTENER_ORIGIN
-    _LISTENER_ORIGIN = origin
-
-
-def _certificate_sha256() -> str:
+def _server_context() -> tuple[ssl.SSLContext, str]:
     from dodaios.mobile import native_tls
     from dodaios.society.credentials import OsSecrets
 
-    return native_tls.load_or_create(user_data_dir() / "nelson", OsSecrets()).sha256
+    return native_tls.server_context(user_data_dir() / "nelson", OsSecrets())
+
+
+def _listener() -> Any:
+    from dodaios.ui.web import native_listener
+
+    return native_listener
 
 
 def _error(code: str, status: int, message: str = "") -> JSONResponse:
@@ -81,6 +81,9 @@ def _idempotency(key: str | None) -> str | None:
 
 
 def _local_https(request: Request) -> bool:
+    # Imported here: mobile_routes mounts this module's owner router.
+    from dodaios.ui.web.mobile_routes import _client_is_private
+
     return request.url.scheme == "https" and _client_is_private(request)
 
 
@@ -118,20 +121,20 @@ def create_challenge(body: ScopeRequest, idempotency_key: IdempotencyKey = None)
     key = _idempotency(idempotency_key)
     if key is None:
         return _error("idempotency_key_required", 400)
-    if _LISTENER_ORIGIN is None:
+    listener = _listener().current()
+    if listener is None:
         return _error("listener_off", 503, "The phone companion's local HTTPS listener is off.")
     try:
-        fingerprint = _certificate_sha256()
         issued = get_native_grants().issue_challenge(
             scopes=body.scopes, session_ids=body.session_ids, subject=body.subject,
-            idempotency_key=key, origin=_LISTENER_ORIGIN, certificate_sha256=fingerprint,
+            idempotency_key=key, origin=listener.origin, certificate_sha256=listener.sha256,
         )
     except NativeGrantError as exc:
         return _error(exc.code, exc.status)
     return _ok(issued)
 
 
-@router.post("/api/nelson/native/pair/redeem", operation_id="redeemNativeChallenge")
+@phone_router.post("/api/nelson/native/pair/redeem", operation_id="redeemNativeChallenge")
 def redeem_challenge(
     request: Request, body: Redeem, idempotency_key: IdempotencyKey = None
 ) -> JSONResponse:
@@ -151,7 +154,7 @@ def redeem_challenge(
                 "expires_ms": grant.expires_ms, "scopes": list(grant.scopes)})
 
 
-@router.post("/api/nelson/native/token/refresh", operation_id="refreshNativeCredential")
+@phone_router.post("/api/nelson/native/token/refresh", operation_id="refreshNativeCredential")
 def refresh_token(request: Request, body: Refresh) -> JSONResponse:
     if not _local_https(request):
         return _error("local_https_required", 403)
@@ -179,4 +182,42 @@ def revoke_device(device_id: str, idempotency_key: IdempotencyKey = None) -> JSO
     return _ok({"revoked": True})
 
 
-__all__ = ["get_native_grants", "router", "set_listener_origin", "set_native_grants"]
+class ListenerBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+
+
+def _listener_status() -> JSONResponse:
+    listener = _listener().current()
+    return _ok({
+        "enabled": listener is not None,
+        "origin": listener.origin if listener is not None else None,
+        "certificate_sha256": listener.sha256 if listener is not None else None,
+    })
+
+
+@router.get("/api/nelson/native/listener", operation_id="getNativeListener")
+def listener_status() -> JSONResponse:
+    return _listener_status()
+
+
+@router.put("/api/nelson/native/listener", operation_id="setNativeListener")
+async def set_listener(body: ListenerBody) -> JSONResponse:
+    """Turn the local HTTPS listener on or off; it is off again after a restart."""
+    module = _listener()
+    if not body.enabled:
+        await module.disable()
+        return _listener_status()
+    from dodaios.ui.web.mobile_routes import lan_addresses
+
+    try:
+        await module.enable(lan_addresses, _server_context)
+    except LookupError:
+        return _error("no_local_network", 503, "This computer has no private network address.")
+    except (OSError, RuntimeError, ValueError) as exc:
+        log.warning("Native companion listener did not start: %s", exc)
+        return _error("listener_failed", 503, "The phone companion listener could not start.")
+    return _listener_status()
+
+
+__all__ = ["get_native_grants", "phone_router", "router", "set_native_grants"]

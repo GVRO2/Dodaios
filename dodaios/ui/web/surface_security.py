@@ -1044,12 +1044,6 @@ def _http_auth_exception(path: str, method: str) -> bool:
         or (path == "/api/computers/pairing/enter" and method in {"GET", "POST"})
         # A phone spends a one-use pairing code inside the handler (mobile_routes).
         or (path == "/api/mobile/pair/redeem" and method == "POST")
-        # The native companion redeems a one-use challenge, or rotates its own
-        # token with device-key proof, inside the handler (native_routes).
-        or (
-            path in {"/api/nelson/native/pair/redeem", "/api/nelson/native/token/refresh"}
-            and method == "POST"
-        )
         or _is_static_request(path, method)
         or (path == "/api/health" and method == "GET")
         or (path == "/api/ui/shell-painted" and method == "POST")
