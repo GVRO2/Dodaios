@@ -690,6 +690,7 @@
     {
       "file": "LICENSE",
       "packages": [
+        "pypi:tflite-runtime@2.14.0",
         "npm:@mediapipe/tasks-vision@0.10.17",
         "npm:draco3d@1.5.7",
         "pypi:sherpa-onnx-core@1.13.4",
