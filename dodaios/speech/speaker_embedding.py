@@ -114,6 +114,7 @@ class SpeakerEmbedder:
             future = self._submit(samples, sample_rate)
         except RuntimeError:
             self._slots.release()
+            log.debug("Speaker embedder closed while a request was submitted.")
             return _unavailable(Unavailable.CLOSED)
         future.add_done_callback(lambda _f: self._slots.release())
         try:
@@ -152,7 +153,7 @@ class SpeakerEmbedder:
             if not engine.is_ready(stream):
                 return _unavailable(Unavailable.TOO_SHORT)
             vector = tuple(float(v) for v in engine.compute(stream))
-        except Exception as exc:  # noqa: BLE001 — a native engine can fail in many ways
+        except Exception as exc:  # broad-except: a native engine can fail in many ways
             log.warning("Speaker embedding failed: %s: %s", type(exc).__name__, exc)
             return _unavailable(Unavailable.MALFORMED)
         if (
@@ -168,7 +169,8 @@ class SpeakerEmbedder:
         """Load once per model file; a replaced file is checked and loaded again."""
         try:
             info = self._model.stat()
-        except OSError:
+        except OSError as exc:
+            log.info("Speaker model is gone: %s", exc)
             return Unavailable.MODEL_MISSING
         stamp = (info.st_size, info.st_mtime_ns)
         if stamp == self._loaded_stamp:
@@ -199,7 +201,7 @@ class SpeakerEmbedder:
                 log.warning("Speaker model config did not validate; not loaded.")
                 return Unavailable.MODEL_CORRUPT
             self._engine = runtime.SpeakerEmbeddingExtractor(config)
-        except Exception as exc:  # noqa: BLE001 — a native engine can fail in many ways
+        except Exception as exc:  # broad-except: a native engine can fail in many ways
             log.warning("Speaker model could not be loaded: %s: %s", type(exc).__name__, exc)
             return Unavailable.MODEL_CORRUPT
         return None
