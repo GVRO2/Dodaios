@@ -1,6 +1,6 @@
 # Tracker
 
-T01 and T02 done; every other task pending.
+T01, T02 and T09 done; every other task pending.
 
 | ID | Task | Deps | Status |
 |---|---|---|---|
