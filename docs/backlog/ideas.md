@@ -191,7 +191,7 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 - Slug: nelson-voice-pilot-android
 - Added: 2026-12-31
 - Updated: 2026-12-31
-- PR: none
+- PR: #176, #178
 - Idea: Bring three capabilities inspired by the open-source OpenUltron assistant
   (reference pinned at `codeWithNitish01/OpenUltron@b17508f0b3`) into Dodaios
   without replacing its brain, memory, POAV, voice engine or restricted mobile PWA:
