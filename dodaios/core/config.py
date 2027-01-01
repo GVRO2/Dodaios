@@ -1527,6 +1527,19 @@ class AudioConfig(BaseModel):
     frame_ms: int = 10
 
 
+class SpeakerConfig(BaseModel):
+    """Speaker recognition (BL-010): which household member is talking.
+
+    Off by default. The thresholds are empty until a calibration report is
+    applied (``scripts/voice_calibration.py apply-personal``); they come from
+    the owner's own household, so the settings call them not validated.
+    """
+
+    enabled: bool = False
+    min_similarity: float | None = Field(default=None, gt=0, le=1)
+    min_margin: float | None = Field(default=None, gt=0, le=2)
+
+
 class UIConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -2906,6 +2919,7 @@ class JarvisConfig(BaseModel):
     agentic_ide: AgenticIdeConfig = Field(default_factory=AgenticIdeConfig)
     mcp_server: MCPServerConfig = Field(default_factory=MCPServerConfig)
     audio: AudioConfig = Field(default_factory=AudioConfig)
+    speaker: SpeakerConfig = Field(default_factory=SpeakerConfig)
     ui: UIConfig = Field(default_factory=UIConfig)
     # Audio ducking — "Mute music while dictating" (Taskbar section).
     ducking: DuckingConfig = Field(default_factory=DuckingConfig)

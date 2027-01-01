@@ -41,6 +41,7 @@ import numpy as np
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
+from dodaios.core.config_writer import DEFAULT_CONFIG_FILE  # noqa: E402
 from dodaios.i18n.locales import SUPPORTED_LOCALES  # noqa: E402
 from dodaios.speech.speaker_embedding import (  # noqa: E402
     SPEAKER_MODEL_NOTICE,
@@ -49,6 +50,7 @@ from dodaios.speech.speaker_embedding import (  # noqa: E402
     install_speaker_model,
 )
 from dodaios.speech.speaker_identity import MIN_RECORDINGS, Thresholds, normalize  # noqa: E402
+from dodaios.speech.speaker_policy import write_personal_thresholds  # noqa: E402
 from dodaios.speech.voice_profiles import Template  # noqa: E402
 
 LOCALES: tuple[str, ...] = SUPPORTED_LOCALES
@@ -572,6 +574,35 @@ def _analyze(args: argparse.Namespace) -> int:
     return 1 if report["verdict"] == "FAIL" else 0
 
 
+_PERSONAL_NOTICE = (
+    "Personal use, not validated: these thresholds come from your own household's "
+    "recordings, not from the release calibration over every supported language. "
+    "Voice matching only chooses whose personal memory a turn uses; it is not a lock. "
+    "Re-run with --accept-unvalidated to switch it on."
+)
+
+
+def _apply_personal(args: argparse.Namespace) -> int:
+    if not args.accept_unvalidated:
+        print(_PERSONAL_NOTICE, file=sys.stderr)
+        return 2
+    report = json.loads(args.report.read_text(encoding="utf-8"))
+    chosen = report.get("thresholds")
+    if report.get("verdict") not in ("PASS", "TARGET_MET_COVERAGE_UNMET") or not chosen:
+        print("The report did not meet the error targets, so no thresholds were applied. "
+              "Record more, or in better conditions, and run analyze again.", file=sys.stderr)
+        return 3
+    if int(report.get("speakers", 0)) < 2:
+        print("The report has a single speaker: false accepts cannot be measured. "
+              "Record at least one more consenting adult.", file=sys.stderr)
+        return 3
+    thresholds = Thresholds(float(chosen["min_similarity"]), float(chosen["min_margin"]))
+    write_personal_thresholds(thresholds, path=args.config)
+    print(f"Speaker recognition is on for this computer (similarity "
+          f"{thresholds.min_similarity}, margin {thresholds.min_margin}), not validated.")
+    return 0
+
+
 def _summary(report: dict[str, Any]) -> None:
     print(f"\nVerdict: {report['verdict']}   speakers: {report['speakers']}")
     if report["thresholds"]:
@@ -628,6 +659,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                      help="false-accept rate to choose thresholds for (default 0.5%%)")
     ana.add_argument("--revision", default="", help="the commit this evidence belongs to")
     ana.set_defaults(run=_analyze)
+
+    personal = commands.add_parser(
+        "apply-personal", help="switch recognition on with thresholds from an analyze report")
+    personal.add_argument("--report", type=Path, required=True)
+    personal.add_argument("--config", type=Path, default=DEFAULT_CONFIG_FILE,
+                          help="jarvis.toml to write (default: the app's)")
+    personal.add_argument("--accept-unvalidated", action="store_true",
+                          help="accept that these thresholds are personal-use, not validated")
+    personal.set_defaults(run=_apply_personal)
 
     args = parser.parse_args(argv)
     return int(args.run(args))
