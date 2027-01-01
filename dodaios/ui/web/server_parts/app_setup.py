@@ -69,6 +69,7 @@ def _include_synced_routes(app: FastAPI) -> None:
     from ..keep_awake_routes import router as keep_awake_router
     from ..keybindings_routes import router as keybindings_router
     from ..remote_tunnel_routes import router as remote_tunnel_router
+    from ..speaker_routes import router as speaker_router
 
     for router in (
         agentic_ide_debug_router,
@@ -80,6 +81,7 @@ def _include_synced_routes(app: FastAPI) -> None:
         keep_awake_router,
         keybindings_router,
         remote_tunnel_router,
+        speaker_router,
     ):
         app.include_router(router)
 
@@ -197,7 +199,6 @@ class AppSetupMixin(_HostBase):
         from ..outputs_routes import router as outputs_router
         from ..permissions_routes import router as permissions_router
         from ..personal_memory_routes import router as personal_memory_router
-        from ..speaker_routes import router as speaker_router
         from ..pets_routes import router as pets_router
         from ..preview_routes import router as preview_router
         from ..profile_routes import router as profile_router
@@ -486,7 +487,6 @@ class AppSetupMixin(_HostBase):
         app.include_router(onboarding_router)
         # Personal memory vault API (ADR-0044): items, history, export, import.
         app.include_router(personal_memory_router)
-        app.include_router(speaker_router)
         # Living pages: pages the assistant keeps current (stop/resume refresh).
         app.include_router(living_pages_router)
         # Nodes: the library of typed nodes and everything older runs left behind.
