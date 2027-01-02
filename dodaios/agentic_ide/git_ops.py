@@ -454,6 +454,7 @@ def _parse_status(text: str, info: RepoInfo, root: Path) -> set[str]:
                 info.untracked_files.append(untracked_path)
             if len(info.changes) < _MAX_CHANGES:
                 info.changes.append(Change(path=untracked_path, index="?", worktree="?"))
+    return hidden
 
 
 def _parse_worktrees(text: str, current_root: Path) -> list[Worktree]:

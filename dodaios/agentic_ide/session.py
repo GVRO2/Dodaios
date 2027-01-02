@@ -1126,7 +1126,7 @@ def _command_prefix_len(argv: tuple[str, ...]) -> int:
     """
     if not argv:
         return 0
-    exe = Path(argv[0]).name.lower()
+    exe = argv[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
 
     if exe in ("cmd", "cmd.exe"):
         idx = 1

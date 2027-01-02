@@ -965,3 +965,30 @@ async def open_local_path(body: OpenPathBody, request: Request) -> dict[str, obj
         opened = await asyncio.to_thread(open_file_with, target, kind, value)
     _r.log.info("open-path: opener=%s opened=%s path=%s", opener, opened, target)
     return {"opened": bool(opened)}
+
+
+@router.get("/unreadable-credentials")
+def get_unreadable_credentials() -> dict[str, object]:
+    """The credential file in use, when it cannot be read and so refuses every save."""
+    from dodaios.core import config as cfg_mod
+
+    return {"unreadable_copy": cfg_mod._FileCredStore().unreadable()}
+
+
+@router.delete("/unreadable-credentials")
+def delete_unreadable_credentials(file: str) -> dict[str, object]:
+    """Delete the credential file that a deletion or a save named as standing in the way.
+
+    ``file`` is that name, so nothing else is deleted; the answer names the next one.
+    """
+    from dodaios.core.config import unreadable_credential_file
+
+    found = unreadable_credential_file()
+    if found is None or str(found) != file:
+        raise HTTPException(409, "This file is gone, or it can be read and changed again.")
+    try:
+        found.unlink()
+    except OSError as exc:
+        raise HTTPException(500, f"{found} could not be deleted: {exc.strerror}") from exc
+    _r.log.info("deleted the credential file %s that stood in the way", found)
+    return {"ok": True, "unreadable_copy": unreadable_credential_file()}

@@ -35,14 +35,7 @@ from dodaios.core.instance import current_instance
 from dodaios.core.peer_owner import LOCAL_USER, listener_verdict
 from dodaios.core.process_utils import drop_inherited_electron_node_mode, ensure_standard_streams
 from dodaios.ui.section_windows import (
-    EDITOR_MIN_SIZE,
-    bar_anchor,
-    bind_bar_visibility,
-    canopy_display,
-    detached_window_options,
-    detached_window_path,
     section_window,
-    set_chat_expanded,
 )
 
 if TYPE_CHECKING:
@@ -547,7 +540,7 @@ def _quitting_grace_remaining(meta: Any, pid: int) -> float:
         return 0.0
     try:
         age = time.time() - float(meta["quitting_at"])
-    except (KeyError, TypeError, ValueError, OverflowError):  # Invalid quit metadata grants no wait.
+    except (KeyError, TypeError, ValueError, OverflowError):  # Invalid quit metadata: no wait.
         return 0.0
     grace = _SHUTDOWN_FORCE_EXIT_MIN_S + 5.0
     if meta.get("offload_on_quit") is True:
@@ -1080,7 +1073,7 @@ def _window_size_for_repaint(window: Any) -> tuple[int, int] | None:
     ):
         try:
             width, height = read()
-        except Exception:  # noqa: BLE001 - a cross-thread size read can fail; try the other source
+        except Exception:  # noqa: BLE001, S112 — try the other size source
             continue
         if width >= 2 and height >= 2:
             return width, height
@@ -5923,11 +5916,13 @@ def main() -> int:
         try:
             lock.release()
         except Exception as exc:  # noqa: BLE001
-            # A lock left held blocks the next start outright. The zombie
-            # eviction path recovers it, but only after a confusing delay, so
-            # the reason belongs in the log of the run that caused it.
             sys.stderr.write(f"Could not release the single-instance lock: {exc}\n")
 
+from dodaios.ui.desktop_conductor import (  # noqa: E402,F401
+    _CONDUCTOR_NEWS_PHRASES,
+    _conductor_news_sentence,
+    _make_conductor_announcer,
+)
 
 if __name__ == "__main__":
     raise SystemExit(main())

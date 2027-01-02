@@ -5,8 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import time
-from collections.abc import Awaitable, Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Awaitable, Callable
 from functools import partial
 from pathlib import Path
 from typing import Any, Final
@@ -480,7 +479,7 @@ def _takes_over(handle: TurnHandle, runner: str) -> bool:
     from dodaios.agent_chat.permissions import ladder_key
     from dodaios.agent_chat.service import failover_access, turn_access
 
-    ladder = ladder_key(handle.session.surface, runner)
+    ladder = ladder_key(str(getattr(handle.session, "surface", "agent") or "agent"), runner)
     try:
         turn_access(handle, ladder, failover_access(handle.session, ladder)["permission_mode"])
     except ValueError as exc:

@@ -57,7 +57,8 @@ def _bridge(source: str) -> TelegramApprovalBridge:
 def _telegram() -> tuple[TelegramChannel, Any]:
     pytest.importorskip("telegram")
     channel = TelegramChannel(
-        bus=EventBus(), config=TelegramConfig(enabled=True, allowed_user_ids=[100])
+        bus=EventBus(),
+        config=TelegramConfig(enabled=True, owner_user_id="42", allowed_user_ids=[100]),
     )
     bot = SimpleNamespace(send_message=AsyncMock(return_value=SimpleNamespace(message_id=5)))
     channel._app = SimpleNamespace(bot=bot)  # noqa: SLF001

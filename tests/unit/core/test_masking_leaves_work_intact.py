@@ -176,7 +176,9 @@ async def test_an_approval_that_is_answered_with_yes_shows_the_whole_command(
     async def send_message(**message: Any) -> None:
         sent.append(message["text"])
 
-    chat = telegram.TelegramChannel(bus=EventBus(), config=TelegramConfig(enabled=True))
+    chat = telegram.TelegramChannel(
+        bus=EventBus(), config=TelegramConfig(enabled=True, owner_user_id="42")
+    )
     chat._app = SimpleNamespace(bot=SimpleNamespace(send_message=send_message))
     channels = {"slack": _slack(api), "telegram": chat}
     bridge = ChannelChatBridge(

@@ -57,6 +57,8 @@ KNOWN_SECRET_KEYS: frozenset[str] = frozenset(
         "twilio_auth_token",
         # dodaios.trust.audit.SEAL_KEY_SLOT
         "trust_audit_seal",
+        # dodaios.board.sync._PRIVKEY_KEY
+        "sync_privkey_hex",
         # dodaios.core.config (team proxy credential)
         "team_proxy_token",
         # Read by name in provider adapters; saved through the wizard table.

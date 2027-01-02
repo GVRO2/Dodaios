@@ -574,6 +574,12 @@
       "stop_dictation": "Stop dictation",
       "prompt_pause": "Pause Prompt Mode",
       "prompt_resume": "Resume Prompt Mode"
+    },
+    "desktop": {
+      "conductor_news_phrases": {
+        "failing": "The scheduled job {name} has started failing.",
+        "recovered": "The scheduled job {name} is working again."
+      }
     }
   },
   "harness": {

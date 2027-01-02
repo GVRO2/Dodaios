@@ -243,7 +243,7 @@ def _apply_changes(
 
     with _changes(request, session_id, turn_id, body.source, writing=True) as book:
         review = plan(book, body.selected, body.decisions, body.state)
-        action = review.apply(book, body.token)
+        action = review.apply(book, body.preview_id)
         return {
             "kind": "turn_edit",
             "turn_id": turn_id,

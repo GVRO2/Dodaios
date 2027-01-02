@@ -574,6 +574,12 @@
       "stop_dictation": "Detener dictado",
       "prompt_pause": "Pausar modo prompt",
       "prompt_resume": "Reanudar modo prompt"
+    },
+    "desktop": {
+      "conductor_news_phrases": {
+        "failing": "El trabajo programado {name} está fallando.",
+        "recovered": "El trabajo programado {name} vuelve a funcionar."
+      }
     }
   },
   "harness": {

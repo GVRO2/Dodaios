@@ -207,6 +207,9 @@ _SOURCES: dict[str, SlotSource] = {
     "dodaios.ui.web.routine_hooks_routes": SlotSource(
         "routine_webhook_<id>_<created_at_ns> (dodaios.tasks.webhook_auth)"
     ),
+    "dodaios.board.sync": SlotSource(
+        "thin keyring wrapper for sync_privkey_hex (dodaios.board.sync)"
+    ),
 }
 
 #: Module name -> how it names credentials at runtime.

@@ -337,13 +337,15 @@ def resolve_runner(
 
 def session_runner(session: Any) -> str:
     """:func:`resolve_runner` for a stored chat session."""
+    provider = str(getattr(session, "provider", "") or "")
+    surface = str(getattr(session, "surface", "agent") or "agent")
     runner = resolve_runner(
-        session.provider,
-        surface=session.surface,
+        provider,
+        surface=surface,
         account_id=str(getattr(session, "account_id", "") or ""),
     )
     target = getattr(session, "computer_id", "")
-    if session.surface == "agent" and target and not supports_cli_runner(runner):
+    if surface == "agent" and target and not supports_cli_runner(runner):
         from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
 
         if not is_cloud_target(target):
@@ -360,11 +362,14 @@ def mode_ladder(session: Any) -> str:
     """
     if noted := str(getattr(session, "permission_ladder", "") or ""):
         return noted
-    runner, row = session_runner(session), provider_row(session.provider)
-    pinned = runner == "api" and session.account_id == API_KEY_ACCOUNT
+    provider = str(getattr(session, "provider", "") or "")
+    surface = str(getattr(session, "surface", "agent") or "agent")
+    account_id = str(getattr(session, "account_id", "") or "")
+    runner, row = session_runner(session), provider_row(provider)
+    pinned = runner == "api" and account_id == API_KEY_ACCOUNT
     if runner in ("api", "unknown") and row is not None and not pinned:
         runner = row.runner
-    return ladder_key(session.surface, runner)
+    return ladder_key(surface, runner)
 
 
 def in_bypass(session: Any) -> bool:
@@ -457,12 +462,14 @@ def folded_access(session: Any, ladder: str) -> dict[str, str]:
     tools go on asking (:func:`in_bypass`). A thread that stays with its coding agent keeps its
     mode, also one that a change of agent lowered (:func:`no_more_than_own`).
     """
-    source, planning = mode_ladder(session), session.permission_mode in PLAN_MODES
-    access = session.build_mode if planning else session.permission_mode
+    perm_mode = str(getattr(session, "permission_mode", "") or "")
+    build_mode = str(getattr(session, "build_mode", "") or "")
+    source, planning = mode_ladder(session), perm_mode in PLAN_MODES
+    access = build_mode if planning else perm_mode
     kept = str(getattr(session, "permission_picked", "") or "")
     if kept and ladder == source:
         return {
-            "permission_mode": session.permission_mode, "build_mode": session.build_mode,
+            "permission_mode": perm_mode, "build_mode": build_mode,
             "permission_ladder": ladder, "permission_picked": kept,
         }
     if kept:
@@ -528,7 +535,7 @@ def failover_access(session: Any, ladder: str) -> dict[str, str]:
     opened gets no more than the person set for the coding agent it goes on as. What the turn
     that hit the limit may do less is :func:`turn_access`'s. Blocking."""
     access = folded_access(session, ladder)
-    if not session.own_mode:
+    if not getattr(session, "own_mode", ""):
         return access
     return no_more_than_own(session, ladder, access, standing=True)
 

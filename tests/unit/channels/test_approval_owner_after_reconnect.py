@@ -14,7 +14,7 @@ from dodaios.notify import wiring
 from tests.unit.channels.test_telegram_approvals import _close, _open_card, _service
 
 
-@pytest.mark.parametrize("before", ["allowed_user_ids = [111]", ""], ids=["changed", "first"])
+@pytest.mark.parametrize("before", ['owner_user_id = "111"', ""], ids=["changed", "first"])
 async def test_only_the_new_owner_gets_and_answers_the_request(monkeypatch, tmp_path, before):
     toml = tmp_path / "jarvis.toml"
     monkeypatch.setattr(config_module, "resolve_config_path", lambda *_a, **_kw: toml)
@@ -38,14 +38,15 @@ async def test_only_the_new_owner_gets_and_answers_the_request(monkeypatch, tmp_
     monkeypatch.setattr(wiring, "_attach_urgent_calls", lambda *_a: None)
     wiring.attach_chat_service(svc, app_state=state, cfg=at_start)
 
-    toml.write_text("[integrations.telegram]\nallowed_user_ids = [222]  # new owner\n",
+    toml.write_text('[integrations.telegram]\nowner_user_id = "222"  # new owner\n',
                     encoding="utf-8")
     assert await apply_channel_live(state, "telegram")
     channel = manager.get("telegram")
 
     def press(uid):
         return NS(callback_query=NS(
-            data=f"apr:a:{approval_id}", from_user=NS(id=uid), message=None,
+            data=f"apr:a:{approval_id}", from_user=NS(id=uid),
+            message=NS(chat=NS(id=uid, type="private")),
             answer=AsyncMock(), edit_message_text=AsyncMock(),
         ))
 
