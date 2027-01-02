@@ -237,6 +237,7 @@ def test_native_manual_response_switches_memory_resets_connection_and_wraps_tool
     session = object.__new__(native_mod.NativeLiveVoiceSession)
     session._config = _enabled_config()
     session._closing = False
+    session.owner_on_line = True
     session._language = "en"
     session._sent_memory = ""
     session._active_model = "fake"
