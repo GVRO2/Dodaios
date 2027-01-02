@@ -133,6 +133,24 @@ export function clearUnsupportedCloud(draft: ComposerDraft, hasCloud: boolean): 
   return wasCloud && !hasCloud ? { computerId: "" } : {};
 }
 
+/**
+ * The access mode after a change of provider. A chat keeps the one it has when the
+ * new provider knows it: the default is the top rung, and nobody asked for more access.
+ */
+export function accessAfterSwitch(
+  draft: ComposerDraft,
+  patch: Partial<ComposerDraft>,
+  next: AgentChatProvider,
+  isChat: boolean,
+): Pick<ComposerDraft, "permissionMode" | "buildMode"> {
+  const asked = patch.permissionMode;
+  if (asked !== undefined) return { permissionMode: asked, buildMode: asked };
+  if (isChat && next.permission_modes.some((mode) => mode.id === draft.permissionMode)) {
+    return { permissionMode: draft.permissionMode, buildMode: draft.buildMode };
+  }
+  return { permissionMode: next.default_permission_mode, buildMode: next.default_permission_mode };
+}
+
 export function resetSpeedOnChange(draft: ComposerDraft, patch: Partial<ComposerDraft>) {
   const changed = (["model", "accountId", "computerId", "provider"] as const)
     .some((key) => patch[key] !== undefined && patch[key] !== draft[key]);

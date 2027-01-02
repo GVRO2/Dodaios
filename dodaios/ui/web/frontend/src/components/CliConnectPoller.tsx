@@ -23,7 +23,7 @@
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEventStore } from "@/store/events";
-import { useT } from "@/i18n";
+import { loadDeferredLocalePartition, useT } from "@/i18n";
 
 const POLL_INTERVAL_MS = 3_000;
 const MAX_ATTEMPTS = 100; // 100 * 3s = 5 minutes
@@ -55,6 +55,8 @@ export function CliConnectPoller() {
         const data = (await r.json()) as { connected?: boolean };
         if (cancelled) return;
         if (data.connected) {
+          await loadDeferredLocalePartition("extensions");
+          if (cancelled) return;
           pushToast("success", `${coach.displayName} ${t("cli_connect_poller.connected")}`);
           qc.invalidateQueries({ queryKey: ["clis"] });
           qc.invalidateQueries({ queryKey: ["cli", coach.cliName] });
@@ -62,6 +64,8 @@ export function CliConnectPoller() {
           return;
         }
         if (attemptsRef.current >= MAX_ATTEMPTS) {
+          await loadDeferredLocalePartition("extensions");
+          if (cancelled) return;
           pushToast(
             "warning",
             `${coach.displayName}: ${t("cli_connect_poller.login_incomplete")}`,

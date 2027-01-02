@@ -39,7 +39,6 @@ export const CORE_LOCALE_NAMESPACES: ReadonlySet<string> = new Set([
   "chat_media",
   "chat_tools",
   "chats_view",
-  "cli_connect_poller",
   "common",
   "connect_card",
   "credential_card",
@@ -105,6 +104,7 @@ const SETTINGS_PREFIXES = [
 
 const EXTENSIONS_PREFIXES = [
   "apikeys_",
+  "cli_connect_poller",
   "plugins_",
   "skills_",
   "mcps_",
