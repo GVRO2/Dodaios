@@ -265,6 +265,8 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         self._sent_memory = ""
         self._cue_planner = AudioAnchoredCuePlanner()
         self._active_user_turn: tuple[str, str, int, bool] | None = None
+        # The model began its turn while nobody could hear it (``bridge_reads_answers``).
+        self._unheard_turn = False
         # [tts] speak_calls: answers are spoken with the app's own TTS voice.
         self._voice_swap: Any = None
         if getattr(getattr(self._config, "tts", None), "speak_calls", False):
@@ -809,6 +811,20 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             unregister(self.session_id, owner=self)
             self._notify_ended()
             self._closed.set()
+
+    def _goes_unheard(self, event: Any) -> bool:
+        """Whether nobody may hear this of the model: the app asks a question of its own.
+
+        Nor is the rest heard of a sentence it began meanwhile. Only sound begins
+        one: the last words of a transcript may come after their turn has ended.
+        """
+        if event.type in {"audio_delta", "output_transcript_delta"}:
+            if self.bridge_reads_answers and event.type == "audio_delta":
+                self._unheard_turn = True
+            return self._unheard_turn or self.bridge_reads_answers
+        if event.type in {"turn_complete", "interrupted", "speech_started", "tool_call"}:
+            self._unheard_turn = False  # what comes next is a new sentence
+        return False
 
     async def _provider_event(self, event: Any) -> None:
         """One provider event, after the app voice (if enabled) handles its part."""
@@ -1360,7 +1376,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                 if self._jobs or self._background_work:
                     from dodaios.live.runtime import retain_work
 
-                    retain_work((*self._jobs, *self._background_work), self._ledger)
+                    retain_work(lambda: (*self._jobs, *self._background_work), self._ledger)
                 else:
                     await asyncio.to_thread(self._ledger.close)
         finally:

@@ -574,6 +574,12 @@
       "stop_dictation": "Parar ditado",
       "prompt_pause": "Pausar modo prompt",
       "prompt_resume": "Retomar modo prompt"
+    },
+    "desktop": {
+      "conductor_news_phrases": {
+        "failing": "A tarefa agendada {name} começou a falhar.",
+        "recovered": "A tarefa agendada {name} voltou a funcionar."
+      }
     }
   },
   "harness": {

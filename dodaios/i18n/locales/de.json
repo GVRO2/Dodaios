@@ -574,6 +574,12 @@
       "stop_dictation": "Diktat beenden",
       "prompt_pause": "Prompt-Modus pausieren",
       "prompt_resume": "Prompt-Modus fortsetzen"
+    },
+    "desktop": {
+      "conductor_news_phrases": {
+        "failing": "Der geplante Job {name} schlägt gerade fehl.",
+        "recovered": "Der geplante Job {name} läuft wieder."
+      }
     }
   },
   "harness": {

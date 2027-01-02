@@ -14,6 +14,7 @@ A ``runner_switched`` timeline event records the transition.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -22,15 +23,17 @@ from dodaios.agent_chat.catalog import PROVIDER_ROWS, provider_row
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.permissions import PLAN_MODES, ladder_key, normalize_permission
 from dodaios.agent_chat.runner_cli.plans import CLI_RUNNERS
-EXTERNAL_RUNTIME_RUNNERS: frozenset[str] = frozenset()
-
 from dodaios.agent_chat.service import (
     NoSuchSession,
     SessionBusy,
+    access_raised,
+    folded_access,
     resolve_runner,
     session_runner,
 )
 from dodaios.agent_chat.store import AgentChatSession
+
+EXTERNAL_RUNTIME_RUNNERS: frozenset[str] = frozenset()
 RUNNER_RUNTIMES: dict[str, str] = {}
 
 log = logging.getLogger(__name__)
@@ -205,8 +208,7 @@ def _switch_update_fields(
     to_provider: str,
     to_model: str,
     to_runtime: str,
-    permission: str,
-    build: str,
+    access_fields: dict[str, str],
     cross_family: bool,
     active_turn_id: str,
     pending_handover: str,
@@ -215,8 +217,7 @@ def _switch_update_fields(
         "provider": to_provider,
         "model": to_model,
         "runtime": to_runtime,
-        "permission_mode": permission,
-        "build_mode": build,
+        **access_fields,
     }
     if not cross_family:
         return fields
@@ -236,7 +237,7 @@ def _switch_session_patch(updated: Any, *, cross_family: bool) -> dict[str, Any]
     patch: dict[str, Any] = {
         "provider": updated.provider,
         "model": updated.model,
-        "runtime": updated.runtime,
+        "runtime": getattr(updated, "runtime", ""),
         "permission_mode": updated.permission_mode,
         "build_mode": updated.build_mode,
     }
@@ -256,6 +257,7 @@ def switch_session_runner_internal(
     reason: str = "runner_switch",
     publish_event: Any = None,
     active_turn_id: str = "",
+    access: Callable[[Any, str], dict[str, str]] | None = None,
 ) -> SwitchResult:
     """Switch a session's runner/model in place without checking ``is_running``.
 
@@ -303,15 +305,14 @@ def switch_session_runner_internal(
         if packet is not None:
             pending_handover = packet.block
 
-    permission, build = carried_permissions(session, from_runner, to_runner)
+    access_fields = (access or folded_access)(session, ladder_key(session.surface, to_runner))
     fields = _switch_update_fields(
         session,
         from_provider=from_provider,
         to_provider=to_provider,
         to_model=to_model,
         to_runtime=to_runtime,
-        permission=permission,
-        build=build,
+        access_fields=access_fields,
         cross_family=cross_family,
         active_turn_id=active_turn_id,
         pending_handover=pending_handover,
@@ -328,6 +329,8 @@ def switch_session_runner_internal(
             store.append_event(session_id, event)
 
     _emit(make_event("session_updated", _switch_session_patch(updated, cross_family=cross_family)))
+    if notice := access_raised(session, updated):
+        _emit(notice)
 
     switch_payload: dict[str, Any] = {
         "from_runner": from_runner,

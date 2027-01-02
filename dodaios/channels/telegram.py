@@ -35,7 +35,6 @@ from dodaios.channels.base import (
     ChannelMedia,
     ChannelMessage,
     ChannelSession,
-    message_time,
 )
 from dodaios.channels.chat_text import (
     message_text,
@@ -551,8 +550,6 @@ class TelegramChannel:
             getattr(msg, "from_user", None), getattr(msg, "chat", None), self._cfg
         )
 
-    message_time,
-
     async def _resolve_friend(self, chat_id: int, user: Any) -> Friend | None:
         if self._friends is None:
             return None
@@ -687,12 +684,13 @@ class TelegramChannel:
         buttons: list[list[tuple[str, str]]] | None = None,
         *,
         html_mode: bool = True,
+        raw_request: bool = False,
     ) -> int | None:
         """Send an owner-only message with optional inline buttons; returns message_id."""
         if self._app is None or type(chat_id) is not int or chat_id != owner_user_id(self._cfg):
             log.debug("TelegramChannel send_interactive aborted: unavailable recipient")
             return None
-        cleaned = readable_text(text)
+        cleaned = request_text(text) if raw_request else readable_text(text)
         if not cleaned:
             return None
         keyboard = self._build_keyboard(buttons)
@@ -772,6 +770,7 @@ class TelegramChannel:
                 ]
             ],
             html_mode=True,
+            raw_request=True,
         )
 
     async def edit_message(self, chat_id: int, message_id: int, text: str) -> None:
@@ -877,7 +876,14 @@ class TelegramChannel:
         except Exception as exc:  # noqa: BLE001
             log.debug("Telegram callback edit failed: %s", _safe_error(exc))
 
-    async def _send_text(self, chat_id: int, text: str, *, language: str, metadata: dict[str, Any] | None = None) -> None:
+    async def _send_text(
+        self,
+        chat_id: int,
+        text: str,
+        *,
+        language: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
         if self._app is None or type(chat_id) is not int or chat_id != owner_user_id(self._cfg):
             log.debug("TelegramChannel send aborted: unavailable recipient")
             return

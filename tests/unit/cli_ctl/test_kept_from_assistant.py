@@ -138,6 +138,8 @@ def test_the_mark_reaches_the_program_the_cli_tool_starts(path: str) -> None:
 
 @pytest.mark.usefixtures("as_assistant")
 def test_every_operation_marked_not_an_app_action_is_refused() -> None:
+    from fastapi import FastAPI
+
     from dodaios.api_v1 import routes as api_v1_routes
     from dodaios.ui.web import (
         agentic_ide_routes,
@@ -147,15 +149,17 @@ def test_every_operation_marked_not_an_app_action_is_refused() -> None:
         skills_routes,
     )
 
+    app = FastAPI()
+    for module in (
+        agentic_ide_routes, api_v1_routes, marketplace_routes, mcp_routes,
+        self_improvement_routes, skills_routes,
+    ):
+        app.include_router(module.router)
     marked = [
-        (method, re.sub(r"\{[^}]+\}", "x1", route.path))
-        for module in (
-            agentic_ide_routes, api_v1_routes, marketplace_routes, mcp_routes,
-            self_improvement_routes, skills_routes,
-        )
-        for route in module.router.routes
-        if (getattr(route, "openapi_extra", None) or {}).get("x-jarvis-exclude")
-        for method in route.methods
+        (method.upper(), re.sub(r"\{[^}]+\}", "x1", path))
+        for path, ops in app.openapi().get("paths", {}).items()
+        for method, op in ops.items()
+        if isinstance(op, dict) and op.get("x-jarvis-exclude")
     ]
     assert len(marked) > 10
     seen: list[str] = []

@@ -181,6 +181,11 @@ def known_window(model: str) -> int | None:
     return _WINDOWS.get(model) if model else None
 
 
+def resolved_window(model: str) -> int | None:
+    """Return a window learned from a runner's own telemetry, if available."""
+    return known_window(model)
+
+
 def window_from_result(
     model_usage: Any, model: str, *, runner: str = ""
 ) -> tuple[str, int | None]:

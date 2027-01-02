@@ -259,7 +259,10 @@ async def terminal_attach(
         else:
             # Typed, not submitted: the user still wants to say what to DO with
             # the file. A leading space keeps it off whatever they already typed.
-            if not registry.write(term.key, f"{payload} "):
+            # A file name can hold Ctrl-C or ESC; the pane would read it as a key.
+            from dodaios.agentic_ide.session import without_controls
+
+            if not registry.write(term.key, f"{without_controls(payload)} "):
                 raise _r.HTTPException(
                     status_code=409,
                     detail=f"{term.name} is not accepting input right now.",

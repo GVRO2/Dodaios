@@ -223,8 +223,10 @@ def _describe(
     trust = before_execute(name, args)
     if trust.hard_limit:
         fields["hard_limit"] = trust.hard_limit
+        fields["rule"] = None
     elif because := _because(own_cli_tool(name) or name, args, cwd):
         fields["because"] = because
+        fields["rule"] = None
     if trust.findings:
         fields["checks"] = [f.to_dict() for f in trust.findings]
     return fields

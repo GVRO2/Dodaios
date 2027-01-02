@@ -1451,13 +1451,7 @@ CATCHUP_CLOSE: Final[str] = "</since_your_last_turn>"
 
 def _is_native_resume_runner(runner: str) -> bool:
     """Whether ``runner`` owns a stateful vendor session (CLI or ACP runtime)."""
-    if not runner:
-        return False
-    if runner.endswith("-cli"):
-        return True
-    from dodaios.agent_chat.runner_acp import supports_runner
-
-    return supports_runner(runner)
+    return bool(runner) and runner.endswith("-cli")
 
 
 def _own_turn_end(history: list[dict[str, Any]]) -> int | None:
