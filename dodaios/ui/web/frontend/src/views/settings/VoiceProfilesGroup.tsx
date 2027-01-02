@@ -27,9 +27,16 @@ export function VoiceProfilesGroup() {
 
   async function refresh() {
     try {
-      setStatus(await voiceStatus());
+      const next = await voiceStatus();
+      if (!next || !Array.isArray(next.profiles)) {
+        setStatus(null);
+        setMessage(t(key("load_failed")));
+        return;
+      }
+      setStatus(next);
       setMessage("");
     } catch {
+      setStatus(null);
       setMessage(t(key("load_failed")));
     }
   }
@@ -135,7 +142,7 @@ export function VoiceProfilesGroup() {
       {status && status.enabled && !status.turns_connected && <p role="status">{t(key("not_connected"))}</p>}
       {message && <p role="status">{message}</p>}
       {status && <div className="space-y-2" data-testid="voice-profile-list">
-        {status.profiles.map((profile) => (
+        {(status.profiles ?? []).map((profile) => (
           <div key={profile.id} className="flex items-center justify-between gap-3">
             <span>{profile.name}</span>
             <Button variant="outline" disabled={busy !== null}

@@ -106,4 +106,10 @@ describe("VoiceProfilesGroup", () => {
     await waitFor(() => expect(screen.getByText("settings_view.voice_profiles.personal_notice")).toBeTruthy());
     expect(screen.queryByText("settings_view.voice_profiles.not_connected")).toBeNull();
   });
+
+  it("handles a malformed status payload without crashing", async () => {
+    api.voiceStatus.mockResolvedValue({} as never);
+    render(<VoiceProfilesGroup />);
+    await waitFor(() => expect(screen.getByText("settings_view.voice_profiles.load_failed")).toBeTruthy());
+  });
 });
