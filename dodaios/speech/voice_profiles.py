@@ -66,6 +66,10 @@ _SCHEMA = (
     """CREATE TABLE IF NOT EXISTS voice_revocation (
         profile_id TEXT PRIMARY KEY NOT NULL, scope_id TEXT NOT NULL,
         revision INTEGER NOT NULL CHECK(revision >= 1), revoked_ms INTEGER NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS voice_member (
+        scope_id TEXT NOT NULL, subject_ref TEXT NOT NULL,
+        display_name TEXT NOT NULL CHECK(length(display_name) BETWEEN 1 AND 80),
+        PRIMARY KEY (scope_id, subject_ref))""",
 )
 
 
@@ -78,6 +82,15 @@ class Template:
     profile_id: str
     subject_ref: str
     vector: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class VoiceProfile:
+    profile_id: str
+    subject_ref: str
+    display_name: str
+    model_version: str
+    created_ms: int
 
 
 def _now_ms() -> int:
@@ -119,10 +132,14 @@ class VoiceProfileStore:
         model_version: str,
         consent_version: str,
         vector: Sequence[float],
+        display_name: str = "",
     ) -> str:
         values = _checked_vector(vector)
         if not 1 <= len(subject_ref) <= 64:
             raise ValueError("A speaker reference is 1 to 64 characters.")
+        display_name = display_name.strip() or subject_ref
+        if len(display_name) > 80:
+            raise ValueError("A speaker name is at most 80 characters.")
         profile_id = uuid.uuid4().hex
         key = AESGCM.generate_key(bit_length=256)
         nonce = os.urandom(12)
@@ -145,6 +162,11 @@ class VoiceProfileStore:
                     "INSERT INTO voice_template VALUES (?, ?, ?, ?, ?, ?)",
                     (profile_id, ciphertext, nonce, ALGORITHM, DIMENSIONS, now),
                 )
+                db.execute(
+                    "INSERT INTO voice_member VALUES (?, ?, ?) ON CONFLICT(scope_id, subject_ref) "
+                    "DO UPDATE SET display_name = excluded.display_name",
+                    (scope, subject_ref, display_name),
+                )
         except sqlite3.IntegrityError as exc:
             self._drop_key(profile_id)
             raise ProfileConflict("This speaker already has an active voice profile.") from exc
@@ -153,6 +175,20 @@ class VoiceProfileStore:
             raise
         log.info("Voice profile %s enrolled.", profile_id)
         return profile_id
+
+    def profiles(self, scope: str) -> list[VoiceProfile]:
+        """Current profile metadata for the owner's settings; never exposes a voiceprint."""
+        with self._read() as db:
+            rows = db.execute(
+                """SELECT p.id, p.subject_ref, COALESCE(m.display_name, p.subject_ref),
+                          p.model_version, p.created_ms
+                   FROM voice_profile p LEFT JOIN voice_member m
+                     ON m.scope_id = p.scope_id AND m.subject_ref = p.subject_ref
+                   WHERE p.scope_id = ? AND p.state = 'ACTIVE'
+                   ORDER BY p.created_ms, p.id""",
+                (scope,),
+            ).fetchall()
+        return [VoiceProfile(*row) for row in rows]
 
     def templates(self, scope: str, model_version: str) -> list[Template]:
         """Active, decryptable templates; anything else is revoked on the way."""
@@ -206,6 +242,15 @@ class VoiceProfileStore:
                     (revision, max(now, row[1]), profile_id),
                 )
                 db.execute("DELETE FROM voice_template WHERE profile_id = ?", (profile_id,))
+                db.execute(
+                    """DELETE FROM voice_member WHERE scope_id = ? AND subject_ref = (
+                        SELECT subject_ref FROM voice_profile WHERE id = ?)
+                        AND NOT EXISTS (
+                            SELECT 1 FROM voice_profile active
+                            WHERE active.scope_id = ? AND active.subject_ref = voice_member.subject_ref
+                              AND active.state = 'ACTIVE')""",
+                    (scope, profile_id, scope),
+                )
         if row is None:
             return False
         for listener in self._listeners:
@@ -266,4 +311,6 @@ class VoiceProfileStore:
             db.close()
 
 
-__all__ = ["ALGORITHM", "DIMENSIONS", "ProfileConflict", "Template", "VoiceProfileStore"]
+__all__ = [
+    "ALGORITHM", "DIMENSIONS", "ProfileConflict", "Template", "VoiceProfile", "VoiceProfileStore",
+]

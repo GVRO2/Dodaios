@@ -59,8 +59,8 @@ EXPECTED_BOOT_ORDER = [
     "_init_channel_stack",
 ]
 
-EXPECTED_ROUTE_COUNT = 156
-EXPECTED_ROUTE_DIGEST = "df21d8efc601de45f7a17a537527a80e204108cd28f4cb844224efe91ca638b8"
+EXPECTED_ROUTE_COUNT = 151
+EXPECTED_ROUTE_DIGEST = "013d05ee245595c769ddca6c9af291afe717b31f8cc070fa0b8d3762f0401e29"
 
 
 def _mounted(server: WebServer) -> list[tuple[str, str]]:
@@ -151,5 +151,4 @@ def _server_with_recorded_boot(monkeypatch, tmp_path) -> tuple[WebServer, list[s
     server._voice_ready = True
     server._pending_reloads.clear()
     return server, calls
-
 

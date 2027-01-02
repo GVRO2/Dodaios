@@ -62,6 +62,19 @@ def test_an_enrolled_profile_reads_back_its_vector(store: VoiceProfileStore) -> 
     assert template.vector == VECTOR
 
 
+def test_display_name_is_local_metadata_and_is_removed_on_revoke(
+    store: VoiceProfileStore, db: Path,
+) -> None:
+    profile_id = store.enroll(
+        scope="home", subject_ref="subj_a", model_version=MODEL,
+        consent_version="v1", vector=VECTOR, display_name="Ana",
+    )
+    assert store.profiles("home")[0].display_name == "Ana"
+    assert store.revoke("home", profile_id)
+    assert store.profiles("home") == []
+    assert _rows(db, "SELECT display_name FROM voice_member") == []
+
+
 def test_the_vector_is_only_ciphertext_and_the_key_is_not_in_sql(
     store: VoiceProfileStore, secrets: FakeSecretStore, db: Path
 ) -> None:

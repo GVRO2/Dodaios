@@ -67,6 +67,7 @@ export const DEFAULT_HUB_PAGE: HubPageKey = "language";
 const ROW_GROUPS: Record<string, string> = {
   volume: "voice",
   "audio-devices": "voice",
+  "voice-profiles": "voice",
 };
 
 /** The slice that shows a group or row anchor; the first slice when unknown. */

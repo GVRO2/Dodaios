@@ -641,6 +641,11 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
         (("dodaios.ui.web.personal_memory_routes", "router"),),
     ),
     _GroupSpec(
+        "speaker",
+        ("/api/speaker",),
+        (("dodaios.ui.web.speaker_routes", "router"),),
+    ),
+    _GroupSpec(
         "living-pages",
         ("/api/living-pages",),
         (("dodaios.ui.web.living_pages_routes", "router"),),

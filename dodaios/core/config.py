@@ -49,14 +49,12 @@ from .marketplace_config import MarketplaceConfig
 from .ntfy_config import NtfyConfig
 from .pet_defaults import DEFAULT_PET_ID
 from .protocols import RiskTier
-from .speech_config import SUBTITLE_LANGUAGE_CHOICES as SUBTITLE_LANGUAGE_CHOICES
-from .speech_config import SpeechConfig
+from .speech_config import SUBTITLE_LANGUAGE_CHOICES as SUBTITLE_LANGUAGE_CHOICES, SpeechConfig
 from .provider_failover_config import ProviderFailoverConfigMixin
 from .redact import hold_secret
 from .secret_slots import note_saved_name
-
-# Pure stdlib: the wake-engine enum + the default phrase (single source of truth).
-from .wake_constants import DEFAULT_WAKE_PHRASE, WAKE_ENGINES
+from .speaker_config import SpeakerConfig as SpeakerConfig
+from .wake_constants import DEFAULT_WAKE_PHRASE, WAKE_ENGINES  # pure stdlib single source
 
 # Paths
 
@@ -2886,6 +2884,7 @@ class JarvisConfig(BaseModel):
     agentic_ide: AgenticIdeConfig = Field(default_factory=AgenticIdeConfig)
     mcp_server: MCPServerConfig = Field(default_factory=MCPServerConfig)
     audio: AudioConfig = Field(default_factory=AudioConfig)
+    speaker: SpeakerConfig = Field(default_factory=SpeakerConfig)
     ui: UIConfig = Field(default_factory=UIConfig)
     # Audio ducking — "Mute music while dictating" (Taskbar section).
     ducking: DuckingConfig = Field(default_factory=DuckingConfig)

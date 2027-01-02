@@ -6,6 +6,7 @@ import inspect
 import time
 from typing import TYPE_CHECKING, Any
 
+from dodaios.memory.vault.models import OWNER, for_turn
 from dodaios.realtime import session as _s
 
 if TYPE_CHECKING:
@@ -187,7 +188,8 @@ class _ToolCallsMixin(_HostBase):
                     for parameter in parameters
                 ):
                     execute_kwargs["trace_id"] = self._turn_trace_id
-                tool_task = asyncio.ensure_future(execute(**execute_kwargs))
+                with for_turn(getattr(self, "_turn_subject", OWNER)):
+                    tool_task = asyncio.ensure_future(execute(**execute_kwargs))
                 try:
                     # ``shield``: the deadline releases the LIVE MODEL, never
                     # the tool — an action mid-flight runs to completion and

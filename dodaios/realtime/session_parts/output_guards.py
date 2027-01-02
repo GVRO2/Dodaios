@@ -275,6 +275,7 @@ class _OutputGuardsMixin(_HostBase):
                     skills_directive=self._skills_directive(),
                     compact=getattr(self, "_compact_instructions", False),
                     history_lost=self._suppress_history_seed,
+                    include_memory=_s._vts.session_includes_owner_notebooks(self),
                 )),
                 language=self._language,
             )

@@ -35,10 +35,7 @@ from dodaios.brain.action_honesty import (
     action_not_started_phrase,  # noqa: F401
     has_unbacked_action_claim,  # noqa: F401
 )
-from dodaios.brain.cu_gate import (
-    CU_VEHICLE_TOOL_NAMES,
-    is_explicit_computer_use_turn,  # noqa: F401
-)
+from dodaios.brain.cu_gate import CU_VEHICLE_TOOL_NAMES, is_explicit_computer_use_turn  # noqa: F401,E501
 from dodaios.brain.output_filter import scrub_for_voice  # noqa: F401
 from dodaios.brain.provider_test import (
     BAD_KEY,
@@ -67,14 +64,11 @@ from dodaios.core.turn_language import (
     resolve_output_language,  # noqa: F401
     validate_output_language,  # noqa: F401
 )
+from dodaios.core.voice_tool_context import voice_tool_scope
 from dodaios.i18n import catalog as i18n_catalog
 from dodaios.i18n.locales import LANGUAGE_NAMES as _LANGUAGE_NAMES
 from dodaios.realtime.audio import StreamingPcm16Resampler
-from dodaios.realtime.protocol import (
-    PHONE_SURFACE,
-    RealtimeSessionConfig,
-    RealtimeUnavailableError,
-)
+from dodaios.realtime.protocol import PHONE_SURFACE, RealtimeSessionConfig, RealtimeUnavailableError
 from dodaios.realtime.report_prompt import clip_report, report_update_prompt
 from dodaios.realtime.scrub_gate import ScrubHoldGate
 from dodaios.realtime.tools import canonical_tool_wire_name  # noqa: F401
@@ -85,7 +79,7 @@ from dodaios.sessions.constants import (
     SPOKEN_KIND_REPLY,  # noqa: F401
     SPOKEN_KIND_WITHHELD,  # noqa: F401
 )
-from dodaios.core.voice_tool_context import voice_tool_scope
+from dodaios.speech import voice_turn_speaker as _vts
 from dodaios.speech.echo_guard import SelfEchoGuard
 from dodaios.speech.hangup import (
     END_CALL_SIGNAL,
@@ -1901,6 +1895,7 @@ def _session_instructions(
     compact: bool = False,
     history_lost: bool = False,
     proactivity_level: str | None = None,
+    include_memory: bool = True,
 ) -> str:
     """Assemble the session instructions, static first and dynamic last.
 
@@ -1965,7 +1960,7 @@ def _session_instructions(
         # The user's own standing instructions refine the persona for THIS user
         # and frame every operational directive below.
         preferences,
-        _learned_block(compact=compact),
+        _learned_block(compact=compact) if include_memory else "",
         _VOICE_CONTRACT,
         # What to add once the request is answered: one grounded idea at most,
         # never an action. Static per level, so it stays in the cached prefix.
@@ -2105,7 +2100,7 @@ class RealtimeVoiceSession(
         self._in_resampler = StreamingPcm16Resampler(
             self.browser_sample_rate, self._input_sample_rate
         )
-        self._half_duplex = bool(half_duplex)
+        _vts.init_session_speaker(self, half_duplex=half_duplex)
         self._surface = str(surface or "unknown")
         # What the model has to know about the phone call it is in (who is on
         # the line, why it was placed). Joins every instruction set the session
@@ -2902,6 +2897,7 @@ class RealtimeVoiceSession(
                         getattr(provider, "prefers_compact_instructions", False)
                     ),
                     history_lost=self._suppress_history_seed,
+                    include_memory=_vts.session_includes_owner_notebooks(self),
                 )),
                 language=self._language,
                 input_language=self._input_language,
@@ -3141,7 +3137,9 @@ class RealtimeVoiceSession(
         if self._pump_task is None or self._pump_task.done():
             self._loop_lag.start()
             with voice_tool_scope(self.session_id):
-                self._pump_task = asyncio.create_task(self._pump(), name=f"rt-pump-{self.session_id}")
+                self._pump_task = asyncio.create_task(
+                    self._pump(), name=f"rt-pump-{self.session_id}"
+                )
 
 
     async def handle_audio_frame(self, pcm_native: bytes) -> None:
@@ -3181,6 +3179,7 @@ class RealtimeVoiceSession(
             return
         if not pcm16:
             return
+        _vts.buffer_session_pcm(self, pcm16, self._input_sample_rate)
         self._last_input_frame_monotonic = time.monotonic()
         if not self._output_active and _pcm16_peak(pcm16) >= _USER_VOICE_PEAK:
             # Measured on the frame we are about to FORWARD, so the floor

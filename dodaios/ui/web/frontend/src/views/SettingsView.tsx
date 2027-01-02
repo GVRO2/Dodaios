@@ -6,6 +6,7 @@ import { LanguagesGroup } from "@/views/settings/LanguagesGroup";
 import { AppSettingsGroup } from "@/views/settings/AppSettingsGroup";
 import { VolumeGroup } from "@/views/settings/VolumeGroup";
 import { AudioDevicesGroup } from "@/views/settings/AudioDevicesGroup";
+import { VoiceProfilesGroup } from "@/views/settings/VoiceProfilesGroup";
 import { SettingsGroupBoundary } from "@/views/settings/SettingsGroupBoundary";
 import { settingsInputCls } from "@/views/settings/SettingsBlock";
 import {
@@ -132,6 +133,9 @@ function VoiceSettingsGroup() {
         </SettingsGroupBoundary>
         <SettingsGroupBoundary group="audio-devices" inline>
           <AudioDevicesGroup />
+        </SettingsGroupBoundary>
+        <SettingsGroupBoundary group="voice-profiles" inline>
+          <VoiceProfilesGroup />
         </SettingsGroupBoundary>
       </SettingsCard>
     </SettingsSection>

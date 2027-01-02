@@ -84,6 +84,14 @@ def _include_synced_routes(app: FastAPI) -> None:
         app.include_router(router)
 
 
+def _include_personal_routes(app: FastAPI) -> None:
+    from ..personal_memory_routes import router as personal_memory_router
+    from ..speaker_routes import router as speaker_router
+
+    app.include_router(personal_memory_router)
+    app.include_router(speaker_router)
+
+
 class AppSetupMixin(_HostBase):
     """App assembly: the route graph hand-off and the registries mounted on the app."""
 
@@ -174,7 +182,6 @@ class AppSetupMixin(_HostBase):
         from ..onboarding_routes import router as onboarding_router
         from ..outputs_routes import router as outputs_router
         from ..permissions_routes import router as permissions_router
-        from ..personal_memory_routes import router as personal_memory_router
         from ..pets_routes import router as pets_router
         from ..preview_routes import router as preview_router
         from ..profile_routes import router as profile_router
@@ -454,7 +461,7 @@ class AppSetupMixin(_HostBase):
         # First-time onboarding guide (/api/onboarding/*).
         app.include_router(onboarding_router)
         # Personal memory vault API (ADR-0044): items, history, export, import.
-        app.include_router(personal_memory_router)
+        _include_personal_routes(app)
         # Living pages: pages the assistant keeps current (stop/resume refresh).
         app.include_router(living_pages_router)
         # Nodes: the library of typed nodes and everything older runs left behind.

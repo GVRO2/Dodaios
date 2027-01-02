@@ -226,6 +226,7 @@ class EnrollmentSession:
         subject_ref: str,
         model_version: str,
         consent_version: str,
+        display_name: str = "",
     ) -> EnrollmentResult:
         if not self.ready:
             raise ValueError(f"Enrollment needs {MIN_RECORDINGS} recordings of distinct phrases.")
@@ -246,6 +247,7 @@ class EnrollmentSession:
             model_version=model_version,
             consent_version=consent_version,
             vector=profile,
+            display_name=display_name,
         )
         self._vectors.clear()
         return EnrollmentResult(profile_id, too_close)

@@ -233,9 +233,9 @@ class _PumpEventsMixin(_HostBase):
         turn_tool_directive = st.turn_tool_directive
         turn_mode_directive = st.turn_mode_directive
         tools_changed = st.tools_changed
-        memory_recall = await _s._voice_memory_recall(
-            transcript,
-            compact=getattr(self, "_compact_instructions", False),
+        memory_recall, include_memory = await _s._vts.resolve_realtime_speaker_memory(
+            self, transcript, compact=getattr(self, "_compact_instructions", False),
+            recall_fn=_s._voice_memory_recall,
         )
         update_kwargs: dict[str, Any] = {
             "instructions": self._with_call_brief(_s._session_instructions(
@@ -284,6 +284,7 @@ class _PumpEventsMixin(_HostBase):
                     self, "_compact_instructions", False
                 ),
                 history_lost=self._suppress_history_seed,
+                include_memory=include_memory,
             )),
             "language": new_language,
             # For append-only transports: ONLY the turn-scoped
