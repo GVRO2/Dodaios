@@ -30,7 +30,6 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    ValidationInfo,
     field_serializer,
     field_validator,
 )
@@ -49,11 +48,10 @@ from .marketplace_config import MarketplaceConfig
 from .ntfy_config import NtfyConfig
 from .pet_defaults import DEFAULT_PET_ID
 from .protocols import RiskTier
-from .speech_config import SUBTITLE_LANGUAGE_CHOICES as SUBTITLE_LANGUAGE_CHOICES
-from .speech_config import SpeechConfig
-from .provider_failover_config import ProviderFailoverConfigMixin
 from .redact import hold_secret
 from .secret_slots import note_saved_name
+from .speech_config import SUBTITLE_LANGUAGE_CHOICES as SUBTITLE_LANGUAGE_CHOICES
+from .speech_config import SpeechConfig
 
 # Pure stdlib: the wake-engine enum + the default phrase (single source of truth).
 from .wake_constants import DEFAULT_WAKE_PHRASE, WAKE_ENGINES
@@ -3813,6 +3811,22 @@ def _refresh_legacy_copies(key: str, value: str) -> None:
             )
 
 
+def _read_dotenv_map(env_file: Path) -> dict[str, str]:
+    """Read the development secret file without changing the process environment."""
+    try:
+        lines = env_file.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return {}
+    found: dict[str, str] = {}
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, _, value = line.partition("=")
+        found.setdefault(name.strip(), value.strip().strip('"').strip("'"))
+    return found
+
+
 def get_secret(key: str, env_fallback: str | None = None) -> str | None:
     """Retrieve a secret from every portable credential source.
 
@@ -3887,16 +3901,9 @@ def get_secret(key: str, env_fallback: str | None = None) -> str | None:
 
     # Development fallback: .env file; the DODAIOS_ spelling wins over JARVIS_.
     env_file = PROJECT_ROOT / ".env"
-    if env_file.exists() and env_fallback:
+    if env_fallback:
         names = accepted_names(env_fallback)
-        found: dict[str, str] = {}
-        for line in env_file.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, _, v = line.partition("=")
-            if k.strip() in names:
-                found.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+        found = _read_dotenv_map(env_file)
         for name in names:
             if name in found:
                 return found[name]

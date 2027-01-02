@@ -116,9 +116,12 @@ def _idempotency(key: str | None) -> str | None:
 
 def _local_https(request: Request) -> bool:
     # Imported here: mobile_routes mounts this module's owner router.
-    from dodaios.ui.web.mobile_routes import _client_is_private
+    from dodaios.ui.web.mobile_routes import _is_public
 
-    return request.url.scheme == "https" and _client_is_private(request)
+    peer = str(request.client[0]) if request.client else ""
+    return request.url.scheme == "https" and (
+        peer == "localhost" or (peer != "" and _is_public(peer) is False)
+    )
 
 
 def _bearer(request: Request) -> str | None:

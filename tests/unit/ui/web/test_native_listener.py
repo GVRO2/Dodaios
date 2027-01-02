@@ -12,9 +12,11 @@ import httpx
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
+from starlette.requests import Request
 
 from dodaios.mobile import native_tls
 from dodaios.ui.web import native_listener
+from dodaios.ui.web.native_routes import _local_https
 from tests.fakes.fake_secret_store import FakeSecretStore
 
 
@@ -26,6 +28,26 @@ def _no_listener(monkeypatch: pytest.MonkeyPatch):
 
 def _context(tmp_path: Path) -> tuple[ssl.SSLContext, str]:
     return native_tls.server_context(tmp_path, FakeSecretStore())
+
+
+@pytest.mark.parametrize(
+    ("scheme", "peer", "allowed"),
+    [
+        ("https", "127.0.0.1", True),
+        ("https", "192.168.1.4", True),
+        ("https", "8.8.8.8", False),
+        ("https", "100.64.0.1", False),
+        ("https", "example.invalid", False),
+        ("https", "", False),
+        ("http", "127.0.0.1", False),
+    ],
+)
+def test_native_routes_require_private_https_peer(scheme: str, peer: str, allowed: bool) -> None:
+    scope = {
+        "type": "http", "method": "GET", "path": "/", "scheme": scheme,
+        "server": ("localhost", 443), "client": (peer, 12345), "headers": [],
+    }
+    assert _local_https(Request(scope)) is allowed
 
 
 @pytest.mark.asyncio

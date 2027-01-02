@@ -22,8 +22,6 @@ from dodaios.agent_chat.catalog import PROVIDER_ROWS, provider_row
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.permissions import PLAN_MODES, ladder_key, normalize_permission
 from dodaios.agent_chat.runner_cli.plans import CLI_RUNNERS
-EXTERNAL_RUNTIME_RUNNERS: frozenset[str] = frozenset()
-
 from dodaios.agent_chat.service import (
     NoSuchSession,
     SessionBusy,
@@ -31,6 +29,8 @@ from dodaios.agent_chat.service import (
     session_runner,
 )
 from dodaios.agent_chat.store import AgentChatSession
+
+EXTERNAL_RUNTIME_RUNNERS: frozenset[str] = frozenset()
 RUNNER_RUNTIMES: dict[str, str] = {}
 
 log = logging.getLogger(__name__)
@@ -236,7 +236,7 @@ def _switch_session_patch(updated: Any, *, cross_family: bool) -> dict[str, Any]
     patch: dict[str, Any] = {
         "provider": updated.provider,
         "model": updated.model,
-        "runtime": updated.runtime,
+        "runtime": getattr(updated, "runtime", ""),
         "permission_mode": updated.permission_mode,
         "build_mode": updated.build_mode,
     }

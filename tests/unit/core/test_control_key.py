@@ -197,6 +197,17 @@ def test_env_seed_used_when_no_keyring_no_file(isolated, monkeypatch) -> None:
     assert ck.KEYRING_SLOT not in isolated
 
 
+def test_control_key_reads_dotenv_when_no_process_seed(isolated, monkeypatch, tmp_path) -> None:
+    (tmp_path / ".env").write_text(
+        '# local development seed\nJARVIS_CONTROL_API_KEY="jctl_dotenv_fixture"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(cfg, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(ck, "_env_seed", None)
+    monkeypatch.delenv("JARVIS_PREVIEW_SLOT", raising=False)
+    assert ck._env_key() == "jctl_dotenv_fixture"
+
+
 @pytest.mark.parametrize("place", ["environment", "file"])
 def test_a_key_no_store_handed_out_is_masked_too(isolated, monkeypatch, place) -> None:
     from dodaios.core.redact import redact_secrets
