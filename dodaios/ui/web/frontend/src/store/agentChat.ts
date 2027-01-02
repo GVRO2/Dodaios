@@ -954,12 +954,7 @@ export function createAgentChatStore(
               accountId: patch.accountId ?? "",
               effort: patch.effort ?? p.default_effort,
               speed: patch.speed ?? "",
-              ...accessAfterSwitch(
-                st.draft,
-                { ...patch, ...(pickedMode !== undefined ? { permissionMode: pickedMode } : {}) },
-                p,
-                surface === "jarvis" || Boolean(st.activeSessionId),
-              ),
+              ...accessAfterSwitch(st.draft, pickedMode !== undefined ? { ...patch, permissionMode: pickedMode } : patch, p, surface === "jarvis" || Boolean(st.activeSessionId)),
               ...clearUnsupportedCloud(draft, Boolean(p.cloud)),
             };
           }
