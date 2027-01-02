@@ -31,10 +31,10 @@ class ActiveThresholds:
     validated: bool
 
 
-def active_thresholds(config: JarvisConfig) -> ActiveThresholds | None:
+def active_thresholds(config: JarvisConfig | object) -> ActiveThresholds | None:
     """The thresholds identification runs with, or ``None`` while it is off."""
-    speaker = config.speaker
-    if not speaker.enabled:
+    speaker = getattr(config, "speaker", None)
+    if speaker is None or not getattr(speaker, "enabled", False):
         return None
     release = speaker_identity.RELEASE_THRESHOLDS
     if release is not None:

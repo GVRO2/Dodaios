@@ -123,7 +123,7 @@ def status(response: Response) -> dict:
     return {
         "enabled": policy is not None,
         "validated": policy.validated if policy is not None else False,
-        "turns_connected": False,
+        "turns_connected": True,
         "profiles": [
             {"id": p.profile_id, "subject_ref": p.subject_ref, "name": p.display_name,
              "created_ms": p.created_ms}

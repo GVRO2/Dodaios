@@ -89,7 +89,7 @@ def test_three_distinct_samples_confirm_a_named_profile_and_revoke_only_it(setup
     profile = saved.json()
     assert profile["name"] == "Ana" and profile["subject_ref"].startswith("subj_")
     status = client.get("/api/speaker").json()
-    assert status["turns_connected"] is False
+    assert status["turns_connected"] is True
     assert status["profiles"][0]["name"] == "Ana"
     (template,) = store.templates(speaker_runtime.SCOPE, speaker_runtime.MODEL_VERSION)
     assert template.profile_id == profile["id"]

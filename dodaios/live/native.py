@@ -49,12 +49,14 @@ from dodaios.live.state import LiveLedger, TranscriptFragment
 from dodaios.live.tasks import BackgroundTask, report_prompt
 from dodaios.live.timing import StartupTimings
 from dodaios.live.tools import LiveTools, take_images
+from dodaios.memory.vault.models import NO_PERSONAL, for_turn
 from dodaios.realtime.audio import StreamingPcm16Resampler
 from dodaios.realtime.protocol import (
     PHONE_SURFACE,
     RealtimeSessionConfig,
     RealtimeUnavailableError,
 )
+from dodaios.speech.voice_turn_speaker import ERASED_VOICE_NOTE, VoiceSpeakerTracker
 
 log = logging.getLogger(__name__)
 _REAL_LIVE_LEDGER = LiveLedger
@@ -257,6 +259,9 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         self._sent_memory = ""
         self._cue_planner = AudioAnchoredCuePlanner()
         self._active_user_turn: tuple[str, str, int, bool] | None = None
+        self._speaker_tracker = VoiceSpeakerTracker(self._config)
+        self._turn_subject = self._speaker_tracker.initial_subject()
+        self._auto_response_warned = False
         # [tts] speak_calls: answers are spoken with the app's own TTS voice.
         self._voice_swap: Any = None
         if getattr(getattr(self._config, "tts", None), "speak_calls", False):
@@ -383,7 +388,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                 tools=self._tool_declarations(),
             )
             self._native_config = cfg
-            self._sent_memory = memory_text
+            self._sent_memory = "" if self._speaker_tracker.is_active else memory_text
             self._startup_timing.mark("local_setup_ready")
             self._startup_timing.mark("provider_open")
             open_cfg = replace(cfg, instructions=cfg.instructions + self._sent_memory)
@@ -639,6 +644,8 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         ):
             audio = self._resampler.process(pcm)
             if audio:
+                if self._speaker_tracker.is_active:
+                    self._speaker_tracker.append_pcm16(audio, self._provider.input_sample_rate)
                 try:
                     await self._connection.send_audio(
                         SimpleNamespace(
@@ -669,7 +676,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         native_history = tuple(
             {"role": item["role"], "text": item["content"][0]["text"]} for item in history
         )
-        self._sent_memory = _memory()
+        self._sent_memory = "" if self._speaker_tracker.is_active else _memory()
         cfg = replace(
             self._native_config,
             history=native_history,
@@ -698,6 +705,49 @@ class NativeLiveVoiceSession(LiveVoiceSession):
 
         await self._publish_native_ready()
 
+    async def _reset_speaker_connection(self) -> None:
+        """Open a clean provider session with no previous speaker's history."""
+        assert self._native_config is not None
+        old = self._connection
+        self._sent_memory = ""
+        cfg = replace(
+            self._native_config,
+            history=(),
+            instructions=self._native_config.instructions,
+        )
+        self._connection = await self._provider.open_session(cfg)
+        self._active_model = getattr(self._connection, "model", "") or cfg.model
+        self._cue_planner.on_clear(reset_timeline=True)
+        self._active_user_turn = None
+        if old is not None and old is not self._connection:
+            try:
+                await old.close()
+            except Exception:  # noqa: BLE001 — stale connection teardown must not block the new turn
+                log.debug("Native voice old connection close failed", exc_info=True)
+
+    async def _build_turn_memory(self, text: str) -> tuple[str, bool]:
+        """Resolve speaker identity (when active) and return (memory_text, erased)."""
+        if not self._speaker_tracker.is_active:
+            recalled = await recall_memory(text)
+            return _memory() + ("\n\n" + recalled if recalled else ""), False
+        decision = await self._speaker_tracker.resolve_turn(text, allow_identification=True)
+        self._turn_subject = decision.subject
+        if decision.speaker_changed or decision.erased:
+            await self._reset_speaker_connection()
+        with for_turn(self._turn_subject):
+            recalled = await recall_memory(text)
+        parts: list[str] = []
+        if self._speaker_tracker.include_owner_notebooks(self._turn_subject):
+            owner_mem = _memory()
+            if owner_mem:
+                parts.append(owner_mem)
+        if recalled:
+            parts.append(recalled)
+        if decision.erased:
+            parts.append(ERASED_VOICE_NOTE)
+            await self._send_json({"type": "voice_profile_erased"})
+        return "\n\n".join(parts), decision.erased
+
     async def _request_native_response(self, language: str, text: str, revision: int) -> None:
         # The turn's language is decided once (``turn_language``); a provider
         # that can take it per session hears it before it answers.
@@ -711,27 +761,60 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                 not self._closing and connection is self._connection and tools.revision == revision
             )
 
-        update = getattr(connection, "update_session", None)
-        if language and callable(update):
+        if self._speaker_tracker.is_active:
             try:
-                recalled = await recall_memory(text)
-                if not current():
-                    return
-                memory = _memory() + ("\n\n" + recalled if recalled else "")
-                if self._native_config is not None and memory != self._sent_memory:
-                    await update(
-                        language=language, instructions=self._native_config.instructions + memory,
-                    )
-                    self._sent_memory = memory
-                else:
-                    await update(language=language)
+                memory, _erased = await self._build_turn_memory(text)
             except asyncio.CancelledError:
                 raise
             except Exception:
-                if not self._closing:
-                    log.warning(
-                        "Native voice context update failed; answering anyway", exc_info=True,
-                    )
+                log.warning(
+                    "Native voice speaker resolution failed; withholding memory", exc_info=True
+                )
+                self._turn_subject = NO_PERSONAL
+                memory = ""
+            connection = self._connection
+            if not current():
+                return
+            update = getattr(connection, "update_session", None)
+            if callable(update):
+                try:
+                    if self._native_config is not None and memory != self._sent_memory:
+                        await update(
+                            language=language or self._language,
+                            instructions=self._native_config.instructions + memory,
+                        )
+                        self._sent_memory = memory
+                    elif language:
+                        await update(language=language)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    if not self._closing:
+                        log.warning(
+                            "Native voice context update failed; answering anyway", exc_info=True,
+                        )
+        else:
+            update = getattr(connection, "update_session", None)
+            if language and callable(update):
+                try:
+                    memory, _erased = await self._build_turn_memory(text)
+                    if not current():
+                        return
+                    if self._native_config is not None and memory != self._sent_memory:
+                        await update(
+                            language=language,
+                            instructions=self._native_config.instructions + memory,
+                        )
+                        self._sent_memory = memory
+                    else:
+                        await update(language=language)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    if not self._closing:
+                        log.warning(
+                            "Native voice context update failed; answering anyway", exc_info=True,
+                        )
         if not current():
             return
         try:
@@ -1016,6 +1099,14 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                 ))
                 self._control_tasks.add(task)
                 task.add_done_callback(self._control_tasks.discard)
+            elif self._speaker_tracker.is_active:
+                self._turn_subject = self._speaker_tracker.fail_closed_turn().subject
+                if not self._auto_response_warned:
+                    self._auto_response_warned = True
+                    log.info(
+                        "Auto-responding native provider withholds personal memory "
+                        "while speaker recognition is active"
+                    )
 
     async def _call(self, event: Any, revision: int) -> None:
         assert self._tools is not None
@@ -1024,13 +1115,14 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             # pending receipt once the call outlasts the voice budget, or once
             # the user moves on while an action still runs; the tool itself
             # finishes as a background task and keeps its receipt.
-            result = await self._tools.execute_releasable(
-                f"{self._wire_epoch}:{event.call_id or uuid4()}",
-                event.tool_name,
-                event.tool_args or {},
-                revision,
-                deadline_s=_TOOL_DEADLINE_S,
-            )
+            with for_turn(self._turn_subject):
+                result = await self._tools.execute_releasable(
+                    f"{self._wire_epoch}:{event.call_id or uuid4()}",
+                    event.tool_name,
+                    event.tool_args or {},
+                    revision,
+                    deadline_s=_TOOL_DEADLINE_S,
+                )
             if self._closing:
                 from dodaios.live.chat_handoff import handoff_tool_result_to_chat
 

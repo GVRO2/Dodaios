@@ -95,8 +95,15 @@ describe("VoiceProfilesGroup", () => {
     await waitFor(() => expect(api.revokeProfile).toHaveBeenCalledWith("profile"));
   });
 
-  it("states that enrollment does not yet change live calls", async () => {
+  it("shows the disconnected notice when turn integration is unavailable", async () => {
     render(<VoiceProfilesGroup />);
     await waitFor(() => expect(screen.getByText("settings_view.voice_profiles.not_connected")).toBeTruthy());
+  });
+
+  it("hides the disconnected notice when turn integration is active", async () => {
+    api.voiceStatus.mockResolvedValue({ enabled: true, validated: false, turns_connected: true, profiles: [] });
+    render(<VoiceProfilesGroup />);
+    await waitFor(() => expect(screen.getByText("settings_view.voice_profiles.personal_notice")).toBeTruthy());
+    expect(screen.queryByText("settings_view.voice_profiles.not_connected")).toBeNull();
   });
 });

@@ -38,6 +38,7 @@ from dodaios.live.timing import ReplyTiming, StartupTimings
 from dodaios.live.tools import LiveTools, take_images
 from dodaios.realtime.audio import StreamingPcm16Resampler
 from dodaios.realtime.protocol import PHONE_SURFACE
+from dodaios.speech.speaker_policy import active_thresholds
 
 log = logging.getLogger(__name__)
 _REAL_LIVE_LEDGER = LiveLedger
@@ -837,6 +838,12 @@ class LiveVoiceSession(LiveSubtitleSessionMixin):
             self, user_data_dir(), LiveLedger, _REAL_LIVE_LEDGER,
             _identity, _REAL_IDENTITY, LiveVoiceSession,
         )
+        if active_thresholds(self._config) is not None:
+            identity_text = await asyncio.to_thread(_identity, self._config, include_memory=False)
+            log.info(
+                "Live WebRTC transport has no backend PCM; withholding personal memory "
+                "while speaker recognition is active"
+            )
         assert self._ledger is not None
         self._session_identity = identity_text
         self._startup_timing.mark("local_setup_ready")

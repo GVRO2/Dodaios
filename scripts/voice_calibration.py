@@ -600,7 +600,8 @@ def _apply_personal(args: argparse.Namespace) -> int:
     write_personal_thresholds(thresholds, path=args.config)
     print(f"Household thresholds saved (similarity {thresholds.min_similarity}, "
           f"margin {thresholds.min_margin}), not validated. Voice enrollment is unlocked; "
-          "live conversations do not use speaker identity until turn integration is ready.")
+          "desktop and manual-response native voice calls use per-turn speaker identity, "
+          "while WebRTC and auto-responding transports withhold personal memory.")
     return 0
 
 

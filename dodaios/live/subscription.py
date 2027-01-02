@@ -39,7 +39,9 @@ from dodaios.live.subscription_auth import SubscriptionAuth
 from dodaios.live.subscription_reasoning import SubscriptionReasoning, SubscriptionReasoningBrain
 from dodaios.live.tasks import BackgroundTask
 from dodaios.live.tools import take_images
+from dodaios.memory.vault.models import NO_PERSONAL, for_turn
 from dodaios.speech.live_words import display_caption
+from dodaios.speech.speaker_policy import active_thresholds
 
 log = logging.getLogger(__name__)
 _MAX_ROUNDS = 24
@@ -896,9 +898,14 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
 
         # The speaking and reasoning models share the call's standing brief.
         # Only the query-specific memory lookup belongs on each turn.
+        speaker_active = active_thresholds(self._config) is not None
         identity = self._session_identity
-        if identity is None:
-            identity = await asyncio.to_thread(_identity, self._config)
+        if identity is None or speaker_active:
+            identity = (
+                await asyncio.to_thread(_identity, self._config, include_memory=False)
+                if speaker_active
+                else await asyncio.to_thread(_identity, self._config)
+            )
         backend = build_backend_config(
             self._config.live,
             language="auto",  # Each round appends the latest confirmed user language.
@@ -906,7 +913,11 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
             identity=identity,
         )
         if not application_event:
-            recalled = await recall_memory(query)
+            if speaker_active:
+                with for_turn(NO_PERSONAL):
+                    recalled = await recall_memory(query)
+            else:
+                recalled = await recall_memory(query)
             if recalled:
                 backend["instructions"] += "\n\n" + recalled
         return backend
@@ -1135,9 +1146,15 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         # An action still running when a follow-up arrives goes on as a
         # background task: its pending receipt ends this round, so reasoning
         # takes the follow-up now instead of after the tool returns.
-        result = await self._tools.execute_releasable(
-            str(call["call_id"]), name, args, revision
-        )
+        if active_thresholds(self._config) is not None:
+            with for_turn(NO_PERSONAL):
+                result = await self._tools.execute_releasable(
+                    str(call["call_id"]), name, args, revision
+                )
+        else:
+            result = await self._tools.execute_releasable(
+                str(call["call_id"]), name, args, revision
+            )
         if result.get("success") and approved_effect is not None:
             key = approved_effect
         if (key is not None and result.get("executed") is not False
