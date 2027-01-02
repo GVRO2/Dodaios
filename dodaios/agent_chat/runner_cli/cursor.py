@@ -143,6 +143,8 @@ class _CursorState:
     model: str = ""
     assistant_messages: int = 0
     usage_steps: int = 0
+    #: Cursor printed its terminal ``result`` line for this turn.
+    saw_result: bool = False
     usage_tracker: LiveUsageTracker | None = None
 
 
@@ -542,5 +544,6 @@ def translate_cursor_line(obj: dict[str, Any], st: _CursorState) -> list[dict[st
     if kind == "tool_call":
         return _cursor_tool_events(obj, st)
     if kind == "result":
+        st.saw_result = True
         return _cursor_result_events(obj, sid, st)
     return []

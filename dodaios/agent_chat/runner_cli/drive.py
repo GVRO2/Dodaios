@@ -43,6 +43,7 @@ from dodaios.agent_chat.runner_cli.agy import (
     _AgyState,
     translate_agy_line,
 )
+from dodaios.agent_chat.runner_cli.agy_stall_watch import watch_agy_quota_stall
 from dodaios.agent_chat.runner_cli.base import (
     _CLAUDE_CODE_RUNNERS,
     _REMOTE_PLANNING,
@@ -1609,6 +1610,13 @@ async def _drive_cli(
     stall_watcher = asyncio.create_task(_watch_stall())
     hint_watcher = asyncio.create_task(_watch_grok_idle())
     wake_watcher = asyncio.create_task(_watch_missing_wake())
+    agy_stall_watcher = asyncio.create_task(
+        watch_agy_quota_stall(
+            handle, proc, state, plan.env, runner=runner,
+            started_at=started_at, placement=placement,
+            last_activity=lambda: activity[0], kill=_kill,
+        )
+    )
     await telemetry.start()
     natural: asyncio.Task[None] | None = None
     #: The turn ended on its answer, maybe before the process exited.
@@ -1649,27 +1657,13 @@ async def _drive_cli(
         stops.close()
         if handle.on_steer is not None:
             handle.on_steer(None)
-        watcher.cancel()
-        stall_watcher.cancel()
-        hint_watcher.cancel()
-        wake_watcher.cancel()
-        await telemetry.stop()
-        # Nothing the process prints from here on reaches this turn: lines
-        # after its answer can no longer change what was translated.
-        for task in (natural, pump, drain, feeder):
-            if task is not None and not task.done():
-                task.cancel()
-        await asyncio.gather(
-            *(t for t in (natural, watcher, stall_watcher, hint_watcher) if t),
-            wake_watcher,
-            pump,
-            drain,
-            feeder,
-            return_exceptions=True,
+        await _stop_drive_tasks(
+            (watcher, stall_watcher, hint_watcher, wake_watcher,
+             agy_stall_watcher, natural, pump, drain, feeder),
+            grace_kill,
+            title_tracker,
+            telemetry,
         )
-        if grace_kill is not None:
-            grace_kill.cancel()
-        title_tracker.cancel()
 
         reap_later = await _finalize_cli_proc(
             proc,
@@ -1681,6 +1675,7 @@ async def _drive_cli(
             plan=plan,
             tracker=tracker,
             tree=tree,
+            state_status=state.status,
         )
 
     if hosted and getattr(proc, "handed_over", False):
@@ -1772,6 +1767,24 @@ async def _drive_cli(
     )
 
 
+async def _stop_drive_tasks(
+    tasks: tuple[asyncio.Task[Any] | None, ...],
+    grace_kill: asyncio.TimerHandle | None,
+    title_tracker: _CliTitleTracker,
+    telemetry: TurnTelemetry,
+) -> None:
+    """Cancel background pump and watcher tasks and wait for them to finish."""
+    live = [t for t in tasks if t is not None]
+    for task in live:
+        if not task.done():
+            task.cancel()
+    await telemetry.stop()
+    await asyncio.gather(*live, return_exceptions=True)
+    if grace_kill is not None:
+        grace_kill.cancel()
+    title_tracker.cancel()
+
+
 async def _finalize_cli_proc(
     proc: Any,
     *,
@@ -1783,6 +1796,7 @@ async def _finalize_cli_proc(
     plan: CliPlan,
     tracker: Any,
     tree: Any,
+    state_status: str = "done",
 ) -> bool:
     """Reap, detach, or linger the CLI process after its stream ends; return ``reap_later``."""
 
@@ -1796,7 +1810,14 @@ async def _finalize_cli_proc(
     detached = bool(getattr(proc, "detached", False))
     handed_over = bool(getattr(proc, "handed_over", False))
     # Another app process carries a handed-over turn on: never reap it.
-    reap_later = ended_on_answer and proc.returncode is None and not detached and not handed_over
+    # An errored turn settled on its answer is killed now so failover can run immediately.
+    reap_later = (
+        ended_on_answer
+        and state_status != "error"
+        and proc.returncode is None
+        and not detached
+        and not handed_over
+    )
     if reap_later:
         # The answer is in: the turn ends now, the CLI finishes its own
         # shutdown (or is killed after a grace) behind it.

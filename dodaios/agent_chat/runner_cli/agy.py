@@ -506,17 +506,24 @@ class _AgyState:
     context_model: str = ""
     #: What the stream said about a usage / rate limit (``model_fallback``).
     limit: LimitSignal = field(default_factory=LimitSignal)
+    #: The CLI printed its terminal ``result`` line for this turn.
+    saw_result: bool = False
     usage_tracker: LiveUsageTracker | None = None
 
 
 def _agy_tracker(st: _AgyState) -> LiveUsageTracker:
     if st.usage_tracker is None:
-        from dodaios.agent_chat.context_window import resolved_window
+        from dodaios.agent_chat.context_window import known_window
+        from dodaios.agent_chat.context_window_readers import window_for_model
 
         model = st.context_model or st.model
+        window = (
+            st.context_window
+            or known_window(model)
+            or window_for_model("agy-cli", model)
+        )
         st.usage_tracker = LiveUsageTracker(
-            st.turn_id, runner="agy-cli", context_model=model,
-            context_window=st.context_window or resolved_window(model),
+            st.turn_id, runner="agy-cli", context_model=model, context_window=window
         )
     return st.usage_tracker
 
@@ -678,8 +685,9 @@ def _agy_tool_events(
 
 def _agy_take_context(raw: dict[str, Any], st: _AgyState) -> dict[str, Any] | None:
     """Update ``st``'s single-step context reading from an agy ``usage`` dict."""
-    from dodaios.agent_chat.context_window import learn_window, resolved_window
+    from dodaios.agent_chat.context_window import known_window, learn_window
     from dodaios.agent_chat.context_window import reading as context_reading
+    from dodaios.agent_chat.context_window_readers import window_for_model
 
     model = str(raw.get("model") or st.context_model or st.model).strip()
     if model:
@@ -705,9 +713,12 @@ def _agy_take_context(raw: dict[str, Any], st: _AgyState) -> dict[str, Any] | No
     if used <= 0:
         return None
     st.context_used = used
-    return context_reading(
-        used, st.context_model, st.context_window or resolved_window(st.context_model)
+    window = (
+        st.context_window
+        or known_window(st.context_model)
+        or window_for_model("agy-cli", st.context_model)
     )
+    return context_reading(used, st.context_model, window)
 
 
 def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any]]:
@@ -794,6 +805,7 @@ def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any
         return out
 
     if kind == "result":
+        st.saw_result = True
         res = obj.get("result") if isinstance(obj.get("result"), dict) else obj
         cid = res.get("conversation_id")
         if cid:

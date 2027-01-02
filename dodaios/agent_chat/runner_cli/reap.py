@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import sqlite3
+import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from typing import Any, Final
@@ -197,6 +198,18 @@ async def _read_on(
             await on_line(raw)
 
 
+def _reap_wait_budget(
+    hurry: asyncio.Event, hurried_at: float | None
+) -> tuple[float | None, float, bool]:
+    """Return ``(hurried_at, timeout_s, expired)`` for one reap polling window."""
+    if hurry.is_set() and hurried_at is None:
+        hurried_at = time.monotonic()
+    if hurried_at is None:
+        return None, _rc._REAP_GRACE_S, False
+    remaining = max(0.0, _rc._REAP_HURRY_S - (time.monotonic() - hurried_at))
+    return hurried_at, remaining, remaining <= 0.0
+
+
 async def _reap_after_answer(
     hurry: asyncio.Event,
     proc: Any,
@@ -223,14 +236,15 @@ async def _reap_after_answer(
         asyncio.ensure_future(_read_on(proc.stderr, lines, None, hurry)),
     ]
     exit_task = asyncio.ensure_future(_until_exit(proc))
+    hurried_at: float | None = None
     try:
         while not exit_task.done():
             if _handed(proc):
                 return  # another app process owns it now
-            limit = _REAP_HURRY_S if hurry.is_set() else _rc._REAP_GRACE_S
+            hurried_at, limit, _ = _reap_wait_budget(hurry, hurried_at)
             seen = lines[0]
             waits: set[asyncio.Future[Any]] = {exit_task}
-            hurried = None if hurry.is_set() else asyncio.ensure_future(hurry.wait())
+            hurried = None if hurried_at is not None else asyncio.ensure_future(hurry.wait())
             if hurried is not None:
                 waits.add(hurried)
             try:
@@ -240,15 +254,16 @@ async def _reap_after_answer(
                     hurried.cancel()
             if exit_task.done() or (hurried is not None and hurried.done()):
                 continue
-            if lines[0] != seen or _unread(proc):
+            hurried_at, _, hurry_expired = _reap_wait_budget(hurry, hurried_at)
+            if not hurry_expired and (lines[0] != seen or _unread(proc)):
                 continue  # it still works
             if _handed(proc):
                 return
             log.info(
-                "agent chat %s: %s printed nothing for %.0f s after its answer; stopping it",
+                "agent chat %s: %s did not finish within %.0f s after its answer; stopping it",
                 turn_id,
                 runner,
-                limit,
+                _rc._REAP_HURRY_S if hurry_expired else limit,
             )
             _kill(proc)
             if not await _exited_within(proc, _KILL_WAIT_S):
