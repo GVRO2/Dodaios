@@ -25,6 +25,7 @@ from dodaios.speech.voice_turn_speaker import (
     ERASED_VOICE_NOTE,
     UtterancePcmBuffer,
     VoiceSpeakerTracker,
+    resolve_realtime_speaker_memory,
 )
 from tests.fakes.fake_secret_store import FakeSecretStore
 
@@ -433,8 +434,8 @@ def test_realtime_session_instructions_and_speaker_switch(
 
     async def run() -> None:
         session._speaker_tracker.append_pcm16(_pcm16(), 16_000)
-        recalled, include_notebooks = await session._resolve_turn_speaker_memory(
-            "hello", compact=False
+        recalled, include_notebooks = await resolve_realtime_speaker_memory(
+            session, "hello", compact=False, recall_fn=fake_recall
         )
         assert recalled == "ANA_MEM"
         assert include_notebooks is False

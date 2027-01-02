@@ -362,14 +362,6 @@ class RealtimeHostState:
     def _with_call_brief(self, instructions: str) -> str:
         raise NotImplementedError
 
-    def _include_owner_notebooks(self) -> bool:
-        raise NotImplementedError
-
-    async def _resolve_turn_speaker_memory(
-        self, transcript: str, *, compact: bool
-    ) -> tuple[str, bool]:
-        raise NotImplementedError
-
     async def speak_line(self, text: str, *, kind: str = ...) -> bool:
         raise NotImplementedError
 

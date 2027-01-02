@@ -19,7 +19,7 @@ import logging
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 import numpy as np
 
@@ -228,12 +228,90 @@ class VoiceSpeakerTracker:
             log.warning("voice speaker identification exceeded %.2fs; withholding memory",
                         self._deadline_s)
             return self._finish_decision(SpeakerHint(Decision.UNAVAILABLE), NO_PERSONAL)
-        except Exception:  # noqa: BLE001 — fail closed so memory never leaks on scorer errors
+        except Exception:  # broad-except: fail closed so memory never leaks on scorer errors
             log.warning("voice speaker identification failed; withholding memory", exc_info=True)
             return self._finish_decision(SpeakerHint(Decision.UNAVAILABLE), NO_PERSONAL)
         if erased:
             return self._finish_decision(hint, NO_PERSONAL, erased=True)
         return self._finish_decision(hint, subject_for_hint(hint, device=OWNER))
+
+
+def init_session_speaker(session: Any, *, half_duplex: bool = False) -> None:
+    """Set duplex flag, attach a lazy speaker tracker, and pick initial subject."""
+    session._half_duplex = bool(half_duplex)
+    tracker = VoiceSpeakerTracker(session._config)
+    session._speaker_tracker = tracker
+    session._turn_subject = tracker.initial_subject()
+    session._speaker_history_warned = False
+
+
+def buffer_session_pcm(session: Any, pcm16: bytes, sample_rate: int) -> None:
+    """Append PCM16 audio to a session's speaker buffer when recognition is active."""
+    tracker: VoiceSpeakerTracker | None = getattr(session, "_speaker_tracker", None)
+    if tracker is not None and tracker.is_active:
+        tracker.append_pcm16(pcm16, sample_rate)
+
+
+def session_includes_owner_notebooks(session: Any) -> bool:
+    """Whether a session may include owner notebooks for its current turn subject."""
+    tracker: VoiceSpeakerTracker | None = getattr(session, "_speaker_tracker", None)
+    if tracker is None:
+        return True
+    return tracker.include_owner_notebooks(getattr(session, "_turn_subject", OWNER))
+
+
+async def strip_webrtc_identity_memory(
+    config: Any, identity_text: str, identity_fn: Callable[..., str]
+) -> str:
+    """Withhold owner notebooks on WebRTC calls while speaker recognition is active."""
+    if active_thresholds(config) is None:
+        return identity_text
+    log.info(
+        "Live WebRTC transport has no backend PCM; withholding personal memory "
+        "while speaker recognition is active"
+    )
+    return await asyncio.to_thread(identity_fn, config, include_memory=False)
+
+
+async def reset_session_provider_history(session: Any) -> None:
+    """Ask the session's provider to drop prior speaker turns when supported."""
+    provider_session = getattr(session, "_session", None)
+    for name in ("clear_conversation", "reset_history"):
+        method = getattr(provider_session, name, None)
+        if callable(method):
+            await method()
+            return
+    if not getattr(session, "_speaker_history_warned", False):
+        session._speaker_history_warned = True
+        log.info(
+            "realtime[%s] provider does not expose mid-call history reset on speaker change",
+            getattr(session, "session_id", ""),
+        )
+
+
+async def resolve_realtime_speaker_memory(
+    session: Any,
+    transcript: str,
+    *,
+    compact: bool,
+    recall_fn: Callable[..., Any],
+) -> tuple[str, bool]:
+    """Resolve speaker identity for one realtime turn and return (recall, include_notebooks)."""
+    from dodaios.memory.vault.models import for_turn
+
+    tracker: VoiceSpeakerTracker | None = getattr(session, "_speaker_tracker", None)
+    if tracker is None or not tracker.is_active:
+        return await recall_fn(transcript, compact=compact), True
+    decision = await tracker.resolve_turn(transcript, allow_identification=True)
+    session._turn_subject = decision.subject
+    if decision.speaker_changed or decision.erased:
+        await reset_session_provider_history(session)
+    with for_turn(decision.subject):
+        recalled = await recall_fn(transcript, compact=compact)
+    if decision.erased:
+        recalled = (recalled + "\n\n" + ERASED_VOICE_NOTE).strip()
+        await session._send_json({"type": "voice_profile_erased"})
+    return recalled, tracker.include_owner_notebooks(decision.subject)
 
 
 __all__ = [
@@ -245,4 +323,10 @@ __all__ = [
     "UtterancePcmBuffer",
     "VoiceSpeakerTracker",
     "VoiceTurnDecision",
+    "buffer_session_pcm",
+    "init_session_speaker",
+    "reset_session_provider_history",
+    "resolve_realtime_speaker_memory",
+    "session_includes_owner_notebooks",
+    "strip_webrtc_identity_memory",
 ]

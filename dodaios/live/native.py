@@ -388,7 +388,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                 tools=self._tool_declarations(),
             )
             self._native_config = cfg
-            self._sent_memory = "" if self._speaker_tracker.is_active else memory_text
+            self._sent_memory = self._initial_memory(memory_text)
             self._startup_timing.mark("local_setup_ready")
             self._startup_timing.mark("provider_open")
             open_cfg = replace(cfg, instructions=cfg.instructions + self._sent_memory)
@@ -705,6 +705,9 @@ class NativeLiveVoiceSession(LiveVoiceSession):
 
         await self._publish_native_ready()
 
+    def _initial_memory(self, memory_text: str) -> str:
+        return "" if self._speaker_tracker.is_active else memory_text
+
     async def _reset_speaker_connection(self) -> None:
         """Open a clean provider session with no previous speaker's history."""
         assert self._native_config is not None
@@ -722,7 +725,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         if old is not None and old is not self._connection:
             try:
                 await old.close()
-            except Exception:  # noqa: BLE001 — stale connection teardown must not block the new turn
+            except Exception:  # broad-except: stale connection teardown must not block new turn
                 log.debug("Native voice old connection close failed", exc_info=True)
 
     async def _build_turn_memory(self, text: str) -> tuple[str, bool]:
@@ -748,6 +751,42 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             await self._send_json({"type": "voice_profile_erased"})
         return "\n\n".join(parts), decision.erased
 
+    async def _apply_native_turn_update(
+        self, connection: Any, language: str, memory: str
+    ) -> None:
+        update = getattr(connection, "update_session", None)
+        if not callable(update):
+            return
+        try:
+            if self._native_config is not None and memory != self._sent_memory:
+                await update(
+                    language=language or self._language,
+                    instructions=self._native_config.instructions + memory,
+                )
+                self._sent_memory = memory
+            elif language:
+                await update(language=language)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # broad-except: context update failure should not drop the reply
+            if not self._closing:
+                log.warning(
+                    "Native voice context update failed; answering anyway", exc_info=True,
+                )
+
+    async def _resolve_native_memory(self, text: str) -> str:
+        try:
+            memory, _erased = await self._build_turn_memory(text)
+            return memory
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # broad-except: fail closed so memory never leaks on resolution errors
+            log.warning(
+                "Native voice speaker resolution failed; withholding memory", exc_info=True
+            )
+            self._turn_subject = NO_PERSONAL
+            return ""
+
     async def _request_native_response(self, language: str, text: str, revision: int) -> None:
         # The turn's language is decided once (``turn_language``); a provider
         # that can take it per session hears it before it answers.
@@ -762,66 +801,23 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             )
 
         if self._speaker_tracker.is_active:
-            try:
-                memory, _erased = await self._build_turn_memory(text)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                log.warning(
-                    "Native voice speaker resolution failed; withholding memory", exc_info=True
-                )
-                self._turn_subject = NO_PERSONAL
-                memory = ""
+            memory = await self._resolve_native_memory(text)
             connection = self._connection
             if not current():
                 return
-            update = getattr(connection, "update_session", None)
-            if callable(update):
-                try:
-                    if self._native_config is not None and memory != self._sent_memory:
-                        await update(
-                            language=language or self._language,
-                            instructions=self._native_config.instructions + memory,
-                        )
-                        self._sent_memory = memory
-                    elif language:
-                        await update(language=language)
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    if not self._closing:
-                        log.warning(
-                            "Native voice context update failed; answering anyway", exc_info=True,
-                        )
-        else:
-            update = getattr(connection, "update_session", None)
-            if language and callable(update):
-                try:
-                    memory, _erased = await self._build_turn_memory(text)
-                    if not current():
-                        return
-                    if self._native_config is not None and memory != self._sent_memory:
-                        await update(
-                            language=language,
-                            instructions=self._native_config.instructions + memory,
-                        )
-                        self._sent_memory = memory
-                    else:
-                        await update(language=language)
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    if not self._closing:
-                        log.warning(
-                            "Native voice context update failed; answering anyway", exc_info=True,
-                        )
+            await self._apply_native_turn_update(connection, language, memory)
+        elif language and callable(getattr(connection, "update_session", None)):
+            memory = await self._resolve_native_memory(text)
+            if not current():
+                return
+            await self._apply_native_turn_update(connection, language, memory)
         if not current():
             return
         try:
             await connection.request_response()
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception:  # broad-except: log response errors without crashing the session loop
             if not self._closing:
                 log.exception("Native voice response request failed")
 

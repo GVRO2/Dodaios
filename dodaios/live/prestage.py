@@ -461,5 +461,14 @@ async def prepare_live_session(
     finally:
         if staged is not None:
             staged.close_unused()
+    identity_text = await strip_webrtc_memory_if_needed(session._config, identity_text, identity_fn)
     return ledger, identity_text, initial_seed
+
+
+async def strip_webrtc_memory_if_needed(
+    config: Any, identity_text: str, identity_fn: Callable[..., str]
+) -> str:
+    from dodaios.speech.voice_turn_speaker import strip_webrtc_identity_memory
+
+    return await strip_webrtc_identity_memory(config, identity_text, identity_fn)
 

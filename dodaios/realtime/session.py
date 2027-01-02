@@ -35,10 +35,7 @@ from dodaios.brain.action_honesty import (
     action_not_started_phrase,  # noqa: F401
     has_unbacked_action_claim,  # noqa: F401
 )
-from dodaios.brain.cu_gate import (
-    CU_VEHICLE_TOOL_NAMES,
-    is_explicit_computer_use_turn,  # noqa: F401
-)
+from dodaios.brain.cu_gate import CU_VEHICLE_TOOL_NAMES, is_explicit_computer_use_turn  # noqa: F401,E501
 from dodaios.brain.output_filter import scrub_for_voice  # noqa: F401
 from dodaios.brain.provider_test import (
     BAD_KEY,
@@ -70,13 +67,8 @@ from dodaios.core.turn_language import (
 from dodaios.core.voice_tool_context import voice_tool_scope
 from dodaios.i18n import catalog as i18n_catalog
 from dodaios.i18n.locales import LANGUAGE_NAMES as _LANGUAGE_NAMES
-from dodaios.memory.vault.models import OWNER, for_turn
 from dodaios.realtime.audio import StreamingPcm16Resampler
-from dodaios.realtime.protocol import (
-    PHONE_SURFACE,
-    RealtimeSessionConfig,
-    RealtimeUnavailableError,
-)
+from dodaios.realtime.protocol import PHONE_SURFACE, RealtimeSessionConfig, RealtimeUnavailableError
 from dodaios.realtime.report_prompt import clip_report, report_update_prompt
 from dodaios.realtime.scrub_gate import ScrubHoldGate
 from dodaios.realtime.tools import canonical_tool_wire_name  # noqa: F401
@@ -87,6 +79,7 @@ from dodaios.sessions.constants import (
     SPOKEN_KIND_REPLY,  # noqa: F401
     SPOKEN_KIND_WITHHELD,  # noqa: F401
 )
+from dodaios.speech import voice_turn_speaker as _vts
 from dodaios.speech.echo_guard import SelfEchoGuard
 from dodaios.speech.hangup import (
     END_CALL_SIGNAL,
@@ -99,7 +92,6 @@ from dodaios.speech.interrupt_intent import (
     INTERRUPT_STOP,  # noqa: F401
     classify_interrupt,  # noqa: F401
 )
-from dodaios.speech.voice_turn_speaker import ERASED_VOICE_NOTE, VoiceSpeakerTracker
 from dodaios.voice.instant_ack import (
     PROGRESS_AFTER_S,  # noqa: F401
     SHORT_GRACE_S,
@@ -2108,10 +2100,7 @@ class RealtimeVoiceSession(
         self._in_resampler = StreamingPcm16Resampler(
             self.browser_sample_rate, self._input_sample_rate
         )
-        self._half_duplex = bool(half_duplex)
-        self._speaker_tracker = VoiceSpeakerTracker(self._config)
-        self._turn_subject = self._speaker_tracker.initial_subject()
-        self._speaker_history_warned = False
+        _vts.init_session_speaker(self, half_duplex=half_duplex)
         self._surface = str(surface or "unknown")
         # What the model has to know about the phone call it is in (who is on
         # the line, why it was placed). Joins every instruction set the session
@@ -2908,7 +2897,7 @@ class RealtimeVoiceSession(
                         getattr(provider, "prefers_compact_instructions", False)
                     ),
                     history_lost=self._suppress_history_seed,
-                    include_memory=self._include_owner_notebooks(),
+                    include_memory=_vts.session_includes_owner_notebooks(self),
                 )),
                 language=self._language,
                 input_language=self._input_language,
@@ -3144,45 +3133,6 @@ class RealtimeVoiceSession(
                 exc_info=True,
             )
 
-    def _include_owner_notebooks(self) -> bool:
-        tracker = getattr(self, "_speaker_tracker", None)
-        if tracker is None:
-            return True
-        return tracker.include_owner_notebooks(getattr(self, "_turn_subject", OWNER))
-
-    async def _resolve_turn_speaker_memory(
-        self, transcript: str, *, compact: bool
-    ) -> tuple[str, bool]:
-        """Resolve speaker identity for the turn and return (recall_block, include_notebooks)."""
-        tracker = getattr(self, "_speaker_tracker", None)
-        if tracker is None or not tracker.is_active:
-            return await _voice_memory_recall(transcript, compact=compact), True
-        decision = await tracker.resolve_turn(transcript, allow_identification=True)
-        self._turn_subject = decision.subject
-        if decision.speaker_changed or decision.erased:
-            await self._reset_speaker_history()
-        with for_turn(self._turn_subject):
-            recalled = await _voice_memory_recall(transcript, compact=compact)
-        if decision.erased:
-            recalled = (recalled + "\n\n" + ERASED_VOICE_NOTE).strip()
-            await self._send_json({"type": "voice_profile_erased"})
-        return recalled, tracker.include_owner_notebooks(self._turn_subject)
-
-    async def _reset_speaker_history(self) -> None:
-        """Ask the active provider to drop prior speaker turns when supported."""
-        session = self._session
-        for name in ("clear_conversation", "reset_history"):
-            method = getattr(session, name, None)
-            if callable(method):
-                await method()
-                return
-        if not getattr(self, "_speaker_history_warned", False):
-            self._speaker_history_warned = True
-            log.info(
-                "realtime[%s] provider does not expose mid-call history reset on speaker change",
-                self.session_id,
-            )
-
     def _start_pump(self) -> None:
         if self._pump_task is None or self._pump_task.done():
             self._loop_lag.start()
@@ -3229,9 +3179,7 @@ class RealtimeVoiceSession(
             return
         if not pcm16:
             return
-        tracker = getattr(self, "_speaker_tracker", None)
-        if tracker is not None and tracker.is_active:
-            tracker.append_pcm16(pcm16, self._input_sample_rate)
+        _vts.buffer_session_pcm(self, pcm16, self._input_sample_rate)
         self._last_input_frame_monotonic = time.monotonic()
         if not self._output_active and _pcm16_peak(pcm16) >= _USER_VOICE_PEAK:
             # Measured on the frame we are about to FORWARD, so the floor
