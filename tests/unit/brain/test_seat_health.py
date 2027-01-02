@@ -32,6 +32,27 @@ def make(path: Path | None = None) -> tuple[sh.SeatHealth, Clock]:
     ("message", "seconds"),
     [
         ("Rate limited. Try again in 2h 30m.", 9000),
+        (
+            "Individual quota reached. Please upgrade your subscription to increase "
+            "your limits. Resets in 2h59m47s.",
+            2 * 3600 + 59 * 60 + 47,
+        ),
+        (
+            "Individual quota reached. Please upgrade your subscription to increase "
+            "your limits. Resets in 2h20m12s.",
+            2 * 3600 + 20 * 60 + 12,
+        ),
+        (
+            "Individual quota reached. Please upgrade your subscription to increase "
+            "your limits. Resets in 65h57m23s.",
+            65 * 3600 + 57 * 60 + 23,
+        ),
+        (
+            "Third-party quota reached. Please switch to Gemini models or upgrade "
+            "your subscription to increase your limits. Resets in 3h10m5s.",
+            3 * 3600 + 10 * 60 + 5,
+        ),
+        ("Resets in 1d2h30m", 86400 + 2 * 3600 + 30 * 60),
         ("usage limit reached, resets in 45 minutes", 2700),
         ("Please retry after 120 seconds", 120),
         ("retry-after: 90", 90),
@@ -59,7 +80,17 @@ def test_reset_time_is_read_from_the_message(message: str, seconds: float) -> No
     assert got - NOW == pytest.approx(seconds, abs=1)
 
 
-@pytest.mark.parametrize("message", ["", "something broke", "resets 3", "try again in 400 days"])
+@pytest.mark.parametrize(
+    "message",
+    [
+        "",
+        "something broke",
+        "resets 3",
+        "try again in 400 days",
+        "try again in 2 months",
+        "wait in 5 models",
+    ],
+)
 def test_unparseable_or_absurd_reset_is_none(message: str) -> None:
     assert sh.parse_reset_time(message, now=NOW) is None
 

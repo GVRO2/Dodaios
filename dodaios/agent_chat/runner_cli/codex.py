@@ -323,6 +323,8 @@ class _CodexState:
     last_error: str | None = None
     #: What the stream said about a usage / rate limit (``model_fallback``).
     limit: LimitSignal = field(default_factory=LimitSignal)
+    #: Codex printed ``turn.completed`` or ``turn.failed`` for this turn.
+    saw_result: bool = False
     #: A sub-agent's thread id -> the ``spawn_agent`` call that started it.
     agents: dict[str, str] = field(default_factory=dict)
     #: Sub-agents whose end was already told, so a later ``close_agent`` that
@@ -579,6 +581,7 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
             st.vendor_session = str(tid)
         return out
     if kind == "turn.completed":
+        st.saw_result = True
         usage = obj.get("usage") or {}
         if isinstance(usage, dict):
             for k in (
@@ -598,6 +601,7 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
         st.limit = LimitSignal()
         return out
     if kind == "turn.failed":
+        st.saw_result = True
         st.status = "error"
         err = obj.get("error")
         limit_from_codex_error(st.limit, err)
