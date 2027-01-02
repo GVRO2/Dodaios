@@ -147,13 +147,22 @@ def test_every_operation_marked_not_an_app_action_is_refused() -> None:
         skills_routes,
     )
 
+    def _iter_routes(router, prefix: str = ""):
+        for route in router.routes:
+            orig = getattr(route, "original_router", None)
+            if orig is not None:
+                ctx = getattr(route, "include_context", None)
+                yield from _iter_routes(orig, getattr(ctx, "prefix", prefix))
+            else:
+                yield prefix, route
+
     marked = [
-        (method, re.sub(r"\{[^}]+\}", "x1", route.path))
+        (method, re.sub(r"\{[^}]+\}", "x1", route.path if route.path.startswith(prefix) else prefix + route.path))
         for module in (
             agentic_ide_routes, api_v1_routes, marketplace_routes, mcp_routes,
             self_improvement_routes, skills_routes,
         )
-        for route in module.router.routes
+        for prefix, route in _iter_routes(module.router)
         if (getattr(route, "openapi_extra", None) or {}).get("x-jarvis-exclude")
         for method in route.methods
     ]

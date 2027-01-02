@@ -3420,14 +3420,19 @@ _PLATFORM_KEYRING_BACKEND: Any | None = None
 # Slot whose OS-keyring read failed last (e.g. a denied macOS Keychain prompt);
 # the credential_store permission request replays it on a user-initiated retry,
 # since a probe on a brand-new item would succeed without re-prompting.
+def _file_stat_id(path: Path) -> tuple[int, int] | None:
+    try:
+        info = path.stat()
+        return (info.st_mtime_ns, info.st_size)
+    except OSError:  # missing or unreadable file is treated as absent/uncached
+        return None
+
+
 _LAST_KEYRING_FAILED_SLOT: str | None = None
 _SECRET_REVISION_LOCK = threading.Lock()
 _SECRET_REVISIONS: dict[str, int] = {}
-# Bumped by every in-process credential write or delete, whatever the slot, so
-# caches keyed on "which keys exist" need no per-path invalidation.
 _SECRET_GENERATION: int = 0
-# Called with the slot name after every successful write or delete; all save
-# paths go through ``set_secret`` / ``delete_secret``.
+_SECRET_CACHE: dict[tuple[Any, ...], str | None] = {}
 _SECRET_CHANGE_LISTENERS: list[Any] = []
 
 
@@ -3456,6 +3461,7 @@ def _mark_secret_changed(key: str, value: str | None = None) -> None:
     with _SECRET_REVISION_LOCK:
         _SECRET_REVISIONS[key] = _SECRET_REVISIONS.get(key, 0) + 1
         _SECRET_GENERATION += 1
+        _SECRET_CACHE.clear()
         listeners = list(_SECRET_CHANGE_LISTENERS)
     for listener in listeners:
         try:
@@ -3468,69 +3474,11 @@ def _mark_secret_changed(key: str, value: str | None = None) -> None:
             )
 
 
-_FILE_CRED_STORE_LOCK = threading.Lock()
 class _FileCredStore(credential_file.CredentialFile):
     """The credential file at ``path``, by default the one in the writable data folder."""
 
     def __init__(self, path: Path | None = None) -> None:
-        self._explicit = path
-        super().__init__(self._file)
-
-    def _file(self) -> Path:
-        p = (
-            self._explicit
-            if self._explicit is not None
-            else (_resolve_writable_data_dir() / "credentials.json")
-        )
-        p.parent.mkdir(parents=True, exist_ok=True)
-        return p
-
-    def _load(self) -> dict[str, str]:
-        try:
-            f = self._file()
-            return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
-        except Exception:  # noqa: BLE001 — a corrupt store must never crash a read
-            return {}
-
-    def _save(self, data: dict[str, str]) -> None:
-        f = self._file()
-        # Per-process temp name so racing processes do not clobber each other.
-        tmp = f.with_name(f"{f.name}.tmp.{os.getpid()}")
-        try:
-            # Born 0600 (write_text + chmod would expose the key briefly on a
-            # multi-user machine). A stale same-pid tmp is removed so O_EXCL works.
-            tmp.unlink(missing_ok=True)
-            descriptor = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                stream.write(json.dumps(data))
-            os.replace(tmp, f)
-        except OSError as exc:
-            tmp.unlink(missing_ok=True)
-            raise RuntimeError(f"failed to write credential store {f}: {exc}") from exc
-
-    @staticmethod
-    def _k(service: str, username: str) -> str:
-        return f"{service}\x00{username}"
-
-    def get(self, service: str, username: str) -> str | None:
-        return self._load().get(self._k(service, username))
-
-    def set(self, service: str, username: str, password: str) -> None:
-        with _FILE_CRED_STORE_LOCK:
-            data = self._load()
-            data[self._k(service, username)] = password
-            self._save(data)
-
-    def delete(self, service: str, username: str) -> None:
-        with _FILE_CRED_STORE_LOCK:
-            data = self._load()
-            if data.pop(self._k(service, username), None) is not None:
-                self._save(data)
-
-    def usernames(self, service: str) -> tuple[str, ...]:
-        """Every entry name stored under ``service`` (this store, unlike an OS one, can list)."""
-        prefix = self._k(service, "")
-        return tuple(name[len(prefix) :] for name in self._load() if name.startswith(prefix))
+        super().__init__(lambda: path or _resolve_writable_data_dir() / "credentials.json")
 
 
 def _is_platform_keyring_backend(backend: Any) -> bool:
@@ -3805,63 +3753,71 @@ def _refresh_legacy_copies(key: str, value: str) -> None:
             if store.get(service, key) is not None:
                 store.set(service, key, value)
         except Exception as exc:  # noqa: BLE001 — best effort, see the docstring
-            log.warning(
-                "legacy file credential copy of %s under %s not refreshed (%s)",
-                key,
-                service,
-                type(exc).__name__,
-            )
+            log.warning("Legacy credential copy not refreshed (%s)", type(exc).__name__)
 
 
-def get_secret(key: str, env_fallback: str | None = None) -> str | None:
-    """Retrieve a secret from every portable credential source.
+def _read_dotenv_map(env_file: Path) -> dict[str, str]:
+    fid = _file_stat_id(env_file)
+    if fid is None:
+        return {}
+    with _TOML_CACHE_LOCK:
+        cached = _DOTENV_CACHE.get(env_file)
+        if cached is not None and cached[0] == fid:
+            return cached[1]
+    parsed: dict[str, str] = {}
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, _, v = line.partition("=")
+            parsed.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+    with _TOML_CACHE_LOCK:
+        _DOTENV_CACHE[env_file] = (fid, parsed)
+    return parsed
 
-    Priority: OS keyring, ENV, ``.env``, file fallback; a fallback copy beats
-    only a stale OS copy. Legacy services (``LEGACY_KEYRING_SERVICES``) are tried
-    when the current one is empty.
 
-    Args:
-        key: Secret name in the Credential Manager (e.g. "anthropic_api_key").
-        env_fallback: ENV variable checked when keyring is empty (e.g. "ANTHROPIC_API_KEY").
-    """
-    _ensure_keyring_backend()
-    # Derive the ENV name from the slot (``groq_api_key`` -> ``GROQ_API_KEY``) so
-    # the keyring -> ENV -> .env order holds for every slot (headless hosts).
-    if env_fallback is None:
-        env_fallback = key.upper()
-
-    # A file value marks a later save whose platform write failed; read it first
-    # so an older OS value cannot shadow it after a restart.
-    file_val: str | None = None
+def _secret_cache_key(key: str, env_fallback: str) -> tuple[Any, ...] | None:
     try:
-        file_val = _FileCredStore().get(KEYRING_SERVICE, key)
-    except Exception:  # noqa: BLE001, S110 — unreadable fallback is absent
-        pass
+        import keyring
 
+        if getattr(keyring.get_password, "__module__", "") != "keyring.core":
+            return None
+        backend = keyring.get_keyring()
+    except (ImportError, AttributeError, RuntimeError):  # keyring unavailable — uncached lookup
+        return None
+    if not (
+        getattr(backend, "_jarvis_file_backend", False)
+        or getattr(backend, "_jarvis_platform_wrapper", False)
+        or type(backend).__module__.startswith("keyring.")
+    ):
+        return None
+    cred = _resolve_writable_data_dir() / "credentials.json"
+    env_p = PROJECT_ROOT / ".env"
+    return (
+        key, env_fallback, secret_generation(), _FILE_BACKEND_ACTIVE,
+        id(_PLATFORM_KEYRING_BACKEND), id(backend),
+        os.environ.get(env_fallback) if env_fallback else None,
+        cred, _file_stat_id(cred), env_p, _file_stat_id(env_p),
+    )
+
+
+def _read_keyring_secret(key: str, file_val: str | None) -> tuple[str | None, str | None]:
     platform_val: str | None = None
-    # Lazy import — keyring requires pywin32 on Windows
     try:
         import keyring
 
         active_val = keyring.get_password(KEYRING_SERVICE, key)
         active_backend = keyring.get_keyring()
         if _FILE_BACKEND_ACTIVE and getattr(active_backend, "_jarvis_file_backend", False):
-            # The global keyring is the file backend; keep reading the retained
-            # platform backend for slots that never needed a fallback.
             file_val = active_val or file_val
-            platform_backend = _PLATFORM_KEYRING_BACKEND
-            if platform_backend is not None and _is_platform_keyring_backend(platform_backend):
+            pb = _PLATFORM_KEYRING_BACKEND
+            if pb is not None and _is_platform_keyring_backend(pb):
                 try:
-                    platform_val = platform_backend.get_password(KEYRING_SERVICE, key)
+                    platform_val = pb.get_password(KEYRING_SERVICE, key)
                 except Exception:  # noqa: BLE001 — locked platform stays fallback-only
                     platform_val = None
         else:
             platform_val = active_val
-    except Exception:  # noqa: BLE001
-        # A reachable-but-locked OS keyring raises here even though
-        # _ensure_keyring_backend saw a viable backend. Degrade to the 0600 file
-        # store and retry once, so a key saved to the file fallback in a prior run
-        # is still visible instead of dead-ending on the locked keyring.
+    except Exception:  # noqa: BLE001 — locked/failing OS keyring degrades to file fallback
         global _LAST_KEYRING_FAILED_SLOT
         _LAST_KEYRING_FAILED_SLOT = key
         if _install_file_cred_backend("keyring read failed"):
@@ -3869,42 +3825,62 @@ def get_secret(key: str, env_fallback: str | None = None) -> str | None:
                 import keyring
 
                 file_val = keyring.get_password(KEYRING_SERVICE, key) or file_val
-            except Exception:  # noqa: BLE001, S110
+            except Exception:  # noqa: BLE001, S110 — fallback read failed; absent
                 pass
+    return platform_val, file_val
 
-    # Nothing under the current service: try the legacy service names (read-only)
-    # so a legacy OS-keyring value still beats ENV.
+
+def stored_secret(key: str) -> tuple[str | None, str | None]:
+    """``(OS store value, file value)``; an earlier service name counts while both are empty."""
+    file_val: str | None = None
+    try:
+        file_val = _FileCredStore().get(KEYRING_SERVICE, key)
+    except Exception:  # noqa: BLE001, S110 — unreadable fallback is absent
+        pass
+    platform_val, file_val = _read_keyring_secret(key, file_val)
     if not platform_val and not file_val:
         platform_val, file_val = _read_legacy_secret(key)
+    return platform_val, file_val
 
-    # OS keyring beats ENV unless a newer fallback copy exists; the fallback then
-    # beats only the stale OS copy.
+
+def _lookup_secret(key: str, env_fallback: str) -> str | None:
+    platform_val, file_val = stored_secret(key)
     if platform_val and not file_val:
         return platform_val
     # A variable filled from a file often ends in its line break, which no key has.
     if env_fallback and (val := os.environ.get(env_fallback, "").strip()):
         return val
+    if env_fallback:
+        dotenv_vals = _read_dotenv_map(PROJECT_ROOT / ".env")
+        for name in accepted_names(env_fallback):
+            if name in dotenv_vals:
+                return dotenv_vals[name]
+    return file_val or None
 
-    # Development fallback: .env file; the DODAIOS_ spelling wins over JARVIS_.
-    env_file = PROJECT_ROOT / ".env"
-    if env_file.exists() and env_fallback:
-        names = accepted_names(env_fallback)
-        found: dict[str, str] = {}
-        for line in env_file.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, _, v = line.partition("=")
-            if k.strip() in names:
-                found.setdefault(k.strip(), v.strip().strip('"').strip("'"))
-        for name in names:
-            if name in found:
-                return found[name]
 
-    if file_val:
-        return file_val
-
-    return None
+def get_secret(key: str, env_fallback: str | None = None) -> str | None:
+    """Retrieve a secret from OS keyring, ENV, ``.env``, or local 0600 file fallback."""
+    if os.environ.get("JARVIS_PREVIEW_SLOT"):
+        return None
+    _ensure_keyring_backend()
+    if env_fallback is None:
+        env_fallback = key.upper()
+    ck = _secret_cache_key(key, env_fallback)
+    if ck is not None:
+        with _SECRET_REVISION_LOCK:
+            if ck in _SECRET_CACHE:
+                return _SECRET_CACHE[ck]
+    val = _lookup_secret(key, env_fallback)
+    if val:
+        hold_secret(key, val)  # before anyone can log it
+    elif val is None and credential_file.refused_file():
+        return None  # the file is held by another program: look again next time
+    if ck is not None and ck[2] == secret_generation() and ck[3] == _FILE_BACKEND_ACTIVE:
+        with _SECRET_REVISION_LOCK:
+            if len(_SECRET_CACHE) >= 2048:
+                _SECRET_CACHE.clear()
+            _SECRET_CACHE[ck] = val
+    return val
 
 
 def get_secret_any(candidates: tuple[tuple[str, str | None], ...]) -> str | None:
@@ -3972,7 +3948,6 @@ _SECRET_BASE_FAMILIES: tuple[str, ...] = (
     "openrouter",
     "deepseek",
     "litellm",
-    "omniroute",
     "groq",
     "nvidia",
     "gemini",
@@ -4201,20 +4176,18 @@ def _cached_endpoint_route(
 ) -> _EndpointRoute:
     """The routing decision, keyed on the config file identity (``clear_config_cache`` drops it)."""
     path = resolve_config_path()
-    st = path.stat() if path.exists() else None
-    identity = (st.st_mtime_ns, st.st_size) if st else None
+    identity = _file_stat_id(path)
     key = (identity, provider_id, vendor_default_base_url)
     if identity is not None:
         cached = _ENDPOINT_ROUTE_CACHE.get(key)
         if cached is not None:
             return cached
 
-    if path.exists():
-        data = _apply_env_overrides(_load_toml(path))
-    else:
-        data = _apply_env_overrides({})
+    data = _apply_env_overrides(_load_toml(path) if path.exists() else {})
     route = _endpoint_route_from_mapping(data, provider_id, vendor_default_base_url)
     if identity is not None:
+        if len(_ENDPOINT_ROUTE_CACHE) >= 256:
+            _ENDPOINT_ROUTE_CACHE.clear()
         _ENDPOINT_ROUTE_CACHE[key] = route
     return route
 

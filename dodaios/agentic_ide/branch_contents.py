@@ -199,6 +199,8 @@ def branch_file_diff(
     """How ``branch`` changed one file since it split from the default branch."""
     root = Path(folder).expanduser()
     rel = validate_repo_relative_path(path)
+    if names_own_secret(root, rel):
+        raise ValueError("This file holds a secret of the app.")
     ref = _branch_ref(root, branch, remote)
     base = _base_ref(root, default_branch)
     if ref is None or base is None:

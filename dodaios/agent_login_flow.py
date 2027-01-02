@@ -408,6 +408,7 @@ def start_flow(account: AgentAccount) -> dict[str, Any]:
     flow = _Flow(
         flow_id=uuid4().hex,
         account=account,
+        self_contained=single_logins.get(account.platform) is not None,
         initial_devin_identity=initial_devin_identity,
     )
     flow.handle = handle
@@ -462,6 +463,13 @@ def submit_code(flow_id: str, code: str) -> dict[str, Any] | None:
             # The terminal may echo it, in pieces no replacement would catch.
             flow.hide_output = True
             flow.tail = ""
+        # The whole code or either half of ``code#state``; a terminal may wrap it.
+        parts = {value, *(part for part in value.split("#") if len(part) >= 6)}
+        flow._code = re.compile(
+            "|".join(
+                r"\s*".join(map(re.escape, part)) for part in sorted(parts, key=len, reverse=True)
+            )
+        )
     try:
         handle.write(value + "\r")
     except Exception as exc:  # noqa: BLE001 — the child died under the write

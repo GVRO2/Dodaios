@@ -1845,12 +1845,6 @@ def add_discord_allowed_user_id(user_id: int, *, path: Path = DEFAULT_CONFIG_FIL
         _atomic_write(path, out)
 
 
-def _set_integration_value(
-    platform: str, key: str, value: object, *, path: Path = DEFAULT_CONFIG_FILE
-) -> None:
-    """Set ``[integrations.<platform>] <key> = value`` in jarvis.toml."""
-
-
 def _edit_integration(
     platform: str, edit: Callable[[Any], bool], *, path: Path = DEFAULT_CONFIG_FILE
 ) -> bool:

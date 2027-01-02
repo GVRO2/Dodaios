@@ -158,7 +158,15 @@ def _resolve_workspace_file(workspace_id: str, path: str) -> Path:
         ) from exc
     if not target.is_file():
         raise _r.HTTPException(status_code=404, detail="That workspace file is unavailable.")
+    _refuse_own_secret(target)
     return target
+
+
+def _refuse_own_secret(target: Path) -> None:
+    from dodaios.core.secret_files import is_own_secret_file
+
+    if is_own_secret_file(target):
+        raise _r.HTTPException(status_code=403, detail="This file holds a secret of the app.")
 
 
 def _read_workspace_file_preview(target: Path) -> dict[str, object]:
@@ -293,6 +301,7 @@ async def get_workspace_text_file(
     how the bytes are read ("Reopen with encoding"); otherwise it is detected.
     """
     folder, relative, outside = await _r._editor_location(workspace_id, path)
+    _refuse_own_secret(Path(folder) / relative)
     try:
         loaded = await asyncio.to_thread(
             _r.file_editing.read_text_file, folder, relative, encoding=encoding
