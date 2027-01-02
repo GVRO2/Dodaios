@@ -316,8 +316,8 @@ class YouTubeMusicRestTool:
     _BASE_DESCRIPTION: str = (
         "YouTube Music connector: play songs, artists, albums, playlists or liked songs, "
         "search YouTube Music, or manage playlists/likes (requires YouTube Music connected). "
-        "For ordinary YouTube videos or OAuth-free playback control, use open_app or "
-        "media_control. Actions: now_playing, play, pause, next, previous, search, "
+        "For ordinary YouTube videos or OAuth-free playback control, use the browser or "
+        "system media controls. Actions: now_playing, play, pause, next, previous, search, "
         "list_playlists, playlist_tracks, liked_songs, like, add_to_playlist, "
         "create_playlist, open, hide_player, set_volume."
     )

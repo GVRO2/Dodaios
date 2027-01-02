@@ -149,6 +149,27 @@ class ApprovalsMixin(_HostBase):
             approval_ref(session_id), name, args
         )
 
+    async def _try_answer_without_card(
+        self, session_id: str, call_id: str, name: str, args: dict[str, Any]
+    ) -> str | None:
+        if self.deferred_approvals.take_grant(session_id, name, args):
+            # The person approved exactly this call on a card they had set aside
+            # (approval_defer.py): their click, given earlier, answers it.
+            if refusal := await off_the_loop(args, lambda: refusal_without_card(name, args)):
+                self._deny_feedback[(session_id, call_id)] = refusal
+                return "deny"
+            _note_allowed_elsewhere(name, args)
+            return "allow"
+        if not (self._bypass_answers(session_id) and not _wants_the_person(name, args)):
+            return None
+        # Nothing asks in Bypass, whichever runner still sends a question here.
+        if refusal := await off_the_loop(args, lambda: refusal_without_card(name, args)):
+            self._deny_feedback[(session_id, call_id)] = refusal
+            return "deny"
+        _note_allowed_elsewhere(name, args)
+        _s.log.info("agent chat %s: %s ran without a card in Bypass", session_id, name)
+        return "allow"
+
     async def _ask(
         self,
         session_id: str,
@@ -163,20 +184,19 @@ class ApprovalsMixin(_HostBase):
         session = self.store.get_session(session_id)
         mode = session.permission_mode if session is not None else ""
         summary = opened_agents(name, args, summary)
-        if self.deferred_approvals.take_grant(session_id, name, args):
-            # The person approved exactly this call on a card they had set aside
-            # (approval_defer.py): their click, given earlier, answers it.
-            if refusal := await off_the_loop(args, lambda: refusal_without_card(name, args)):
-                self._deny_feedback[(session_id, call_id)] = refusal
-                return "deny"
-            _note_allowed_elsewhere(name, args)
-            return "allow"
+        if (
+            instant := await self._try_answer_without_card(session_id, call_id, name, args)
+        ) is not None:
+            return instant
         if self._saved_rules_may_answer(session_id, name, args) and self._rule_allows(
             session_id, name, args
         ):
             # A rule the person saved earlier answers instead of a new card:
             # their own narrow rule, a standing "always", or a timed grant.
             return "allow"
+        card = await off_the_loop(
+            args, lambda: self._approval_card(session_id, name, args, summary)
+        )
         held = self._unanswered.pop((session_id, turn_id, call_id), "") if call_id else ""
         approval_id = held if held and held not in self._approvals else uuid.uuid4().hex
         loop = asyncio.get_running_loop()
@@ -191,6 +211,7 @@ class ApprovalsMixin(_HostBase):
             _s.make_event(
                 "approval_required",
                 {
+                    **card,
                     "turn_id": turn_id,
                     "approval_id": approval_id,
                     "call_id": call_id,
@@ -253,7 +274,6 @@ class ApprovalsMixin(_HostBase):
             )
             self._deny_feedback[(session_id, call_id)] = _s.DEFER_NOTICE
             return "deny"
-        decision, changed = self._apply_ask_edits(session_id, call_id, name, args, edits, decision)
         if decision == "allow_always":
             from dodaios.trust.hard_limits import NO_RULE_LIMITS, hard_limit_for
 

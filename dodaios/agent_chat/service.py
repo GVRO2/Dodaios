@@ -338,7 +338,7 @@ def resolve_runner(
 def session_runner(session: Any) -> str:
     """:func:`resolve_runner` for a stored chat session."""
     runner = resolve_runner(
-        session.provider,
+        getattr(session, "provider", ""),
         surface=session.surface,
         account_id=str(getattr(session, "account_id", "") or ""),
     )
@@ -360,7 +360,7 @@ def mode_ladder(session: Any) -> str:
     """
     if noted := str(getattr(session, "permission_ladder", "") or ""):
         return noted
-    runner, row = session_runner(session), provider_row(session.provider)
+    runner, row = session_runner(session), provider_row(getattr(session, "provider", ""))
     pinned = runner == "api" and session.account_id == API_KEY_ACCOUNT
     if runner in ("api", "unknown") and row is not None and not pinned:
         runner = row.runner
@@ -387,7 +387,7 @@ def builds_in_bypass(session: Any) -> bool:
     return (
         session.permission_mode in PLAN_MODES
         and is_bypass(ladder, after)
-        and not is_bypass(ladder, session.own_mode)
+        and not is_bypass(ladder, getattr(session, "own_mode", ""))
     )
 
 
@@ -528,7 +528,7 @@ def failover_access(session: Any, ladder: str) -> dict[str, str]:
     opened gets no more than the person set for the coding agent it goes on as. What the turn
     that hit the limit may do less is :func:`turn_access`'s. Blocking."""
     access = folded_access(session, ladder)
-    if not session.own_mode:
+    if not getattr(session, "own_mode", ""):
         return access
     return no_more_than_own(session, ladder, access, standing=True)
 
@@ -603,7 +603,7 @@ def runs_as_it_stands(session: Any) -> bool:
 
     if bypass_counts(in_chat=session.session_id):
         return True
-    return bool(session.own_mode) and not started_outside()
+    return bool(getattr(session, "own_mode", "")) and not started_outside()
 
 
 def turn_access(handle: Any, ladder: str, mode: str) -> str:

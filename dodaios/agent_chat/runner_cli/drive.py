@@ -589,7 +589,7 @@ async def _run_cli_once(
 
                 # A coding thread draws pictures and outbound draft cards; its agent is told so.
                 tell_claude_code(plan.argv, session)
-                tell_drafts(plan.argv)
+                tell_drafts(plan.argv, session)
                 tell_next(plan, session)
                 # A thread an agent opened takes work orders: the rules for them.
                 standing.tell_claude_code(plan.argv, handle)

@@ -972,6 +972,33 @@ async def _stream_api_round(
             )
 
 
+async def _turn_tools(plain: bool, permission_mode: str) -> tuple[tuple[dict[str, Any], ...], str]:
+    """The tools this turn declares, and what the system prompt says about them."""
+    from dodaios.agent_chat import app_tools
+
+    if plain:
+        # A plain chat gets none at all: the answer is the whole turn.
+        return (), ""
+    if permission_mode == "plan":
+        # Plan mode hands the model only the reading tools: it cannot change a
+        # thing, and it is told so in the system prompt.
+        return tuple(spec for spec in TOOL_SPECS if spec["name"] in READ_ONLY_TOOLS), ""
+    chat = app_tools.session_for(None)
+    if not chat:
+        return TOOL_SPECS, ""
+    from dodaios.mcp.dodaios_tools_server import in_thread, tool_rows
+
+    with in_thread(chat):
+        rows = await tool_rows("")
+    actions = tuple(
+        {"name": r["name"], "description": r["description"], "input_schema": r["inputSchema"]}
+        for r in rows
+        if r["name"] in app_tools.APP_ACTION_TOOLS
+    )
+    return TOOL_SPECS + actions, "\n\n" + app_tools.APP_ACTIONS_GUIDE if actions else ""
+
+
+
 async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
     """Run one turn. Emits events through ``handle.emit``; never raises to the
     caller except ``asyncio.CancelledError``."""

@@ -181,6 +181,36 @@ def known_window(model: str) -> int | None:
     return _WINDOWS.get(model) if model else None
 
 
+#: Published context windows for documented model families where a runner
+#: reports token usage without naming a window size on the wire.
+_PUBLISHED_WINDOWS: Final[tuple[tuple[str, int], ...]] = (
+    ("gemini-4", 1_000_000),
+    ("gemini-3", 1_000_000),
+    ("gemini-2.5", 1_000_000),
+    ("gemini-pro-orchestrator", 1_000_000),
+    ("swe-2", 200_000),
+    ("gpt-5", 400_000),
+)
+
+
+def published_window(model: str) -> int | None:
+    """Published context window for documented model families; ``None`` when unknown."""
+    low = (model or "").strip().lower()
+    if not low or low == "adaptive":
+        return None
+    if "[1m]" in low or low.endswith("-1m"):
+        return 1_000_000
+    for prefix, size in _PUBLISHED_WINDOWS:
+        if low.startswith(prefix):
+            return size
+    return None
+
+
+def resolved_window(model: str) -> int | None:
+    """Learned wire window first, then documented fixed-size model families."""
+    return known_window(model) or published_window(model)
+
+
 def window_from_result(
     model_usage: Any, model: str, *, runner: str = ""
 ) -> tuple[str, int | None]:

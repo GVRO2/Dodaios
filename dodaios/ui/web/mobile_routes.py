@@ -66,6 +66,16 @@ def _failure(exc: PairingError) -> HTTPException:
 # --------------------------------------------------------------- transport
 
 
+def _client_is_private(request: Request) -> bool:
+    client = request.client
+    host = str(client[0]) if client else ""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:  # a hostname, not an address: only "localhost" is local
+        return host == "localhost"
+    return address.is_private or address.is_loopback or address.is_link_local
+
+
 #: An IPv4 or IPv6 address inside a header value, without its port or brackets.
 _ADDRESS_RE = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F:]*:[0-9a-fA-F:.]+")
 

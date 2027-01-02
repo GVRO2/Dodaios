@@ -579,7 +579,7 @@ class SendMixin(_HostBase):
         mode = st.session.permission_mode
         if picked_on != ladder:
             fields = _s.folded_access(st.session, ladder)
-        elif not st.session.own_mode and mode in {m.id for m in modes_not_in_the_menu(ladder)}:
+        elif not getattr(st.session, "own_mode", "") and mode in {m.id for m in modes_not_in_the_menu(ladder)}:
             # A thread from before this mode left the menu.
             fields["permission_mode"] = _s.normalize_permission(ladder, mode)
         changed = {

@@ -237,7 +237,7 @@ it("shows a plan with its own key as ready once that key is saved", async () => 
   render(<SetupTour onb={fakeOnb()} preview={false} onFinished={vi.fn()} />);
   expect((await screen.findByTestId("setup-detected-banner")).textContent).toContain("GLM Coding Plan");
   expect(screen.getByTestId("setup-cli-glm").dataset.state).toBe("ready");
-  expect(screen.getByTestId("setup-step-title").textContent).toBe("Ready to code with Dodaios");
+  expect(screen.getByTestId("setup-step-title").textContent).toBe("Ready to code with Assistant");
 });
 
 it("recognizes already-running local Ollama models as ready on open", async () => {

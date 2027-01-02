@@ -108,6 +108,13 @@ def test_strip_osc_sequences_handles_bel_st_and_interrupted() -> None:
         "\x1b]0;" + "t" * 50_000 + "\x07done",
         "\x1b]0;" + "t" * 50_000 + "\x1b\\done",
     ],
+    ids=[
+        "unterminated_50k_a",
+        "repeated_osc_x_20k",
+        "repeated_osc_esc_25k",
+        "bel_terminated_50k_t",
+        "st_terminated_50k_t",
+    ],
 )
 def test_strip_osc_sequences_adversarial_50k_is_linear(payload: str) -> None:
     start = time.perf_counter()

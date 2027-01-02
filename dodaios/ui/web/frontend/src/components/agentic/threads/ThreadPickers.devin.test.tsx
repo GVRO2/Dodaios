@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ComposerDraft, ProviderOption } from "@/store/agentChat";
 import { AccessPicker, AgentModelPicker, DevinInstallOffer, canSubmitToProvider, modelsOf } from "./ThreadPickers";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
+vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, useLocaleChunk: () => undefined }));
 vi.mock("@/components/agentic/AgentInstallDialog", () => ({
   AgentInstallDialog: ({ onClose }: { onClose: (installed: boolean) => void }) =>
     <button type="button" data-testid="fake-install" onClick={() => onClose(true)}>finish</button>,

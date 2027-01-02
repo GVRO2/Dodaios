@@ -1,7 +1,7 @@
 import { connectionFor } from "./agentChatCache";
 export { readLeadSessionId } from "./agentChatSnapshots";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
-import { resetSpeedOnChange, clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, foldDraftPermissions, foldPermissionMode, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
+import { accessAfterSwitch, offeredMode, resetSpeedOnChange, clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, foldDraftPermissions, foldPermissionMode, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
 import { chatHistory, reduceHistory, TimelineCache } from "./chatHistory";
 import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
 import { adoptListedConversation, applySessionPatch, currentPlacementRow, isTitlePatch, mergeSessionRow } from "./agentChatRows";
@@ -328,7 +328,8 @@ export function planReturnMode(draft: Pick<ComposerDraft, "buildMode">, provider
   const offered = (provider?.permission_modes ?? []).map((mode) => mode.id).filter((id) => id !== "plan");
   const picked = draft.buildMode && draft.buildMode !== "plan" ? draft.buildMode : "";
   if (offered.length === 0) return picked;
-  return picked && offered.includes(picked) ? picked : offered[0];
+  const known = [...offered, ...(provider?.other_modes ?? []).map((mode) => mode.id)];
+  return picked && known.includes(picked) ? picked : offered[0];
 }
 
 export function createAgentChatStore(
@@ -953,8 +954,7 @@ export function createAgentChatStore(
               accountId: patch.accountId ?? "",
               effort: patch.effort ?? p.default_effort,
               speed: patch.speed ?? "",
-              permissionMode: pickedMode ?? p.default_permission_mode,
-              buildMode: pickedMode ?? p.default_permission_mode,
+              ...accessAfterSwitch(st.draft, pickedMode !== undefined ? { ...patch, permissionMode: pickedMode } : patch, p, surface === "jarvis" || Boolean(st.activeSessionId)),
               ...clearUnsupportedCloud(draft, Boolean(p.cloud)),
             };
           }
@@ -1241,7 +1241,7 @@ export function createAgentChatStore(
               effort: d.effort,
               ...(d.speed ? { speed: d.speed } : {}),
               cwd: d.cwd || null,
-              permission_mode: d.permissionMode,
+              permission_mode: offeredMode(d.permissionMode, st.providerById(d.provider)),
               // A thread that starts in Plan: the pill's mode is where Build returns to.
               ...(d.permissionMode === "plan" && d.buildMode && d.buildMode !== "plan" ? { build_mode: d.buildMode } : {}),
               ...cloudFieldsForCreate(d),

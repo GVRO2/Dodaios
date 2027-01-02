@@ -153,7 +153,6 @@
     "dodaios/ui/web/frontend/src/components/nodes/editors/slides/deckModel.ts": 12,
     "dodaios/ui/web/frontend/src/components/pets/dodaiosPetState.ts": 13,
     "dodaios/ui/web/frontend/src/components/providers/tier/ProviderControls.tsx": 40,
-    "dodaios/ui/web/frontend/src/components/providers/tier/tierShared.ts": 29,
     "dodaios/ui/web/frontend/src/components/providers/tier/tierShared.tsx": 31,
     "dodaios/ui/web/frontend/src/hooks/useHotkey.ts": 14,
     "dodaios/ui/web/frontend/src/lib/appZoom.ts": 16,
