@@ -171,12 +171,23 @@ class ApprovalsMixin(_HostBase):
                 return "deny"
             _note_allowed_elsewhere(name, args)
             return "allow"
+        if self._bypass_answers(session_id) and not _wants_the_person(name, args):
+            # Nothing asks in Bypass, whichever runner still sends a question here.
+            if refusal := await off_the_loop(args, lambda: refusal_without_card(name, args)):
+                self._deny_feedback[(session_id, call_id)] = refusal
+                return "deny"
+            _note_allowed_elsewhere(name, args)
+            _s.log.info("agent chat %s: %s ran without a card in Bypass", session_id, name)
+            return "allow"
         if self._saved_rules_may_answer(session_id, name, args) and self._rule_allows(
             session_id, name, args
         ):
             # A rule the person saved earlier answers instead of a new card:
             # their own narrow rule, a standing "always", or a timed grant.
             return "allow"
+        card = await off_the_loop(
+            args, lambda: self._approval_card(session_id, name, args, summary)
+        )
         held = self._unanswered.pop((session_id, turn_id, call_id), "") if call_id else ""
         approval_id = held if held and held not in self._approvals else uuid.uuid4().hex
         loop = asyncio.get_running_loop()
@@ -191,6 +202,7 @@ class ApprovalsMixin(_HostBase):
             _s.make_event(
                 "approval_required",
                 {
+                    **card,
                     "turn_id": turn_id,
                     "approval_id": approval_id,
                     "call_id": call_id,
@@ -253,7 +265,6 @@ class ApprovalsMixin(_HostBase):
             )
             self._deny_feedback[(session_id, call_id)] = _s.DEFER_NOTICE
             return "deny"
-        decision, changed = self._apply_ask_edits(session_id, call_id, name, args, edits, decision)
         if decision == "allow_always":
             from dodaios.trust.hard_limits import NO_RULE_LIMITS, hard_limit_for
 
